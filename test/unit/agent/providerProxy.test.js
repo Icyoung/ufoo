@@ -436,7 +436,10 @@ test("custom proxy discovery queries the configured worker gateway with a Codex 
     expect(requests).toEqual([{ path: "/v1/models", authorization: "Bearer local-test-key" }]);
   } finally {
     await proxy.close();
-    await new Promise(resolve => upstream.close(resolve));
+    await new Promise(resolve => {
+      upstream.close(resolve);
+      upstream.closeAllConnections();
+    });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,6 @@
 {
   "name": "u-foo",
-  "version": "5.1.3",
+  "version": "5.1.4",
   "description": "Multi-Agent Workspace Control Plane & Collaborative Coding Runtime (SDK + ACP + MCP).",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://ufoo.dev",

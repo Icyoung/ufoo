@@ -178,7 +178,10 @@ function createProviderProxyServer({
     port = 0;
     startPromise = null;
     if (!srv) return;
-    await new Promise((resolve) => srv.close(() => resolve()));
+    await new Promise(resolve => {
+      srv.close(resolve);
+      srv.closeAllConnections();
+    });
   }
 
   return Object.freeze({
