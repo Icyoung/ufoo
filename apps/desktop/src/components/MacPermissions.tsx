@@ -34,10 +34,17 @@ function PermissionRows({ optional }: { optional: boolean }) {
         setFailed(true);
       });
     }
+    function refreshIfVisible() {
+      if (document.visibilityState === "visible") refresh();
+    }
     refresh();
+    const timer = window.setInterval(refreshIfVisible, 3000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
     window.addEventListener("focus", refresh);
     return () => {
       generation++;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
       window.removeEventListener("focus", refresh);
     };
   }, []);
@@ -64,9 +71,9 @@ function PermissionRows({ optional }: { optional: boolean }) {
           </div>
           <div className="flex shrink-0 items-center gap-2 text-[11.5px]">
             <span className="text-zinc-400">
-              {t(status ? (status[id] ? "Granted" : "Not granted") : (failed ? "Status unavailable" : "Checking…"))}
+              {t(typeof status?.[id] === "boolean" ? (status[id] ? "Available to Ufoo" : "Unavailable to this Ufoo process") : (failed || status ? "Status unavailable" : "Checking…"))}
             </span>
-            {(status?.[id] === false || failed) && (
+            {(status?.[id] !== true && (status || failed)) && (
               <button type="button" onClick={() => void open(id)}
                 className="cursor-pointer rounded-md border border-white/[0.12] px-2 py-1 text-zinc-200 hover:bg-white/[0.06]">
                 {t("Open System Settings")}
