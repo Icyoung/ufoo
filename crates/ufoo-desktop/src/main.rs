@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod mac_permissions;
+
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
@@ -646,6 +649,10 @@ fn main() {
         .manage(bridge_state)
         .invoke_handler(tauri::generate_handler![
             ufoo_send_command,
+            #[cfg(target_os = "macos")]
+            mac_permissions::mac_permission_status,
+            #[cfg(target_os = "macos")]
+            mac_permissions::open_mac_permission,
             ufoo_client_ready,
             ufoo_pick_folder,
             ufoo_open_project_in_finder,

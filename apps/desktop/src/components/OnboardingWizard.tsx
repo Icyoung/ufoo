@@ -1,3 +1,4 @@
+import { MacPermissions } from "./MacPermissions";
 import { t } from "../appearance";
 import React, { useCallback, useEffect, useState } from "react";
 import { ArrowsClockwise, X } from "@phosphor-icons/react";
@@ -363,6 +364,7 @@ export function OnboardingWizard() {
 
           {step === 2 && (
             <>
+              <MacPermissions optional />
               <div>
                 <h3 className="text-[13.5px] font-semibold text-zinc-100">
                   {t("CLI Handoff & MCP Cooperation")}

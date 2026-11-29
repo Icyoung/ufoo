@@ -1,3 +1,4 @@
+import { MacPermissions } from "./MacPermissions";
 import { t, setAppearance, useAppearance, type Theme, type Language } from "../appearance";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -1071,6 +1072,7 @@ export function SettingsModal() {
                   options={[{ id: "en", label: "English" }, { id: "zh-Hans", label: "简体中文" }, { id: "zh-Hant", label: "繁體中文" }]}
                   onChange={language => setAppearance({ language })}
                 />
+                <MacPermissions />
                 <SegmentedSetting
                   label={t("Window Layout")}
                   description={t("Choose how ufoo and worker agents share the center stage when a project root is selected.")}

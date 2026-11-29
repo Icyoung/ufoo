@@ -1328,13 +1328,15 @@ async function resumeAgents(projectRoot, target = "", processManager = null, opt
   for (const item of recoverableEntries) {
     const nickname = resolveDisplayNickname(item.meta);
     const sessionId = item.meta.provider_session_id;
-    const args = [...buildGroupModelArgs(item.agent, item.modelSettings), ...buildResumeArgs(item.agent, sessionId)];
+    const internal = options.internalOnly || isInternalAgentMeta(item.meta) || mode === "internal";
+    const args = buildGroupModelArgs(item.agent, item.modelSettings);
+    // Internal Claude resumes through the SDK using UFOO_PROVIDER_SESSION_ID.
+    if (!(internal && item.agent === "claude")) args.push(...buildResumeArgs(item.agent, sessionId));
     let reused = false;
     let resumedId = item.id;
-    if (options.internalOnly || isInternalAgentMeta(item.meta) || mode === "internal") {
+    if (internal) {
       // Internal agents have no terminal/pane to reattach. Start a fresh
       // daemon-managed runner and replace the old recoverable registration.
-      // The provider session is still reused via the normal provider args.
       // eslint-disable-next-line no-await-in-loop
       const priorPermissionMode = String(item.meta.permission_mode || "").trim();
       const priorModelProvider = String(item.meta.model_provider || "").trim();

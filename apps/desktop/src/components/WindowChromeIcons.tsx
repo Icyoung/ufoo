@@ -1,6 +1,16 @@
 import React from "react";
 import type { WindowMode } from "../types";
 
+export function HandoffIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+      stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.5 4.25a2 2 0 0 0-2-2h-5a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2v2.25l3-2.25h2a2 2 0 0 0 2-2" />
+      <path d="M6.25 6.75h8m-2.5-2.5 2.5 2.5-2.5 2.5" />
+    </svg>
+  );
+}
+
 export function NavBackIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

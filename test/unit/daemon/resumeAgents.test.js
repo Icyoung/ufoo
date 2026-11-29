@@ -149,6 +149,24 @@ describe("daemon resumeAgents", () => {
     );
   });
 
+  test("internal Claude resumes the saved SDK session without passing a new CLI session ID", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    writeConfig({ launchMode: "auto" });
+    writeAgents({ "claude-code:old": {
+      agent_type: "claude-code", nickname: "reviewer", status: "inactive",
+      launch_mode: "internal", provider_session_id: id,
+    } });
+    const result = await resumeAgents(projectRoot, "reviewer");
+    expect(result.resumed).toHaveLength(1);
+    const [, argv, { env }] = spawn.mock.calls.find(([, args]) => args.includes("agent-runner"));
+    expect(env.UFOO_PROVIDER_SESSION_ID).toBe(id);
+    const { buildClaudeAgentOptions } = require("../../../src/agents/providers/claudeThreadProvider");
+    const options = buildClaudeAgentOptions({ threadId: env.UFOO_PROVIDER_SESSION_ID, extraArgs: argv.slice(3) });
+    expect(options.resume).toBe(id);
+    expect(options.extraArgs || {}).not.toHaveProperty("session-id");
+    expect(options.extraArgs || {}).not.toHaveProperty("fork-session");
+  });
+
   test.each(["ucode"])("restores %s sessions with canonical ucode identity even when configuration is auto", async (type) => {
     writeConfig({ launchMode: "auto" });
     writeAgents({ [`${type}:old`]: {

@@ -569,7 +569,6 @@ function sleepAbortable(ms, signal) {
       }
       resolve(false);
     }, ms);
-    if (typeof timer.unref === "function") timer.unref();
     if (signal && typeof signal.addEventListener === "function") {
       signal.addEventListener("abort", onAbort, { once: true });
     }
@@ -632,7 +631,7 @@ async function runBackgroundActionAsync(parsed, options = {}) {
           resolve();
         };
         const timer = setTimeout(finish, startupWaitMs);
-        if (typeof timer.unref === "function") timer.unref();
+        // The detached child does not keep the worker alive while this call is pending.
         launched.child.once("exit", finish);
         launched.child.once("error", finish);
         if (signal && typeof signal.addEventListener === "function") {

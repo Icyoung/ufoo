@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   CaretLeft,
   CaretRight,
-  ArrowsLeftRight,
   ArrowUp,
   ArrowsOutSimple,
   BellSimple,
@@ -29,7 +28,7 @@ import { QueuedMessagesTray } from "./QueuedMessagesTray";
 import { AskInteractionDock } from "./AskInteractionDock";
 import { ModelEffortPicker, PermissionPicker } from "./ModelEffortPicker";
 import { BrandIcon, buildProjectUcodeColorMap } from "./BrandIcon";
-import { LayoutModeIcon, LeftSidebarIcon, NavBackIcon, NavForwardIcon, RightSidebarIcon } from "./WindowChromeIcons";
+import { HandoffIcon, LayoutModeIcon, LeftSidebarIcon, NavBackIcon, NavForwardIcon, RightSidebarIcon } from "./WindowChromeIcons";
 import { MultiWorkflowCanvas } from "./MultiWorkflowCanvas";
 import {
   ComposerCommandMenu,
@@ -1710,7 +1709,7 @@ export function CenterStage() {
                       : "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
                   }`}
                 >
-                  <ArrowsLeftRight size={15} />
+                  <HandoffIcon />
                 </button>
                 {handoffMenuOpen && (
                   <div className="absolute right-0 top-full mt-1.5 z-40 w-48 rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-2xl">

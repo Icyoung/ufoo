@@ -79,7 +79,7 @@ describe("background command wake integration", () => {
   });
   test("the detached supervisor persists exit after the spawning host exits", async () => {
     const modulePath = require.resolve("../../../src/code/tools/bash");
-    const script = `require(${JSON.stringify(modulePath)}).runBashToolAsync({command:'sleep 0.2; exit 9',background:true,startupWaitMs:0},{workspaceRoot:process.argv[1]}).then(r=>{console.log(r.backgroundId);process.exit(0)})`;
+    const script = `require(${JSON.stringify(modulePath)}).runBashToolAsync({command:'sleep 0.2; exit 9',background:true,startupWaitMs:20},{workspaceRoot:process.argv[1]}).then(r=>{console.log(r.backgroundId);process.exit(0)})`;
     const child = spawn(process.execPath, ["-e", script, root], { stdio: ["ignore", "pipe", "pipe"] });
     let output = ""; child.stdout.on("data", chunk => { output += chunk; });
     await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
