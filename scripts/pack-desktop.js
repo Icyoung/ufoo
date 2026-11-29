@@ -92,7 +92,7 @@ function copyTreeFiltered(src, dest) {
   });
 }
 
-function stageBundledRuntime() {
+function stageBundledRuntime(localBundle) {
   console.log("[pack-desktop] staging self-contained Node + ufoo runtime...");
   fs.rmSync(STAGED_RUNTIME, { recursive: true, force: true });
   const binDir = path.join(STAGED_RUNTIME, "bin");
@@ -103,10 +103,13 @@ function stageBundledRuntime() {
   fs.mkdirSync(shimsDir, { recursive: true });
 
   // 1. Stage Node executable
-  const sourceNode = process.env.UFOO_BUNDLE_NODE_PATH || process.execPath;
+  const installedNode = "/Applications/Ufoo.app/Contents/Resources/resources/runtime/bin/node";
+  const sourceNode = process.env.UFOO_BUNDLE_NODE_PATH
+    || (localBundle && fs.existsSync(installedNode) ? installedNode : process.execPath);
   const stagedNode = path.join(binDir, "node");
   fs.copyFileSync(sourceNode, stagedNode);
   fs.chmodSync(stagedNode, 0o755);
+  runChecked(stagedNode, ["--version"]);
 
   // 2. Ensure & stage ufoo-tui binary
   runChecked(process.execPath, [path.join(ROOT, "scripts", "pack-tui.js")]);
@@ -160,12 +163,34 @@ function main(argv = process.argv.slice(2)) {
   if (argv.includes("--icons-only")) return;
 
   runChecked("npm", ["--prefix", path.join(ROOT, "apps", "desktop"), "run", "build"]);
-  stageBundledRuntime();
+  const localBundle = process.platform === "darwin" && !argv.includes("--stage-only");
+  stageBundledRuntime(localBundle);
 
   if (argv.includes("--stage-only")) return;
 
   runChecked("cargo", ["build", "-p", "ufoo-desktop", "--release", "--features", "tauri/custom-protocol"]);
-  console.log("[pack-desktop] build complete: target/release/Ufoo");
+  if (localBundle) {
+    const configured = spawnSync("git", ["config", "--local", "--get", "ufoo.macSigningIdentity"], {
+      cwd: ROOT, encoding: "utf8",
+    });
+    const identity = (configured.stdout || "").trim();
+    if (!identity) {
+      console.log("[pack-desktop] Built target/release/Ufoo. Set git config --local ufoo.macSigningIdentity to a Developer ID Application identity to also build a signed .app.");
+      return;
+    }
+    if (!identity.startsWith("Developer ID Application: ")) {
+      throw new Error("ufoo.macSigningIdentity must name a Developer ID Application certificate");
+    }
+    runChecked("npx", ["--yes", "@tauri-apps/cli@^2", "bundle", "--bundles", "app", "--no-sign", "--ci"], DESKTOP_CRATE);
+    const app = path.join(ROOT, "target/release/bundle/macos/Ufoo.app");
+    const bin = path.join(app, "Contents/Resources/resources/runtime/bin");
+    for (const target of [path.join(bin, "node"), path.join(bin, "ufoo-tui"), app]) {
+      runChecked("codesign", ["--force", "--timestamp=none", "--sign", identity, target]);
+    }
+    runChecked("codesign", ["--verify", "--strict", "--verbose=2", app]);
+    runChecked(path.join(bin, "node"), ["--version"]);
+    console.log(`[pack-desktop] signed local bundle: ${app}`);
+  }
 }
 
 if (require.main === module) {

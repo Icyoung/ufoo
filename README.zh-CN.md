@@ -73,6 +73,8 @@ npm run pack:tui          # 编译并暂存 Rust TUI 二进制
 npm link                  # 全局链接 ufoo 与 ucode
 
 # 可选：构建 macOS 桌面应用（需 Rust 与 Xcode Command Line Tools）
+# 可选：每次构建本地 Mac App 时复用同一签名身份
+# git config --local ufoo.macSigningIdentity "Developer ID Application: NAME (TEAMID)"
 npm run pack:desktop
 ```
 

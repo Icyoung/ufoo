@@ -152,9 +152,9 @@ const NAV_TABS: ReadonlyArray<{
   },
   {
     id: "cli",
-    label: "CLI & Daemon",
-    title: "CLI, Daemon & ACP Server",
-    subtitle: "Background daemon supervisor, local PATH shims, and external ACP server.",
+    label: "System Integration",
+    title: "System Integration",
+    subtitle: "System permissions, CLI tools, the background daemon, and the ACP server.",
   },
 ];
 
@@ -1072,7 +1072,6 @@ export function SettingsModal() {
                   options={[{ id: "en", label: "English" }, { id: "zh-Hans", label: "简体中文" }, { id: "zh-Hant", label: "繁體中文" }]}
                   onChange={language => setAppearance({ language })}
                 />
-                <MacPermissions />
                 <SegmentedSetting
                   label={t("Window Layout")}
                   description={t("Choose how ufoo and worker agents share the center stage when a project root is selected.")}
@@ -2069,6 +2068,7 @@ export function SettingsModal() {
 
             {activeTab === "cli" && (
               <>
+                <MacPermissions />
                 <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-3">
                   <div className="flex items-start justify-between gap-4">
                     <div className="space-y-0.5 min-w-0">

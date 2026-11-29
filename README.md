@@ -73,6 +73,8 @@ npm run pack:tui          # Build & stage Rust TUI binary
 npm link                  # Link ufoo & ucode globally
 
 # Optional: stage & build macOS Desktop binary (requires Rust + Xcode CLI tools)
+# Optional: reuse the same local macOS signing identity on every build
+# git config --local ufoo.macSigningIdentity "Developer ID Application: NAME (TEAMID)"
 npm run pack:desktop
 ```
 
