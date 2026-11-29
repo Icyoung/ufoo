@@ -198,7 +198,8 @@ describe("daemon status", () => {
       const status = buildStatus(projectRoot);
       expect(status.active_meta[0]).toEqual(expect.objectContaining({
         nickname: "builder",
-        scoped_nickname: "neptune-builder",
+        subscriber_id: "claude-code:abc",
+        project_id: expect.any(String),
         display_nickname: "builder",
         display: "builder",
       }));

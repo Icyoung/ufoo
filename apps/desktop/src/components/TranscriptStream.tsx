@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CaretDown, CaretRight, CaretUp, Copy, Eraser, FileText, Image as ImageIcon } from "@phosphor-icons/react";
@@ -133,7 +134,7 @@ function parsePlanLinesFallback(lines: string[]): PlanItem[] {
 
 function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive: boolean }) {
   if (status === "in_progress") {
-    return <DotGridLoader size="sm" active={isLive} label="In progress" />;
+    return <DotGridLoader size="sm" active={isLive} label={t("In progress")} />;
   }
   if (status === "completed") {
     return (
@@ -142,7 +143,7 @@ function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive
         height="15"
         viewBox="0 0 16 16"
         fill="none"
-        aria-label="Completed"
+        aria-label={t("Completed")}
         className="shrink-0"
       >
         <circle cx="8" cy="8" r="6.5" className="fill-emerald-400/12 stroke-emerald-400/85" strokeWidth="1.3" />
@@ -163,7 +164,7 @@ function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive
         height="15"
         viewBox="0 0 16 16"
         fill="none"
-        aria-label="Failed"
+        aria-label={t("Failed")}
         className="shrink-0"
       >
         <circle cx="8" cy="8" r="6.5" className="fill-rose-400/10 stroke-rose-400/85" strokeWidth="1.3" />
@@ -183,7 +184,7 @@ function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive
         height="15"
         viewBox="0 0 16 16"
         fill="none"
-        aria-label="Skipped"
+        aria-label={t("Skipped")}
         className="shrink-0"
       >
         <circle cx="8" cy="8" r="6.5" className="stroke-zinc-600" strokeWidth="1.3" />
@@ -197,7 +198,7 @@ function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive
       height="15"
       viewBox="0 0 16 16"
       fill="none"
-      aria-label="Pending"
+      aria-label={t("Pending")}
       className="shrink-0"
     >
       <circle cx="8" cy="8" r="6.5" className="stroke-zinc-500/80" strokeWidth="1.3" />
@@ -221,7 +222,7 @@ function PlanCard({
   const hiddenCount = Math.max(0, items.length - visible.length);
 
   return (
-    <div className="my-2 rounded-xl border border-white/[0.08] bg-[#111114]/90 px-4 py-3">
+    <div className="my-2 rounded-xl border border-white/[0.08] bg-ui-panel/90 px-4 py-3">
       <ul className="space-y-2.5">
         {visible.map((item, idx) => {
           const status = item.status || "pending";
@@ -251,7 +252,7 @@ function PlanCard({
           onClick={() => setShowAll(true)}
           className="mt-2.5 pl-7 text-[11.5px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
         >
-          Show {hiddenCount} more {hiddenCount === 1 ? "step" : "steps"}
+          {t("Show")} {hiddenCount} {t("more")} {hiddenCount === 1 ? t("step") : t("steps")}
         </button>
       )}
       {showAll && items.length > DEFAULT_VISIBLE_PLAN_ITEMS && (
@@ -260,7 +261,7 @@ function PlanCard({
           onClick={() => setShowAll(false)}
           className="mt-2.5 pl-7 text-[11.5px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
         >
-          Show less
+          {t("Show less")}
         </button>
       )}
     </div>
@@ -278,7 +279,7 @@ function describeClusterSummary(items: TranscriptEntry[]): string {
   const tools = items.filter((i) => i.kind === "tool");
   const thoughts = items.filter((i) => i.kind === "thinking");
   if (tools.length === 0) {
-    return thoughts.length > 1 ? `Thought (${thoughts.length} steps)` : "Thought";
+    return thoughts.length > 1 ? `Thought (${thoughts.length} steps)` : t("Thought");
   }
 
   let commands = 0;
@@ -307,11 +308,11 @@ function describeClusterSummary(items: TranscriptEntry[]): string {
 
   const parts: string[] = [];
   if (thoughts.length > 0 && tools.length <= 2) parts.push("Thought");
-  if (commands > 0) parts.push(`${commands} ${commands === 1 ? "command" : "commands"}`);
-  if (edits > 0) parts.push(`${edits} ${edits === 1 ? "edit" : "edits"}`);
-  if (reads > 0) parts.push(`${reads} ${reads === 1 ? "read" : "reads"}`);
-  if (messages > 0) parts.push(`${messages} ${messages === 1 ? "agent msg" : "agent msgs"}`);
-  if (other > 0) parts.push(`${other} ${other === 1 ? "tool" : "tools"}`);
+  if (commands > 0) parts.push(`${commands} ${commands === 1 ? t("command") : t("commands")}`);
+  if (edits > 0) parts.push(`${edits} ${edits === 1 ? t("edit") : t("edits")}`);
+  if (reads > 0) parts.push(`${reads} ${reads === 1 ? t("read") : t("reads")}`);
+  if (messages > 0) parts.push(`${messages} ${messages === 1 ? t("agent msg") : t("agent msgs")}`);
+  if (other > 0) parts.push(`${other} ${other === 1 ? t("tool") : t("tools")}`);
 
   if (tools.length === 1 && thoughts.length === 0) {
     return cleanToolSummary(tools[0].text);
@@ -348,12 +349,12 @@ function ActivityStepRow({
           {open ? <CaretDown size={10} className="shrink-0 text-zinc-500" /> : <CaretRight size={10} className="shrink-0 text-zinc-500" />}
           {isThinkingLive ? (
             <span className="min-w-0 max-w-full truncate agy-text-shimmer">
-              <span className="font-medium">Thinking</span>
+              <span className="font-medium">{t("Thinking")}</span>
               {!open && preview ? ` ${preview.slice(0, 96)}` : ""}
             </span>
           ) : (
             <>
-              <span className="font-medium shrink-0 text-zinc-400">Thought</span>
+              <span className="font-medium shrink-0 text-zinc-400">{t("Thought")}</span>
               {!open && preview && (
                 <span className="truncate text-zinc-500">
                   {preview.slice(0, 96)}
@@ -487,9 +488,9 @@ function TurnFilesEditedCard({
 
   const badgeStyle = (kind: string) => {
     const k = String(kind || "").toLowerCase();
-    if (k === "added" || k === "add") return { letter: "A", cls: "text-emerald-400" };
-    if (k === "deleted" || k === "delete") return { letter: "D", cls: "text-rose-400" };
-    return { letter: "M", cls: "text-amber-400" };
+    if (k === "added" || k === "add") return { letter: "A", cls: "text-ui-emerald-400" };
+    if (k === "deleted" || k === "delete") return { letter: "D", cls: "text-ui-rose-400" };
+    return { letter: "M", cls: "text-ui-amber-400" };
   };
 
   const visible = showAll ? files : files.slice(0, DEFAULT_VISIBLE_TURN_FILES);
@@ -498,9 +499,9 @@ function TurnFilesEditedCard({
   return (
     <div className="mt-3 overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.02]">
       <div className="flex items-center justify-between border-b border-white/[0.05] px-3 py-1.5 text-[11px]">
-        <span className="font-medium text-zinc-400">Files Edited</span>
+        <span className="font-medium text-zinc-400">{t("Files Edited")}</span>
         <span className="font-mono text-[10.5px] text-zinc-500">
-          {files.length} {files.length === 1 ? "file" : "files"}
+          {files.length} {files.length === 1 ? t("file") : t("files")}
         </span>
       </div>
       <div className="divide-y divide-white/[0.04]">
@@ -522,8 +523,8 @@ function TurnFilesEditedCard({
               </div>
               {(file.additions !== undefined || file.deletions !== undefined) && (
                 <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
-                  {file.additions ? <span className="text-emerald-400">+{file.additions}</span> : null}
-                  {file.deletions ? <span className="text-rose-400">-{file.deletions}</span> : null}
+                  {file.additions ? <span className="text-ui-emerald-400">+{file.additions}</span> : null}
+                  {file.deletions ? <span className="text-ui-rose-400">-{file.deletions}</span> : null}
                 </div>
               )}
             </button>
@@ -536,7 +537,7 @@ function TurnFilesEditedCard({
           onClick={() => setShowAll(true)}
           className="flex w-full items-center justify-center border-t border-white/[0.05] py-1.5 text-[11px] text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300 transition-colors cursor-pointer"
         >
-          Show {hiddenCount} more {hiddenCount === 1 ? "file" : "files"}
+          {t("Show")} {hiddenCount} {t("more")} {hiddenCount === 1 ? t("file") : t("files")}
         </button>
       )}
     </div>
@@ -781,7 +782,7 @@ function PeerAgentStackCard({
     <div
       className={`my-1.5 overflow-hidden rounded-2xl border transition-colors ${
         expanded
-          ? "border-white/[0.11] bg-[#121216]/95 shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
+          ? "border-white/[0.11] bg-ui-panel/95 shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
           : "border-white/[0.08] bg-white/[0.025] hover:border-white/[0.13] hover:bg-white/[0.035]"
       }`}
     >
@@ -790,15 +791,15 @@ function PeerAgentStackCard({
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        aria-label={expanded ? "Collapse" : "Expand"}
-        title={expanded ? "Collapse" : "Expand"}
+        aria-label={expanded ? t("Collapse") : t("Expand")}
+        title={expanded ? t("Collapse") : t("Expand")}
         className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
           expanded ? "border-b border-white/[0.07] bg-white/[0.02]" : "border-b border-white/[0.05]"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           {/* Overlapping Avatar Stack: Leftmost has highest z-index */}
-          <div className="flex shrink-0 items-center" aria-label="Participating agents">
+          <div className="flex shrink-0 items-center" aria-label={t("Participating agents")}>
             {visibleAvatars.map((av, idx) => {
               const isTop = idx === 0;
               return (
@@ -806,11 +807,11 @@ function PeerAgentStackCard({
                   key={isTop ? `${av.key}-${av.latestEntryId}` : av.key}
                   title={av.label}
                   style={{ zIndex: visibleAvatars.length + 2 - idx }}
-                  className={`relative inline-flex h-6 w-6 items-center justify-center rounded-full ring-2 ring-[#111114] transition-all ${
+                  className={`relative inline-flex h-6 w-6 items-center justify-center rounded-full ring-2 ring-ui-panel transition-all ${
                     idx > 0 ? "-ml-2" : ""
                   } ${
                     isTop
-                      ? "bg-zinc-800/90 border border-white/[0.09] shadow-[0_2px_8px_rgba(0,0,0,0.45)] animate-peer-avatar-pop"
+                      ? "bg-zinc-800/90 border border-white/[0.09] shadow-sm animate-peer-avatar-pop"
                       : "bg-zinc-900/95 border border-white/[0.05] opacity-80"
                   }`}
                 >
@@ -821,7 +822,7 @@ function PeerAgentStackCard({
             {overflowCount > 0 && (
               <span
                 style={{ zIndex: 1 }}
-                className="relative -ml-2 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-zinc-900 px-1.5 font-mono text-[10px] font-medium text-zinc-400 ring-2 ring-[#111114]"
+                className="relative -ml-2 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-zinc-900 px-1.5 font-mono text-[10px] font-medium text-zinc-400 ring-2 ring-ui-panel"
               >
                 +{overflowCount}
               </span>
@@ -835,7 +836,7 @@ function PeerAgentStackCard({
             {latest.streaming && <DotGridLoader size="xs" />}
             <span className="truncate text-[11.5px] text-zinc-500">
               {otherAgentsCount > 0
-                ? `+${otherAgentsCount} ${otherAgentsCount === 1 ? "agent" : "agents"} · ${items.length} updates`
+                ? `+${otherAgentsCount} ${otherAgentsCount === 1 ? "agent" : t("agents")} · ${items.length} updates`
                 : `${items.length} updates`}
             </span>
           </div>
@@ -1122,7 +1123,7 @@ function TranscriptContextMenu({
       ref={menuRef}
       style={{ left: pos.left, top: pos.top }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 min-w-[172px] rounded-xl border border-white/[0.11] bg-[#18181c]/95 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.48)] backdrop-blur-xl select-none"
+      className="fixed z-50 min-w-[172px] rounded-xl border border-white/[0.11] bg-ui-raised/95 p-1 shadow-[0_12px_32px_rgba(0,0,0,0.48)] backdrop-blur-xl select-none"
     >
       {hasSelection && (
         <button
@@ -1134,7 +1135,7 @@ function TranscriptContextMenu({
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
         >
           <Copy size={13} className="shrink-0 text-zinc-400" />
-          <span>Copy</span>
+          <span>{t("Copy")}</span>
         </button>
       )}
       {hasLastReply && (
@@ -1147,7 +1148,7 @@ function TranscriptContextMenu({
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
         >
           <Copy size={13} className="shrink-0 text-zinc-400" />
-          <span>Copy last reply</span>
+          <span>{t("Copy last reply")}</span>
         </button>
       )}
       {hasCopyItems && canClear && <div className="my-1 h-px bg-white/[0.06]" />}
@@ -1161,7 +1162,7 @@ function TranscriptContextMenu({
           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
         >
           <Eraser size={13} className="shrink-0 text-zinc-400" />
-          <span>Clear</span>
+          <span>{t("Clear")}</span>
         </button>
       )}
     </div>,
@@ -1419,7 +1420,7 @@ export function TranscriptStream({
                     <div className="flex flex-col items-end pt-1">
                       {directTargetLabel && (
                         <div className="mb-1 mr-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400 select-none">
-                          <span className="text-zinc-500">to</span>
+                          <span className="text-zinc-500">{t("to")}</span>
                           <BrandIcon brand={directTargetBrand} color={directTargetColor} size={13} />
                           <span className="text-zinc-300">{directTargetLabel}</span>
                         </div>
@@ -1493,7 +1494,7 @@ export function TranscriptStream({
                     return (
                       <div
                         key={entry.id}
-                        className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-rose-300 selectable-text"
+                        className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-ui-rose-300 selectable-text"
                       >
                         <div className="whitespace-pre-wrap">{cleanText}</div>
                       </div>
@@ -1566,7 +1567,7 @@ export function TranscriptStream({
           {busy && !lastBlockIsLiveCluster && !pendingInteraction && (
             <div className="flex items-center gap-2 pt-1 text-[12px] select-none">
               <span className="inline-block max-w-full truncate agy-text-shimmer">
-                {statusText && statusText !== "ready" ? statusText : "Thinking…"}
+                {statusText && statusText !== "ready" ? statusText : t("Thinking…")}
               </span>
             </div>
           )}

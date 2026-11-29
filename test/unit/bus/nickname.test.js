@@ -19,7 +19,7 @@ describe('NicknameManager', () => {
   describe('resolveNickname', () => {
     it('should resolve existing nickname', () => {
       expect(manager.resolveNickname('architect')).toBe('claude-code:abc123');
-      expect(manager.resolveNickname('neptune-architect')).toBe('claude-code:abc123');
+      expect(manager.resolveNickname('neptune-architect')).toBeNull();
       expect(manager.resolveNickname('dev-lead')).toBe('claude-code:xyz789');
       expect(manager.resolveNickname('codex-1')).toBe('codex:def456');
     });
@@ -42,7 +42,7 @@ describe('NicknameManager', () => {
   describe('nicknameExists', () => {
     it('should return true for existing nickname', () => {
       expect(manager.nicknameExists('architect')).toBe(true);
-      expect(manager.nicknameExists('neptune-architect')).toBe(true);
+      expect(manager.nicknameExists('neptune-architect')).toBe(false);
       expect(manager.nicknameExists('dev-lead')).toBe(true);
       expect(manager.nicknameExists('codex-1')).toBe(true);
     });
@@ -147,10 +147,10 @@ describe('NicknameManager', () => {
       expect(manager.getNickname('claude-code:abc123')).toBe('updated-name');
     });
 
-    it('should store scoped nickname when provided', () => {
-      manager.setNickname('claude-code:abc123', 'builder', 'neptune-builder');
-      expect(manager.getNickname('claude-code:abc123')).toBe('builder');
-      expect(manager.getScopedNickname('claude-code:abc123')).toBe('neptune-builder');
+    it('should resolve nicknames containing a project-like prefix literally', () => {
+      manager.setNickname('claude-code:abc123', 'neptune-builder');
+      expect(manager.resolveNickname('neptune-builder')).toBe('claude-code:abc123');
+      expect(manager.resolveNickname('builder')).toBeNull();
     });
   });
 

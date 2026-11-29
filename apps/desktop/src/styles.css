@@ -1,5 +1,66 @@
 @import "tailwindcss";
 
+@theme {
+  --color-ui-mcp: var(--color-teal-300);
+  --color-ui-canvas: #0c0c0e;
+  --color-ui-panel: #111114;
+  --color-ui-raised: #17171b;
+  --color-ui-amber-200: var(--color-amber-200);
+  --color-ui-amber-300: var(--color-amber-300);
+  --color-ui-amber-400: var(--color-amber-400);
+  --color-ui-blue-200: var(--color-blue-200);
+  --color-ui-blue-300: var(--color-blue-300);
+  --color-ui-blue-400: var(--color-blue-400);
+  --color-ui-emerald-200: var(--color-emerald-200);
+  --color-ui-emerald-300: var(--color-emerald-300);
+  --color-ui-emerald-400: var(--color-emerald-400);
+  --color-ui-rose-100: var(--color-rose-100);
+  --color-ui-rose-200: var(--color-rose-200);
+  --color-ui-rose-300: var(--color-rose-300);
+  --color-ui-rose-400: var(--color-rose-400);
+  --color-ui-sky-200: var(--color-sky-200);
+  --color-ui-sky-300: var(--color-sky-300);
+  --color-ui-sky-400: var(--color-sky-400);
+}
+
+:root { color-scheme: dark; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-ui-mcp: var(--color-teal-800);
+  --color-ui-canvas: #fafafa;
+  --color-ui-panel: #fff;
+  --color-ui-raised: #f5f5f7;
+  --color-white: #18181b;
+  --color-zinc-50: #121216;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #666670;
+  --color-zinc-600: #797981;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e8e8ec;
+  --color-zinc-900: #f4f4f5;
+  --color-zinc-950: #fafafa;
+  --color-ui-amber-200: var(--color-amber-700);
+  --color-ui-amber-300: var(--color-amber-700);
+  --color-ui-amber-400: var(--color-amber-700);
+  --color-ui-blue-200: var(--color-blue-700);
+  --color-ui-blue-300: var(--color-blue-700);
+  --color-ui-blue-400: var(--color-blue-700);
+  --color-ui-emerald-200: var(--color-emerald-700);
+  --color-ui-emerald-300: var(--color-emerald-700);
+  --color-ui-emerald-400: var(--color-emerald-700);
+  --color-ui-rose-100: var(--color-rose-700);
+  --color-ui-rose-200: var(--color-rose-700);
+  --color-ui-rose-300: var(--color-rose-700);
+  --color-ui-rose-400: var(--color-rose-700);
+  --color-ui-sky-200: var(--color-sky-700);
+  --color-ui-sky-300: var(--color-sky-700);
+  --color-ui-sky-400: var(--color-sky-700);
+}
+
+
 @layer base {
   :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Geist", system-ui, sans-serif;
@@ -169,7 +230,7 @@
     105deg,
     rgba(161, 161, 170, 0.65) 0%,
     rgba(161, 161, 170, 0.65) 40%,
-    rgba(255, 255, 255, 0.98) 50%,
+    var(--color-white) 50%,
     rgba(161, 161, 170, 0.65) 60%,
     rgba(161, 161, 170, 0.65) 100%
   );
@@ -181,6 +242,9 @@
   -webkit-text-fill-color: transparent;
   animation: agy-text-shimmer 2.1s linear infinite;
 }
+
+.agent-scroll-viewport { scrollbar-width: none; }
+.agent-scroll-viewport::-webkit-scrollbar { display: none; }
 
 /* Subtle macOS-style thin scrollbars */
 ::-webkit-scrollbar {

@@ -4,11 +4,11 @@ import {
   type RemoteDeepLinkParams,
   type RemoteTransportSnapshot,
 } from "../bridge/ufooClient";
-import { DEFAULT_WORKER_AGENT, WORKER_AGENTS, type WorkerAgent } from "../workerAgents";
 import type {
   BridgeTransportMode,
   CompletionItem,
   BackgroundTask,
+  CronTask,
   ComposerAttachment,
   ConnectionState,
   DiffViewMode,
@@ -90,10 +90,9 @@ export interface WorkspaceState {
   localPaneDrafts: Record<string, { text: string; rev: number }>;
   workerSingleFrame: WorkerViewFrame | null;
   settings: SettingsSnapshot;
-  defaultWorkerAgent: WorkerAgent;
   completions: CompletionItem[];
   completionsText: string;
-  cronTasks: Array<{ id: string; label: string; summary: string }>;
+  cronTasks: CronTask[];
   leftSidebarOpen: boolean;
   rightInspectorOpen: boolean;
   rightTab: RightInspectorTab;
@@ -167,7 +166,6 @@ const initialState: WorkspaceState = {
     worktree_policy: "never",
     permission_mode: "auto_edit",
   },
-  defaultWorkerAgent: DEFAULT_WORKER_AGENT,
   completions: [],
   completionsText: "",
   cronTasks: [],
@@ -299,7 +297,6 @@ type Action =
   | { type: "SET_COMMAND_PALETTE"; open: boolean }
   | { type: "SET_ONBOARDING_OPEN"; open: boolean }
   | { type: "SET_ONBOARDING_PROBE"; probe: OnboardingProbeState }
-  | { type: "SET_DEFAULT_WORKER_AGENT"; agent: WorkerAgent }
   | {
       type: "SET_STAGE_TARGET_OPTIMISTIC";
       target: StageTarget;
@@ -385,8 +382,6 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, onboardingOpen: action.open };
     case "SET_ONBOARDING_PROBE":
       return { ...state, onboardingProbe: action.probe };
-    case "SET_DEFAULT_WORKER_AGENT":
-      return { ...state, defaultWorkerAgent: action.agent };
     case "SET_STAGE_TARGET_OPTIMISTIC": {
       const nextScope = action.scope ?? (action.root ? "project" : state.scope);
       const nextRoot = action.scope === "controller" ? state.controllerRoot : (action.root ?? state.activeRoot);
@@ -398,7 +393,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         activeRoot: nextRoot,
         stageTarget: action.target,
         workerSingleFrame: frameForTarget(state, nextRoot, action.target),
-        ...(nextRoot !== state.activeRoot ? { entries: [] } : {}),
+        ...(nextRoot !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
         navPendingKey: "",
         navPendingUntil: 0,
       });
@@ -420,7 +415,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         activeRoot: target.scope === "controller" ? state.controllerRoot : target.root,
         stageTarget: target.stageTarget,
         workerSingleFrame: frameForTarget(state, target.root, target.stageTarget),
-        ...(target.root !== state.activeRoot ? { entries: [] } : {}),
+        ...(target.root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
       };
     }
     case "SET_WINDOW_MODE_OPTIMISTIC":
@@ -550,7 +545,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
               : switchedProject
               ? { project_root: nextActiveRoot, main: { items: [], paused: false }, workers: {} }
               : state.queuedMessages,
-          cronTasks: Array.isArray(payload.cron) ? payload.cron : state.cronTasks,
+          cronTasks: Array.isArray(payload.cron) ? payload.cron : switchedProject ? [] : state.cronTasks,
           windowMode: (win.mode as WindowMode) || "main",
           projects: Array.isArray(payload.projects) ? payload.projects : state.projects,
           engineCatalog: Array.isArray(payload.engine_catalog) && payload.engine_catalog.length > 0
@@ -576,7 +571,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           activeRoot: String(payload.active_root || state.activeRoot),
           scope: payload.scope === "project" ? "project" : "controller",
           workerSingleFrame: frameForTarget(state, payload.active_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.active_root && payload.active_root !== state.activeRoot ? { entries: [] } : {}),
+          ...(payload.active_root && payload.active_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
           stageTarget: payload.stage_target || state.stageTarget,
           projects: Array.isArray(payload.projects) ? payload.projects : state.projects,
         });
@@ -801,6 +796,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         };
       }
       if (name === "cron.snapshot") {
+        if (projectId && projectId !== state.activeRoot) return state;
         return { ...state, cronTasks: Array.isArray(payload.tasks) ? payload.tasks : state.cronTasks };
       }
       if (name === "window.set") {
@@ -837,7 +833,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           ...state,
           activeRoot: String(payload.project_root || state.activeRoot),
           workerSingleFrame: frameForTarget(state, payload.project_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.project_root && payload.project_root !== state.activeRoot ? { entries: [] } : {}),
+          ...(payload.project_root && payload.project_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
           stageTarget: payload.stage_target || state.stageTarget,
           windowMode: (payload.window_mode as WindowMode) || state.windowMode,
           ...(payload.doc_path ? { rightTab: "docs" as RightInspectorTab, rightInspectorOpen: true } : {}),
@@ -919,11 +915,10 @@ interface WorkspaceContextValue {
   }) => Promise<ComposerAttachment[]>;
   cancelWorkerTurn: (agentId: string) => Promise<void>;
   openDocInInspector: (filePath: string) => Promise<void>;
-  setDefaultWorkerAgent: (agent: WorkerAgent) => void;
   setPermissionMode: (mode: PermissionMode, agentId?: string) => Promise<void>;
   configureAgentRuntime: (
     agentId: string,
-    patch: { model?: string; thinking_level?: string; permission_mode?: PermissionMode }
+    patch: { model_provider?: string; model?: string; thinking_level?: string; permission_mode?: PermissionMode }
   ) => Promise<boolean>;
   handoffWorker: (sourceAgentId: string, targetEngine: string, note?: string) => Promise<void>;
   launchWorkerEngine: (agent: string, root?: string) => Promise<void>;
@@ -937,27 +932,8 @@ interface WorkspaceContextValue {
 }
 
 const WorkspaceCtx = createContext<WorkspaceContextValue | null>(null);
-const DEFAULT_WORKER_STORAGE_KEY = "ufoo.desktop.defaultWorkerAgent";
-
-function readDefaultWorkerAgent(): WorkerAgent {
-  try {
-    const saved = window.localStorage.getItem(DEFAULT_WORKER_STORAGE_KEY);
-    return WORKER_AGENTS.find(({ id }) => id === saved)?.id ?? DEFAULT_WORKER_AGENT;
-  } catch {
-    return DEFAULT_WORKER_AGENT;
-  }
-}
-
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState, (initial) => ({
-    ...initial,
-    defaultWorkerAgent: readDefaultWorkerAgent(),
-  }));
-
-  const setDefaultWorkerAgent = useCallback((agent: WorkerAgent) => {
-    window.localStorage.setItem(DEFAULT_WORKER_STORAGE_KEY, agent);
-    dispatch({ type: "SET_DEFAULT_WORKER_AGENT", agent });
-  }, []);
+  const [state, dispatch] = useReducer(reducer, initialState);
 
   const notifyToast = useCallback((message: string) => {
     dispatch({ type: "SHOW_TOAST", message });
@@ -1226,7 +1202,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const configureAgentRuntime = useCallback(async (
     agentId: string,
-    patch: { model?: string; thinking_level?: string; permission_mode?: PermissionMode }
+    patch: { model_provider?: string; model?: string; thinking_level?: string; permission_mode?: PermissionMode }
   ): Promise<boolean> => {
     try {
       const res = await ufooBridge.sendCommand<{ ok: boolean; error?: string; warning?: string }>(
@@ -1305,7 +1281,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       stageAttachments,
       cancelWorkerTurn,
       openDocInInspector,
-      setDefaultWorkerAgent,
       setPermissionMode,
       configureAgentRuntime,
       handoffWorker,
@@ -1332,7 +1307,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       stageAttachments,
       cancelWorkerTurn,
       openDocInInspector,
-      setDefaultWorkerAgent,
       setPermissionMode,
       configureAgentRuntime,
       handoffWorker,

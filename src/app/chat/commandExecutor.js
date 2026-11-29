@@ -486,7 +486,7 @@ function createCommandExecutor(options = {}) {
         } else {
           logMessage("system", "{cyan-fg}Active agents:{/cyan-fg}");
           for (const [id, meta] of subscribers) {
-            const displayNickname = meta ? resolveDisplayNickname(projectRoot, meta) : "";
+            const displayNickname = meta ? resolveDisplayNickname(meta) : "";
             const nickname = displayNickname ? ` (${displayNickname})` : "";
             const status = meta && meta.status ? meta.status : "unknown";
             logMessage("system", `  • ${id}${nickname} {white-fg}[${status}]{/white-fg}`);

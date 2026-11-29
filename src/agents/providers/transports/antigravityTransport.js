@@ -31,7 +31,16 @@ function toAgySchema(schema = {}, requireNonempty = false) {
   if (typeof type === "string") result.type = type;
   if (description) result.description = description;
   if (Array.isArray(choices) && choices.length) {
-    result.description = [description, `Allowed values: ${choices.map(JSON.stringify).join(", ")}.`].filter(Boolean).join(" ");
+    const cleanChoices = choices.filter((item) => {
+      if (item === null || item === undefined) return false;
+      if (typeof item === "string" && item.trim() === "") return false;
+      return true;
+    });
+    if (cleanChoices.length) {
+      result.description = [description, `Allowed values: ${cleanChoices.map(JSON.stringify).join(", ")}.`]
+        .filter(Boolean)
+        .join(" ");
+    }
   }
   if (properties && typeof properties === "object") {
     result.properties = Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, toAgySchema(value, requireNonempty)]));
@@ -54,47 +63,84 @@ function toImagePart({ source } = {}) {
   return { inlineData: { mimeType: source.media_type, data: source.data } };
 }
 
+function alignFunctionResponsesToCalls(fnParts, expectedCalls = []) {
+  if (!Array.isArray(fnParts) || fnParts.length <= 1 || !Array.isArray(expectedCalls) || expectedCalls.length === 0) {
+    return fnParts;
+  }
+  const remaining = fnParts.slice();
+  const ordered = [];
+  for (const call of expectedCalls) {
+    let idx = -1;
+    if (call.id) {
+      idx = remaining.findIndex((p) => p.functionResponse?.id === call.id && p.functionResponse?.name === call.name);
+      if (idx === -1) idx = remaining.findIndex((p) => p.functionResponse?.id === call.id);
+    }
+    if (idx === -1 && call.name) {
+      idx = remaining.findIndex((p) => !p.functionResponse?.id && p.functionResponse?.name === call.name);
+      if (idx === -1) idx = remaining.findIndex((p) => p.functionResponse?.name === call.name);
+    }
+    if (idx !== -1) {
+      ordered.push(remaining.splice(idx, 1)[0]);
+    }
+  }
+  return ordered.concat(remaining);
+}
+
 function toAgyContents(messages, model) {
   const calls = new Map();
   const contents = [];
+  let pendingModelCallOrder = [];
   for (const message of messages) {
     if (message.role !== "assistant" && message.role !== "user") continue;
     const role = message.role === "assistant" ? "model" : "user";
     const blocks = Array.isArray(message.content) ? message.content : [{ type: "text", text: message.content }];
-    const parts = [];
+    const regularParts = [];
+    const fnResponseParts = [];
     const resultImages = [];
+    const modelCallOrder = [];
     for (const block of blocks) {
       if (!block) continue;
       const signature = block.thoughtSignature && block.signatureModel === model
         ? { thoughtSignature: block.thoughtSignature }
         : {};
       if (block.type === "text" && (block.text || signature.thoughtSignature)) {
-        parts.push({ text: block.text || "", ...signature });
+        regularParts.push({ text: block.text || "", ...signature });
       } else if (block.type === "thinking" && signature.thoughtSignature) {
-        parts.push({ text: block.thinking || "", thought: true, ...signature });
+        regularParts.push({ text: block.thinking || "", thought: true, ...signature });
       } else if (block.type === "tool_use") {
         const call = { name: block.name, ...(block.upstreamId ? { id: block.upstreamId } : {}) };
         calls.set(block.id, call);
-        parts.push({ functionCall: { ...call, args: block.input || {} }, ...signature });
+        modelCallOrder.push(call);
+        regularParts.push({ functionCall: { ...call, args: block.input || {} }, ...signature });
       } else if (block.type === "tool_result" && calls.has(block.tool_use_id)) {
         const result = Array.isArray(block.content) ? block.content : [{ type: "text", text: block.content }];
         const text = result.filter((item) => item?.type === "text").map((item) => item.text).join("\n");
-        parts.push({ functionResponse: { ...calls.get(block.tool_use_id), response: {
+        fnResponseParts.push({ functionResponse: { ...calls.get(block.tool_use_id), response: {
           [block.is_error ? "error" : "output"]: text,
         } } });
         resultImages.push(...result.filter((item) => item?.type === "image").map(toImagePart).filter(Boolean));
         calls.delete(block.tool_use_id);
       } else if (block.type === "image") {
         const image = toImagePart(block);
-        if (image) parts.push(image);
+        if (image) regularParts.push(image);
       }
     }
-    parts.push(...resultImages);
+    // Place regular user parts before functionResponse parts (CLIProxyAPI 7fa52365).
+    const parts = [...regularParts, ...fnResponseParts, ...resultImages];
     if (!parts.length) continue;
+    if (role === "model") {
+      pendingModelCallOrder = modelCallOrder;
+      contents.push({ role, parts });
+      continue;
+    }
     const previous = contents.at(-1);
-    if (role === "user" && previous?.role === role && parts.every((part) => part.functionResponse)
-      && previous.parts.every((part) => part.functionResponse)) {
-      previous.parts.push(...parts);
+    const isFnOnly = parts.every((part) => part.functionResponse);
+    const prevIsFnOnly = previous?.role === "user" && previous.parts.every((part) => part.functionResponse);
+    if (isFnOnly && prevIsFnOnly) {
+      previous.parts = alignFunctionResponsesToCalls([...previous.parts, ...parts], pendingModelCallOrder);
+    } else if (fnResponseParts.length > 0 && pendingModelCallOrder.length > 0) {
+      const aligned = alignFunctionResponsesToCalls(fnResponseParts, pendingModelCallOrder);
+      contents.push({ role, parts: [...regularParts, ...aligned, ...resultImages] });
     } else {
       contents.push({ role, parts });
     }
@@ -109,15 +155,17 @@ function agyThinkingConfig(model, effort) {
     const flash = /flash/i.test(model);
     const thinkingLevel = {
       off: flash ? "minimal" : "low",
+      minimal: flash ? "minimal" : "low",
       low: "low",
       medium: flash ? "medium" : "high",
       high: "high",
       xhigh: "high",
       max: "high",
+      ultra: "high",
     }[effort];
     return thinkingLevel ? { thinkingLevel, includeThoughts: effort !== "off" } : null;
   }
-  const budget = { off: 0, low: 1024, medium: 4096, high: 8192, xhigh: 16384, max: 24576 }[effort];
+  const budget = { off: 0, minimal: 512, low: 1024, medium: 4096, high: 8192, xhigh: 16384, max: 24576, ultra: 32768 }[effort];
   return /thinking|^gemini-2\.5/i.test(model) && budget !== undefined
     ? { thinkingBudget: budget, includeThoughts: effort !== "off" }
     : null;
@@ -125,7 +173,7 @@ function agyThinkingConfig(model, effort) {
 
 function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...messageDeps }) {
   async function runTurn({
-    url, apiKey, model, sessionId, messages = [], tools = [], systemPrompt = "", systemBlocks = null,
+    url, apiKey, model, sessionId, messages = [], tools = [], toolChoice, systemPrompt = "", systemBlocks = null,
     thinkingLevel, maxOutputTokens, signal, timeoutMs, onTextDelta, onThinkingDelta, onPhase, onRequest, requestScope, requestPurpose, strategyVersion,
   }) {
     const credential = await resolveAgyCredentials({ apiKey, baseUrl: url, signal });
@@ -154,7 +202,10 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
         ...(systemParts.length ? { systemInstruction: { role: "user", parts: systemParts } } : {}),
         ...(declarations.length ? {
           tools: [{ functionDeclarations: declarations }],
-          toolConfig: { functionCallingConfig: { mode: claude ? "VALIDATED" : "AUTO" } },
+          toolConfig: { functionCallingConfig: {
+            mode: toolChoice === "required" || toolChoice?.name ? "ANY" : claude ? "VALIDATED" : "AUTO",
+            ...(toolChoice?.name ? { allowedFunctionNames: [toolChoice.name] } : {}),
+          } },
         } : {}),
         ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
       },
@@ -181,11 +232,14 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
         };
       }
       const candidate = response?.candidates?.[0];
-      if (candidate?.finishReason) finishReason = candidate.finishReason;
+      const candidateFinish = candidate?.finishReason || candidate?.finish_reason;
+      if (candidateFinish) finishReason = candidateFinish;
       for (const part of candidate?.content?.parts || []) {
-        const signature = part.thoughtSignature ? { thoughtSignature: part.thoughtSignature, signatureModel: model } : {};
-        if (part.functionCall) {
-          const { name, args = {}, id: upstreamId } = part.functionCall;
+        const rawSig = part.thoughtSignature || part.thought_signature;
+        const signature = rawSig ? { thoughtSignature: rawSig, signatureModel: model } : {};
+        const fnCall = part.functionCall || part.function_call;
+        if (fnCall) {
+          const { name, args = {}, id: upstreamId } = fnCall;
           if (!name) throw new Error("Antigravity returned a function call without a name.");
           const id = `tool_${randomUUID()}`;
           assistantContent.push({ type: "tool_use", id, name, input: args, upstreamId, ...signature });
@@ -193,9 +247,9 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
           continue;
         }
         const delta = typeof part.text === "string" ? part.text : "";
-        if (!delta && !part.thoughtSignature) continue;
+        if (!delta && !rawSig) continue;
         if (part.thought) {
-          if (part.thoughtSignature) assistantContent.push({ type: "thinking", thinking: delta, ...signature });
+          if (rawSig) assistantContent.push({ type: "thinking", thinking: delta, ...signature });
           if (delta) {
             onPhase?.({ type: "thinking_delta", text: delta });
             onThinkingDelta?.(delta);

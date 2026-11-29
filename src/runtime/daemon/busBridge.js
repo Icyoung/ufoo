@@ -155,7 +155,6 @@ function startBusBridge(
       aliases.add(agentId);
       if (!meta) continue;
       if (meta.nickname) aliases.add(meta.nickname);
-      if (meta.scoped_nickname) aliases.add(meta.scoped_nickname);
       if (meta.display_nickname) aliases.add(meta.display_nickname);
     }
     return aliases;

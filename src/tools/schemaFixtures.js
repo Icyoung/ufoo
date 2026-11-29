@@ -274,7 +274,14 @@ const DISPATCH_MESSAGE_SCHEMA = Object.freeze({
     type: "object",
     required: ["target", "message"],
     properties: Object.freeze({
-      target: Object.freeze({ type: "string" }),
+      target: Object.freeze({
+        anyOf: [
+          { type: "string" },
+          { type: "object", required: ["project_id", "subscriber_id"], properties: {
+            project_id: { type: "string" }, subscriber_id: { type: "string" },
+          }, additionalProperties: false },
+        ],
+      }),
       message: Object.freeze({ type: "string" }),
       mode: Object.freeze({
         type: "string",

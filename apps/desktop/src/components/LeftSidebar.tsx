@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -13,7 +14,6 @@ import {
   GearSix,
   MagnifyingGlass,
   PencilSimple,
-  Plus,
   PushPin,
   PushPinSlash,
   Trash,
@@ -22,7 +22,8 @@ import {
 import { useWorkspace } from "../store/workspaceStore";
 import { isTauriEnvironment, ufooBridge } from "../bridge/ufooClient";
 import type { ArchivedSessionItem, ProjectTreeNode } from "../types";
-import { WORKER_AGENTS } from "../workerAgents";
+import { WorkerLaunchMenu } from "./WorkerLaunchMenu";
+import { computeMenuPosition, type MenuAnchor } from "./menuPosition";
 import { BrandIcon, buildProjectUcodeColorMap } from "./BrandIcon";
 import { DotGridLoader } from "./DotGridLoader";
 import { LeftSidebarIcon, NavBackIcon, NavForwardIcon } from "./WindowChromeIcons";
@@ -31,63 +32,7 @@ const menuItemClassName =
   "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.09] hover:text-white focus-visible:bg-white/[0.09] focus-visible:outline-none transition-colors cursor-pointer";
 
 const dangerMenuItemClassName =
-  "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 focus-visible:bg-rose-500/15 focus-visible:outline-none transition-colors cursor-pointer";
-
-type MenuAnchor =
-  | { kind: "element"; el: HTMLElement | null }
-  | { kind: "point"; x: number; y: number };
-
-function computeMenuPosition(
-  anchor: MenuAnchor | null,
-  menuEl: HTMLElement | null,
-  fallbackHeight = 200
-): React.CSSProperties {
-  if (!anchor) return { top: 0, right: 8 };
-  const margin = 8;
-  const gap = 4;
-  const menuHeight = menuEl ? menuEl.scrollHeight : fallbackHeight;
-  const menuWidth = menuEl ? menuEl.offsetWidth || 176 : 176;
-
-  if (anchor.kind === "point") {
-    const spaceBelow = Math.max(0, window.innerHeight - anchor.y - margin);
-    const spaceAbove = Math.max(0, anchor.y - margin);
-    const openAbove = spaceBelow < menuHeight && spaceAbove >= spaceBelow;
-    const left = Math.max(margin, Math.min(anchor.x, window.innerWidth - menuWidth - margin));
-    if (openAbove) {
-      return {
-        left,
-        bottom: Math.max(margin, window.innerHeight - anchor.y),
-        maxHeight: Math.max(120, spaceAbove),
-      };
-    }
-    return {
-      left,
-      top: Math.max(margin, anchor.y),
-      maxHeight: Math.max(120, spaceBelow),
-    };
-  }
-
-  const trigger = anchor.el;
-  if (!trigger) return { top: 0, right: 8 };
-  const rect = trigger.getBoundingClientRect();
-  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - margin - gap);
-  const spaceAbove = Math.max(0, rect.top - margin - gap);
-  const openAbove = spaceBelow < menuHeight && spaceAbove >= spaceBelow;
-  const right = Math.max(margin, window.innerWidth - rect.right);
-
-  if (openAbove) {
-    return {
-      right,
-      bottom: Math.max(margin, window.innerHeight - rect.top + gap),
-      maxHeight: Math.max(120, spaceAbove),
-    };
-  }
-  return {
-    right,
-    top: Math.max(margin, rect.bottom + gap),
-    maxHeight: Math.max(120, spaceBelow),
-  };
-}
+  "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-ui-rose-400 hover:bg-rose-500/15 hover:text-ui-rose-300 focus-visible:bg-rose-500/15 focus-visible:outline-none transition-colors cursor-pointer";
 
 interface SessionMenuState {
   sessionId: string;
@@ -101,6 +46,7 @@ interface SessionMenuState {
 }
 
 interface DeleteConfirmState {
+  project?: boolean;
   sessionId: string;
   label: string;
   worktreeBranch: string;
@@ -111,10 +57,9 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
   const [expanded, setExpanded] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
 
-  // Project folder launch menu
-  const [launchMenuOpen, setLaunchMenuOpen] = useState(false);
-  const [launchMenuStyle, setLaunchMenuStyle] = useState<React.CSSProperties>({ visibility: "hidden" });
-  const [launching, setLaunching] = useState(false);
+  // Project actions
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [projectMenuStyle, setProjectMenuStyle] = useState<React.CSSProperties>({ visibility: "hidden" });
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
@@ -132,11 +77,11 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
   const [deleting, setDeleting] = useState(false);
 
   useLayoutEffect(() => {
-    if (!launchMenuOpen) return;
-    setLaunchMenuStyle(
+    if (!projectMenuOpen) return;
+    setProjectMenuStyle(
       computeMenuPosition({ kind: "element", el: menuTrigger.current }, menu.current, 220)
     );
-  }, [launchMenuOpen, state.engineCatalog]);
+  }, [projectMenuOpen]);
 
   useLayoutEffect(() => {
     if (!sessionMenu) return;
@@ -150,9 +95,9 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
   }, [renamingId]);
 
   useEffect(() => {
-    if (!launchMenuOpen) return;
+    if (!projectMenuOpen) return;
     menu.current?.querySelector("button")?.focus();
-    const dismiss = () => setLaunchMenuOpen(false);
+    const dismiss = () => setProjectMenuOpen(false);
     const dismissOnScroll = (event: Event) => {
       if (menu.current?.contains(event.target as Node)) return;
       dismiss();
@@ -176,7 +121,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
       window.removeEventListener("resize", dismiss);
       window.removeEventListener("scroll", dismissOnScroll, true);
     };
-  }, [launchMenuOpen]);
+  }, [projectMenuOpen]);
 
   useEffect(() => {
     if (!sessionMenu) return;
@@ -268,36 +213,17 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
     [project.root, project.workers, archivedList]
   );
 
-  const handleLaunchWorker = async (agent: string) => {
-    setLaunchMenuOpen(false);
-    setLaunching(true);
-    try {
-      const result = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>(
-        "worker.launch", { root: project.root, agent }
-      );
-      if (!result.ok) throw new Error(result.error || "Could not launch worker");
-      const engineLabel = state.engineCatalog.find((e) => e.agentType === agent)?.label
-        || WORKER_AGENTS.find(({ id }) => id === agent)?.label
-        || agent;
-      notifyToast(`Launched ${engineLabel}`);
-    } catch (error) {
-      notifyToast(error instanceof Error ? error.message : String(error));
-    } finally {
-      setLaunching(false);
-    }
-  };
-
-  const toggleLaunchMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+  const toggleProjectMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     setSessionMenu(null);
-    if (launchMenuOpen) {
-      setLaunchMenuOpen(false);
+    if (projectMenuOpen) {
+      setProjectMenuOpen(false);
       return;
     }
-    setLaunchMenuStyle(
+    setProjectMenuStyle(
       computeMenuPosition({ kind: "element", el: event.currentTarget }, null, 220)
     );
-    setLaunchMenuOpen(true);
+    setProjectMenuOpen(true);
   };
 
   const openSessionMenu = (
@@ -307,7 +233,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
   ) => {
     event.preventDefault();
     event.stopPropagation();
-    setLaunchMenuOpen(false);
+    setProjectMenuOpen(false);
     if (!fromContextMenu && sessionMenu?.sessionId === info.sessionId) {
       setSessionMenu(null);
       return;
@@ -319,16 +245,6 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
     setSessionMenu({ ...info, anchor });
   };
 
-  const handleOpenInFinder = async () => {
-    setLaunchMenuOpen(false);
-    menuTrigger.current?.focus();
-    try {
-      await ufooBridge.openProjectInFinder(project.root);
-    } catch (error) {
-      notifyToast(error instanceof Error ? error.message : String(error));
-    }
-  };
-
   const handleResume = async (targetId: string) => {
     if (!isCurrentProject) {
       await selectProjectMain(project.root);
@@ -337,15 +253,14 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
     notifyToast(`Resuming ${targetId}…`);
   };
 
-  const handleArchiveProject = async (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleProjectAction = async (action: "pin" | "archive") => {
+    setProjectMenuOpen(false);
     try {
-      const res = await ufooBridge.sendCommand<{ ok: boolean; silent?: boolean; error?: string }>(
-        "project.archive",
-        { root: project.root }
+      const res = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>(
+        `project.${action}`, { root: project.root, ...(action === "pin" && { pinned: !project.pinned }) }
       );
-      if (res.ok && res.silent) return;
-      notifyToast(res.ok ? "Folder archived" : (res.error || "Archive failed"));
+      if (!res.ok) throw new Error(res.error || "Project update failed");
+      notifyToast(action === "archive" ? t("Project archived") : project.pinned ? t("Project unpinned") : t("Project pinned"));
     } catch (error) {
       notifyToast(error instanceof Error ? error.message : String(error));
     }
@@ -361,7 +276,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         error?: string;
       }>("session.archive", { root: project.root, session_id: sessionId });
       if (!res?.ok) throw new Error(res?.error || "Archive failed");
-      notifyToast(res.recoverable === false ? "Session closed" : "Session archived");
+      notifyToast(res.recoverable === false ? "Session closed" : t("Session archived"));
     } catch (error) {
       notifyToast(error instanceof Error ? error.message : String(error));
     }
@@ -391,7 +306,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         { root: project.root, session_id: sessionId, pinned: nextPinned }
       );
       if (!res?.ok) throw new Error(res?.error || "Pin update failed");
-      notifyToast(res.pinned ? "Session pinned" : "Session unpinned");
+      notifyToast(res.pinned ? t("Session pinned") : t("Session unpinned"));
     } catch (error) {
       notifyToast(error instanceof Error ? error.message : String(error));
     }
@@ -428,16 +343,16 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         worktree_removed?: boolean;
         worktree_kept?: string;
         error?: string;
-      }>("session.delete", {
+      }>(deleteTarget.project ? "project.delete" : "session.delete", {
         root: project.root,
-        session_id: deleteTarget.sessionId,
+        ...(!deleteTarget.project && { session_id: deleteTarget.sessionId }),
       });
       if (!res?.ok) throw new Error(res?.error || "Delete failed");
       setDeleteTarget(null);
       if (res.worktree_kept) {
         notifyToast("Session deleted (kept worktree with uncommitted changes)");
       } else {
-        notifyToast("Session deleted");
+        notifyToast(deleteTarget.project ? t("Project removed") : t("Session deleted"));
       }
     } catch (error) {
       notifyToast(error instanceof Error ? error.message : String(error));
@@ -465,7 +380,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
             e.stopPropagation();
             setExpanded(!expanded);
           }}
-          title={expanded ? "Collapse project" : "Expand project"}
+          title={expanded ? t("Collapse project") : t("Expand project")}
           aria-label={expanded ? `Collapse ${project.label}` : `Expand ${project.label}`}
           aria-expanded={expanded}
           className={`flex h-5 w-5 items-center justify-center rounded transition-colors cursor-pointer ${
@@ -479,10 +394,11 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
 
         <div className="flex min-w-0 items-center gap-1.5 leading-5">
           <span className="truncate font-medium">{project.label}</span>
+          {project.pinned && <PushPin size={11} weight="fill" aria-label={t("Pinned")} className="shrink-0 text-zinc-400" />}
           {project.waitingUser && (
             <span
               className="inline-flex h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse"
-              title="ufoo waiting for confirmation"
+              title={t("ufoo waiting for confirmation")}
             />
           )}
           {project.mainBusy && !project.waitingUser && (
@@ -491,90 +407,39 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         </div>
 
         <div className="relative flex items-center">
-          <button
-            type="button"
-            onClick={(e) => void handleArchiveProject(e)}
-            title="Archive folder"
-            aria-label={`Archive folder ${project.label}`}
-            className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/[0.1] hover:text-white cursor-pointer"
-          >
-            <Archive size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleLaunchWorker(state.defaultWorkerAgent);
-            }}
-            disabled={launching}
-            aria-label="Launch default worker"
-            title={`Launch ${WORKER_AGENTS.find(({ id }) => id === state.defaultWorkerAgent)?.label || state.defaultWorkerAgent}`}
-            className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer"
-          >
-            <Plus size={12} weight="bold" />
-          </button>
+          <WorkerLaunchMenu root={project.root} compact />
           <button
             ref={menuTrigger}
             type="button"
-            onClick={toggleLaunchMenu}
-            disabled={launching}
-            aria-expanded={launchMenuOpen}
-            aria-controls={launchMenuOpen ? menuId : undefined}
-            aria-label="Worker launch options"
-            title="Worker launch options"
-            className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer"
+            onClick={toggleProjectMenu}
+            aria-expanded={projectMenuOpen}
+            aria-controls={projectMenuOpen ? menuId : undefined}
+            aria-label={t("Project options")}
+            title={t("Project options")}
+            className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer"
           >
             <DotsThree size={15} weight="bold" />
           </button>
 
-          {launchMenuOpen && createPortal(
+          {projectMenuOpen && createPortal(
             <div
               ref={menu}
               id={menuId}
-              style={launchMenuStyle}
+              style={projectMenuStyle}
               onClick={(e) => e.stopPropagation()}
               className="fixed z-50 w-48 overflow-y-auto rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-xl"
             >
-              {WORKER_AGENTS.map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void handleLaunchWorker(id)}
-                  className={menuItemClassName}
-                >
-                  <BrandIcon brand={id} size={15} />
-                  <span>Launch {id === "claude" ? "Claude" : label}</span>
-                </button>
-              ))}
-              {state.engineCatalog.some((e) => e.kind === "acp" && e.available) && (
-                <>
-                  <div role="separator" className="my-1 border-t border-white/10" />
-                  <div className="px-2.5 py-0.5 text-[10px] font-medium text-zinc-500">
-                    ACP Agents
-                  </div>
-                  {state.engineCatalog
-                    .filter((e) => e.kind === "acp" && e.available)
-                    .map((eng) => (
-                      <button
-                        key={eng.agentType}
-                        type="button"
-                        onClick={() => void handleLaunchWorker(eng.agentType)}
-                        className={menuItemClassName}
-                      >
-                        <BrandIcon brand={eng.agentType} size={15} />
-                        <span className="truncate">{eng.label.replace(/\s*\(ACP\)$/i, "")}</span>
-                      </button>
-                    ))}
-                </>
-              )}
-              <div role="separator" className="my-1 border-t border-white/10" />
-              <button
-                type="button"
-                onClick={() => void handleOpenInFinder()}
-                className={menuItemClassName}
-              >
-                <span>Open in Finder</span>
+              <button type="button" className={menuItemClassName} onClick={() => void handleProjectAction("pin")}>
+                {project.pinned ? <PushPinSlash size={14} /> : <PushPin size={14} />}
+                {project.pinned ? t("Unpin") : t("Pin")}
               </button>
+              <button type="button" className={menuItemClassName} onClick={() => void handleProjectAction("archive")}>
+                <Archive size={14} /> {t("Archive")} </button>
+              <button type="button" className={dangerMenuItemClassName} onClick={() => {
+                setProjectMenuOpen(false);
+                setDeleteTarget({ project: true, sessionId: "", label: project.label, worktreeBranch: "" });
+              }}>
+                <Trash size={14} /> {t("Delete")} </button>
             </div>,
             document.body
           )}
@@ -636,7 +501,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                             setRenamingId("");
                           }
                         }}
-                        aria-label="Rename session"
+                        aria-label={t("Rename session")}
                         className="w-full min-w-0 rounded border border-white/[0.24] bg-zinc-950 px-1.5 py-0.5 text-[12px] font-medium text-white focus:outline-none"
                       />
                     ) : (
@@ -656,11 +521,11 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                         size={11}
                         weight="fill"
                         className="shrink-0 text-zinc-500"
-                        aria-label="Pinned"
+                        aria-label={t("Pinned")}
                       />
                     )}
                     {!isRenaming && worker.external ? (
-                      <span className="shrink-0 whitespace-nowrap rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9.5px] leading-none text-teal-300">
+                      <span className="shrink-0 whitespace-nowrap rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9.5px] leading-none text-ui-mcp">
                         MCP
                       </span>
                     ) : !isRenaming && worker.group_template_alias ? (
@@ -690,7 +555,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                     type="button"
                     aria-expanded={isMenuOpen}
                     aria-label={`Session options for ${worker.label}`}
-                    title="Session options"
+                    title={t("Session options")}
                     onClick={(e) =>
                       openSessionMenu(e, {
                         sessionId: worker.id,
@@ -722,7 +587,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                 className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 {showArchived ? <CaretDown size={10} /> : <CaretRight size={10} />}
-                <span>Archived ({resumableArchived.length})</span>
+                <span>{t("Archived (")}{resumableArchived.length})</span>
               </button>
               {showArchived && (
                 <div className="space-y-0.5 pl-2 pt-0.5">
@@ -771,7 +636,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                                   setRenamingId("");
                                 }
                               }}
-                              aria-label="Rename archived session"
+                              aria-label={t("Rename archived session")}
                               className="w-full rounded border border-blue-400/50 bg-zinc-950 px-1.5 py-0.5 text-[11.5px] text-white focus:outline-none"
                             />
                           </div>
@@ -794,8 +659,8 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                               )}
                               <span className="truncate font-mono">{item.label}</span>
                             </span>
-                            <span className="shrink-0 text-[10px] text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                              Resume
+                            <span className="shrink-0 text-[10px] text-ui-blue-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                              {t("Resume")}
                             </span>
                           </button>
                         )}
@@ -804,7 +669,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                             type="button"
                             aria-expanded={isMenuOpen}
                             aria-label={`Archived session options for ${item.label}`}
-                            title="Session options"
+                            title={t("Session options")}
                             onClick={(e) =>
                               openSessionMenu(e, {
                                 sessionId: item.id,
@@ -849,7 +714,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
             className={menuItemClassName}
           >
             <PencilSimple size={13} className="shrink-0 text-zinc-400" />
-            <span>Rename</span>
+            <span>{t("Rename")}</span>
           </button>
 
           {sessionMenu.section === "active" && (
@@ -861,12 +726,12 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
               {sessionMenu.pinned ? (
                 <>
                   <PushPinSlash size={13} className="shrink-0 text-zinc-400" />
-                  <span>Unpin</span>
+                  <span>{t("Unpin")}</span>
                 </>
               ) : (
                 <>
                   <PushPin size={13} className="shrink-0 text-zinc-400" />
-                  <span>Pin</span>
+                  <span>{t("Pin")}</span>
                 </>
               )}
             </button>
@@ -885,7 +750,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
               className={menuItemClassName}
             >
               <ArrowCounterClockwise size={13} className="shrink-0 text-zinc-400" />
-              <span>Resume</span>
+              <span>{t("Resume")}</span>
             </button>
           ) : (
             <button
@@ -894,7 +759,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
               className={menuItemClassName}
             >
               <Archive size={13} className="shrink-0 text-zinc-400" />
-              <span>Archive</span>
+              <span>{t("Archive")}</span>
             </button>
           )}
 
@@ -914,7 +779,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
             className={dangerMenuItemClassName}
           >
             <Trash size={13} className="shrink-0" />
-            <span>Delete</span>
+            <span>{t("Delete")}</span>
           </button>
         </div>,
         document.body
@@ -931,21 +796,20 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Delete session"
+            aria-label={deleteTarget.project ? t("Delete project") : t("Delete session")}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[380px] rounded-2xl border border-white/[0.1] bg-[#121216] p-5 shadow-2xl space-y-3"
+            className="w-full max-w-[380px] rounded-2xl border border-white/[0.1] bg-ui-panel p-5 shadow-2xl space-y-3"
           >
             <div className="space-y-1.5">
               <h3 className="text-[14px] font-semibold text-zinc-100">
-                Delete “{deleteTarget.label}”?
+                {t("Delete “")}{deleteTarget.label}”?
               </h3>
               <p className="text-[12px] leading-relaxed text-zinc-400">
-                This stops the session if running and permanently removes its registration, pin, and local state. Use <span className="text-zinc-200">Archive</span> instead if you want to keep history and restore it later.
+                {deleteTarget.project ? t("Remove this project from the sidebar and clear its saved sidebar preferences? Files and chat history stay on disk.") : <>{t("This stops the session if running and permanently removes its registration, pin, and local state. Use")} <span className="text-zinc-200">{t("Archive")}</span> {t("instead if you want to keep history and restore it later.")}</>}
               </p>
               {deleteTarget.worktreeBranch && (
                 <p className="text-[11.5px] leading-relaxed text-zinc-500">
-                  Managed worktree (<span className="font-mono text-zinc-300">{deleteTarget.worktreeBranch}</span>) will only be removed if it has no uncommitted changes.
-                </p>
+                  {t("Managed worktree (")}<span className="font-mono text-zinc-300">{deleteTarget.worktreeBranch}</span>{t(") will only be removed if it has no uncommitted changes.")} </p>
               )}
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -955,15 +819,15 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                 onClick={() => setDeleteTarget(null)}
                 className="rounded-lg px-3 py-1.5 text-[12px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => void confirmDeleteSession()}
-                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer"
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-[#fff] hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {deleting ? "Deleting…" : "Delete"}
+                {deleting ? t("Deleting…") : t("Delete")}
               </button>
             </div>
           </div>
@@ -1007,7 +871,7 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
   };
 
   const visibleProjects = state.projects.slice();
-  visibleProjects.sort((a, b) => a.label.localeCompare(b.label) || a.root.localeCompare(b.root));
+  visibleProjects.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.label.localeCompare(b.label) || a.root.localeCompare(b.root));
 
   return (
     <aside
@@ -1031,8 +895,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
                 dispatch({ type: "SET_MOBILE_DRAWER", open: false });
                 dispatch({ type: "SET_COMMAND_PALETTE", open: true });
               }}
-              title="Search & Commands"
-              aria-label="Search & Commands"
+              title={t("Search & Commands")}
+              aria-label={t("Search & Commands")}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
             >
               <MagnifyingGlass size={16} />
@@ -1040,8 +904,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
             <button
               type="button"
               onClick={() => dispatch({ type: "SET_MOBILE_DRAWER", open: false })}
-              title="Close Menu"
-              aria-label="Close Menu"
+              title={t("Close Menu")}
+              aria-label={t("Close Menu")}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
             >
               <X size={16} />
@@ -1060,8 +924,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
               type="button"
               disabled={!canGoBack}
               onClick={() => void goBack()}
-              title="Back (⌘[)"
-              aria-label="Go Back"
+              title={t("Back (⌘[)")}
+              aria-label={t("Go Back")}
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                 canGoBack
                   ? "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
@@ -1074,8 +938,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
               type="button"
               disabled={!canGoForward}
               onClick={() => void goForward()}
-              title="Forward (⌘])"
-              aria-label="Go Forward"
+              title={t("Forward (⌘])")}
+              aria-label={t("Go Forward")}
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                 canGoForward
                   ? "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
@@ -1089,8 +953,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
             <button
               type="button"
               onClick={() => dispatch({ type: "SET_COMMAND_PALETTE", open: true })}
-              title="Search & Commands (⌘K)"
-              aria-label="Search & Commands"
+              title={t("Search & Commands (⌘K)")}
+              aria-label={t("Search & Commands")}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
             >
               <MagnifyingGlass size={16} />
@@ -1098,8 +962,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
             <button
               type="button"
               onClick={() => dispatch({ type: "TOGGLE_LEFT_SIDEBAR" })}
-              title="Toggle Sidebar (⌘B)"
-              aria-label="Toggle Sidebar"
+              title={t("Toggle Sidebar (⌘B)")}
+              aria-label={t("Toggle Sidebar")}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
             >
               <LeftSidebarIcon active />
@@ -1125,12 +989,12 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
       </div>
 
       <div className="flex items-center justify-between px-3 pt-2 pb-1">
-        <span className="text-[11px] font-medium text-zinc-500">Projects</span>
+        <span className="text-[11px] font-medium text-zinc-500">{t("Projects")}</span>
         <button
           type="button"
           onClick={() => void handleAddProject()}
-          title="Add Project Folder"
-          aria-label="Add Project Folder"
+          title={t("Add Project Folder")}
+          aria-label={t("Add Project Folder")}
           className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <FolderPlus size={14} />
@@ -1142,13 +1006,13 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
         <div className="flex-1 overflow-y-auto px-2 pt-1 pb-7">
           {visibleProjects.length === 0 ? (
             <div className="px-3 py-8 text-center">
-              <div className="text-[12px] text-zinc-500">No projects registered yet</div>
+              <div className="text-[12px] text-zinc-500">{t("No projects registered yet")}</div>
               <button
                 type="button"
                 onClick={() => void handleAddProject()}
                 className="mt-2.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-[12px] text-zinc-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
-                Open Folder…
+                {t("Open Folder…")}
               </button>
             </div>
           ) : (
@@ -1168,31 +1032,24 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
             dispatch({ type: "SET_MOBILE_DRAWER", open: false });
             dispatch({ type: "SET_SETTINGS_MODAL", open: true, tab: "remote" });
           }}
-          aria-label="Remote Access & Mobile Pairing"
-          title="Remote Access & Mobile Pairing"
+          aria-label={t("Remote Access & Mobile Pairing")}
+          title={t("Remote Access & Mobile Pairing")}
           className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <DeviceMobile size={15} />
         </button>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {state.cronTasks.length > 0 && (
-            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-              {state.cronTasks.length} cron
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              dispatch({ type: "SET_MOBILE_DRAWER", open: false });
-              dispatch({ type: "SET_SETTINGS_MODAL", open: true, tab: "general" });
-            }}
-            aria-label="Settings"
-            title="Settings (⌘,)"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
-          >
-            <GearSix size={15} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            dispatch({ type: "SET_MOBILE_DRAWER", open: false });
+            dispatch({ type: "SET_SETTINGS_MODAL", open: true, tab: "general" });
+          }}
+          aria-label={t("Settings")}
+          title={t("Settings (⌘,)")}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
+        >
+          <GearSix size={15} />
+        </button>
       </footer>
     </aside>
   );

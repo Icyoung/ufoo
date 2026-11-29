@@ -244,7 +244,7 @@ class StatusDisplay {
     const busData = readJSON(agentsFile);
     if (!busData || !busData.agents) return null;
     const meta = busData.agents[subscriber];
-    return meta ? resolveDisplayNickname(this.projectRoot, meta) : null;
+    return meta ? resolveDisplayNickname(meta) : null;
   }
 
   /**

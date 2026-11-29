@@ -161,6 +161,18 @@ function normalizeRuntimeEntry(entry = {}, fallbackProjectRoot = "") {
   };
 }
 
+function resolveRequestProjectRoot(projectId, requestedRoot, defaultRoot) {
+  if (!projectId) return requestedRoot;
+  if (!/^[0-9a-f]{12}$/.test(projectId)) throw new Error("Invalid project_id");
+  let root = requestedRoot;
+  if (!root) {
+    root = buildProjectId(defaultRoot) === projectId ? defaultRoot
+      : readJsonFileSafe(runtimeFilePathByProjectId(projectId))?.project_root;
+  }
+  if (!root || buildProjectId(root) !== projectId) throw new Error("Project identity mismatch");
+  return root;
+}
+
 function readProjectRuntimeByRoot(projectRoot, options = {}) {
   const filePath = runtimeFilePathByProjectRoot(projectRoot, options);
   if (!fs.existsSync(filePath)) return null;
@@ -354,6 +366,7 @@ function getCurrentProjectRuntime(projectRoot, options = {}) {
 module.exports = {
   DEFAULT_STALE_TTL_MS,
   resolveRuntimeDir,
+  resolveRequestProjectRoot,
   runtimeFilePathByProjectId,
   runtimeFilePathByProjectRoot,
   upsertProjectRuntime,

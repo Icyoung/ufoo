@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildProjectId } = require("../../runtime/projects/projectId");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -253,13 +254,15 @@ function collectBusMessages(projectRoot, watermark = {}) {
       if (evt.type !== "message/targeted" || evt.event !== "message") return;
       if (!evt.data || !evt.data.message) return;
       if (evt.seq > maxSeq) maxSeq = evt.seq;
+      const recipient = evt.subscriber_ids?.length === 1 ? evt.subscriber_ids[0] : evt.target;
       entries.push({
+        project_id: buildProjectId(projectRoot),
         ts: evt.timestamp,
         source: "bus",
         from: nicknames.get(evt.publisher) || evt.publisher,
         fromId: evt.publisher,
-        to: nicknames.get(evt.target) || evt.target,
-        toId: evt.target,
+        to: nicknames.get(recipient) || recipient,
+        toId: recipient,
         message: evt.data.message,
       });
     });
@@ -441,6 +444,7 @@ function appendBusEntry(projectRoot, { seq, timestamp, publisher, target, messag
 
     const nicknameMap = nicknames || buildNicknameLookup(projectRoot);
     const entry = {
+      project_id: buildProjectId(projectRoot),
       ts: timestamp,
       source: "bus",
       from: nicknameMap.get(publisher) || publisher,

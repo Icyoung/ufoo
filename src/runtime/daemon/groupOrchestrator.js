@@ -18,10 +18,7 @@ const { getUfooPaths } = require("../../coordination/state/paths");
 const { associateAgentWithGroup } = require("./agentRecoveryGroups");
 const { reconcileGroupStatus } = require("./groupStatus");
 const { normalizeInternalAgentType } = require("../contracts/agentMode");
-const {
-  normalizeNicknameSegment,
-  buildProjectNicknamePrefix,
-} = require("./nicknameScope");
+const { buildProjectId } = require("../projects/projectId");
 
 function asTrimmedString(value) {
   if (typeof value !== "string") return "";
@@ -73,18 +70,6 @@ function normalizeInstanceId(value = "") {
 
 function normalizeGroupId(value = "") {
   return normalizeInstanceId(value);
-}
-
-function buildRuntimeNickname(projectPrefix, nickname) {
-  const prefix = normalizeNicknameSegment(projectPrefix, "project");
-  const logicalName = normalizeNicknameSegment(nickname, "agent");
-  return `${prefix}-${logicalName}`;
-}
-
-function resolveMemberScopedNickname(member = {}) {
-  return asTrimmedString(member.scoped_nickname)
-    || asTrimmedString(member.runtime_nickname)
-    || asTrimmedString(member.nickname);
 }
 
 function buildLaunchPlan(templateDoc = {}) {
@@ -334,7 +319,6 @@ function resolveAutoAgentType(projectRoot, requestedType, internalOnly = false) 
 function buildExecutionPlan({
   projectRoot,
   groupId,
-  projectNicknamePrefix,
   templateEntry,
   templateDoc,
   plan,
@@ -353,7 +337,6 @@ function buildExecutionPlan({
   const roster = plan.map((item) => {
     const resolvedType = resolveAutoAgentType(projectRoot, item.requested_type || item.type, internalOnly);
     const profile = profileByNickname.get(item.nickname) || null;
-    const runtimeNickname = buildRuntimeNickname(projectNicknamePrefix, item.nickname);
     return {
       nickname: item.nickname,
       requested_type: item.requested_type || item.type,
@@ -383,7 +366,6 @@ function buildExecutionPlan({
     const relation = relationships.get(item.nickname) || { upstream: [], downstream: [] };
     const upstream = pickRosterMembers(roster, relation.upstream);
     const downstream = pickRosterMembers(roster, relation.downstream);
-    const runtimeNickname = buildRuntimeNickname(projectNicknamePrefix, item.nickname);
     const metadata = buildGroupPromptMetadata({
       groupId,
       templateAlias: templateEntry.alias || asTrimmedString(templateInfo.alias),
@@ -447,7 +429,6 @@ function buildExecutionPlan({
       ...item,
       requested_type: item.requested_type || item.type,
       type: resolvedType,
-      scoped_nickname: runtimeNickname,
       ...resolveGroupModelConfig(item.model_config, resolvedType,
         nativeProvider),
       resolved_profile: profile ? profile.resolved_profile : "",
@@ -478,7 +459,7 @@ function buildExecutionPlan({
 function buildDefaultRuntime({
   groupId,
   instance,
-  projectNicknamePrefix,
+  projectId,
   templateEntry,
   plan,
   rosterVersion,
@@ -498,7 +479,7 @@ function buildDefaultRuntime({
     template_version: Number.isInteger(templateEntry.schemaVersion) ? templateEntry.schemaVersion : null,
     template_source: templateEntry.source || "",
     template_file: templateEntry.filePath || "",
-    project_nickname_prefix: projectNicknamePrefix || "",
+    project_id: projectId || "",
     roster_version: rosterVersion || "",
     created_at: createdAt,
     started_at: createdAt,
@@ -513,9 +494,9 @@ function buildDefaultRuntime({
       })),
     members: plan.map((item, idx) => ({
       index: idx,
+      project_id: projectId,
       template_agent_id: item.id || "",
       nickname: item.nickname,
-      scoped_nickname: item.scoped_nickname || item.runtime_nickname || "",
       requested_type: item.requested_type || item.type,
       type: item.type,
       role: item.role || "",
@@ -813,7 +794,7 @@ function createGroupOrchestrator(options = {}) {
     const plan = buildLaunchPlan(validated.entry.data);
     const templateDefaults = (validated.entry.data && validated.entry.data.defaults) || {};
     const groupId = generateGroupId(validated.entry.alias || alias, instance);
-    const projectNicknamePrefix = buildProjectNicknamePrefix(projectRoot);
+    const projectId = buildProjectId(projectRoot);
 
     if (instance && !normalizeInstanceId(instance)) {
       return {
@@ -834,7 +815,6 @@ function createGroupOrchestrator(options = {}) {
     const compiled = buildExecutionPlan({
       projectRoot,
       groupId,
-      projectNicknamePrefix,
       templateEntry: validated.entry,
       templateDoc: validated.entry.data,
       plan,
@@ -853,11 +833,10 @@ function createGroupOrchestrator(options = {}) {
         status: "dry_run",
         group_id: groupId,
         template_alias: validated.entry.alias,
-        project_nickname_prefix: projectNicknamePrefix,
+        project_id: projectId,
         roster_version: compiled.rosterVersion,
         members: compiled.executionPlan.map((item) => ({
           nickname: item.nickname,
-          scoped_nickname: item.scoped_nickname,
           type: item.type,
           role: item.role,
           ...(item.model_source ? { model: item.model, reasoning_effort: item.reasoning_effort, model_source: item.model_source } : {}),
@@ -885,7 +864,7 @@ function createGroupOrchestrator(options = {}) {
     const runtime = buildDefaultRuntime({
       groupId,
       instance,
-      projectNicknamePrefix,
+      projectId,
       templateEntry: validated.entry,
       plan: compiled.executionPlan,
       rosterVersion: compiled.rosterVersion,
@@ -998,7 +977,7 @@ function createGroupOrchestrator(options = {}) {
         internal_only: params.internal_only === true,
         agent: item.type,
         count: 1,
-        nickname: item.scoped_nickname || item.runtime_nickname,
+        nickname: item.nickname,
         require_activity_monitor: true,
         tmux_layout_context: tmuxLayoutContext,
         ...launchHostContext,
@@ -1031,7 +1010,7 @@ function createGroupOrchestrator(options = {}) {
       }
 
       const reused = Boolean(launchResult.skipped);
-      const subscriberId = pickLaunchSubscriber(projectRoot, launchResult, item.scoped_nickname || item.runtime_nickname);
+      const subscriberId = pickLaunchSubscriber(projectRoot, launchResult, item.nickname);
       member.status = reused ? "reused" : "active";
       member.managed = !reused;
       member.subscriber_id = subscriberId || "";
@@ -1048,7 +1027,7 @@ function createGroupOrchestrator(options = {}) {
       if (!reused) {
         rollbackTargets.push({
           memberIndex: i,
-          target: subscriberId || item.scoped_nickname || item.runtime_nickname,
+          target: subscriberId || item.nickname,
         });
       } else if (!canReuseBootstrappedMember(member, item, subscriberId)) {
         const priorBootstrap = findAppliedBootstrapRecord(
@@ -1212,7 +1191,7 @@ function createGroupOrchestrator(options = {}) {
       if (!member || member.managed === false) continue;
       if (member.status !== "active") continue;
       const target = asTrimmedString(member.subscriber_id)
-        || resolveMemberScopedNickname(member);
+        || member.nickname;
       if (!target) continue;
       activeMembers.push({ index: i, target });
     }

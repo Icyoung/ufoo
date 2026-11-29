@@ -1,3 +1,4 @@
+import { t, useAppearance } from "./appearance";
 import React, { Component, useEffect, useMemo } from "react";
 import {
   ArrowLeft,
@@ -29,19 +30,18 @@ class AppErrorBoundary extends Component<
   render() {
     if (this.state.error) {
       return (
-        <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-[#0c0c0e] p-8 text-center text-zinc-200">
+        <div className="flex h-[100dvh] w-full flex-col items-center justify-center bg-ui-canvas p-8 text-center text-zinc-200">
           <div className="max-w-md space-y-3 rounded-xl border border-white/[0.1] bg-zinc-950 p-5">
-            <div className="text-[14px] font-semibold text-zinc-100">UI Render Error</div>
-            <div className="font-mono text-[11.5px] text-rose-300 break-words">
+            <div className="text-[14px] font-semibold text-zinc-100">{t("UI Render Error")}</div>
+            <div className="font-mono text-[11.5px] text-ui-rose-300 break-words">
               {this.state.error.message}
             </div>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-blue-500 cursor-pointer"
+              className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12px] font-medium text-[#fff] hover:bg-blue-500 cursor-pointer"
             >
-              Reload Window
-            </button>
+              {t("Reload Window")} </button>
           </div>
         </div>
       );
@@ -181,14 +181,14 @@ function WorkbenchShell() {
   }
 
   return (
-    <div className="relative flex h-[100dvh] w-full pb-[env(safe-area-inset-bottom)] md:pb-0 flex-col md:flex-row overflow-hidden bg-[#0c0c0e] md:bg-transparent text-zinc-100">
+    <div className="relative flex h-[100dvh] w-full pb-[env(safe-area-inset-bottom)] md:pb-0 flex-col md:flex-row overflow-hidden bg-ui-canvas md:bg-transparent text-zinc-100">
       {/* Compact Mobile Top Bar (< md only) */}
       <header className="flex md:hidden shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-zinc-950/95 px-2.5 py-2 safe-top backdrop-blur-xl">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => dispatch({ type: "SET_MOBILE_DRAWER", open: true })}
-            aria-label="Open Projects Menu"
+            aria-label={t("Open Projects Menu")}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-zinc-300 hover:bg-white/[0.08] hover:text-white active:scale-95 transition-all cursor-pointer"
           >
             <List size={19} weight="bold" />
@@ -239,7 +239,7 @@ function WorkbenchShell() {
           className="fixed inset-0 z-40 flex md:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Workspace Navigation"
+          aria-label={t("Workspace Navigation")}
         >
           <div
             onClick={() => dispatch({ type: "SET_MOBILE_DRAWER", open: false })}
@@ -288,7 +288,7 @@ function WorkbenchShell() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex h-[560px] max-h-[85vh] w-full max-w-[600px] overflow-hidden rounded-2xl border border-white/[0.11] bg-[#0c0c0e] shadow-2xl"
+            className="flex h-[560px] max-h-[85vh] w-full max-w-[600px] overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-canvas shadow-2xl"
           >
             <ApprovalInbox
               onCloseModal={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: false })}
@@ -311,6 +311,7 @@ function WorkbenchShell() {
 }
 
 export function App() {
+  useAppearance();
   return (
     <AppErrorBoundary>
       <WorkspaceProvider>

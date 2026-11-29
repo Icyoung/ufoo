@@ -5,11 +5,37 @@ const { randomUUID } = require("crypto");
 const agent = require("./agent");
 const { buildPlanSetPayload } = require("../ui/agentPresentation");
 
+function sanitizeMessagesForProviderSwitch(messages = []) {
+  if (!Array.isArray(messages)) return [];
+  return messages.map((msg) => {
+    if (!msg || typeof msg !== "object") return msg;
+    const copy = { ...msg };
+    delete copy.reasoning_content;
+    delete copy.reasoning;
+    if (Array.isArray(copy.content)) {
+      const filtered = copy.content.filter((b) => b && b.type !== "thinking" && b.type !== "redacted_thinking");
+      copy.content = filtered.length > 0 ? filtered : [{ type: "text", text: "" }];
+    }
+    return copy;
+  });
+}
+
 function createInternalCodingThread(options = {}) {
   const workspaceRoot = options.workspaceRoot || process.cwd();
   const { normalizeThinkingLevel, applyThinkingLevelToEnv } = require("./thinkingLevels");
-  const resolved = agent.resolveUcodeProviderModel({ workspaceRoot, model: options.model || "" });
-  const initialThinking = normalizeThinkingLevel(options.thinkingLevel || process.env.UFOO_UCODE_THINKING || "") || "medium";
+  const { clampEffortForModel } = require("../agents/providers/modelCapabilities");
+  const explicitProvider = String(options.modelProvider || options.provider || "").trim();
+  const resolved = agent.resolveUcodeProviderModel({
+    workspaceRoot,
+    provider: explicitProvider,
+    model: options.model || "",
+  });
+  const rawThinking = normalizeThinkingLevel(options.thinkingLevel || process.env.UFOO_UCODE_THINKING || "") || "medium";
+  const initialThinking = clampEffortForModel({
+    provider: resolved.provider,
+    model: resolved.model,
+    effort: rawThinking,
+  }) || rawThinking;
   applyThinkingLevelToEnv(initialThinking, process.env);
   const state = {
     workspaceRoot, ...resolved, engine: "ufoo-core",
@@ -135,19 +161,55 @@ function createInternalCodingThread(options = {}) {
     }
   }
 
-  function configure({ model, thinkingLevel, permissionMode } = {}) {
+  function configure({ provider, modelProvider, model, thinkingLevel, permissionMode } = {}) {
+    let contextDirty = false;
+    const nextRawProvider = modelProvider !== undefined ? modelProvider : provider;
+    if (nextRawProvider !== undefined) {
+      const trimmedProvider = String(nextRawProvider || "").trim();
+      const resolvedNext = agent.resolveUcodeProviderModel({
+        workspaceRoot,
+        provider: trimmedProvider,
+        model: model !== undefined ? String(model || "").trim() : "",
+      });
+      if (resolvedNext.provider && resolvedNext.provider !== state.provider) {
+        state.provider = resolvedNext.provider;
+        state.nlMessages = sanitizeMessagesForProviderSwitch(state.nlMessages);
+        contextDirty = true;
+      }
+      if (model === undefined && resolvedNext.model && contextDirty) {
+        state.model = resolvedNext.model;
+      }
+    }
     if (model !== undefined) {
       const nextModel = String(model || "").trim();
-      if (nextModel) {
+      if (nextModel && nextModel !== state.model) {
         state.model = nextModel;
-        state.context = agent.buildNlContext({ workspaceRoot, provider: state.provider, model: state.model });
+        contextDirty = true;
       }
+    }
+    if (contextDirty) {
+      state.context = agent.buildNlContext({ workspaceRoot, provider: state.provider, model: state.model });
     }
     if (thinkingLevel !== undefined) {
       const normalized = normalizeThinkingLevel(thinkingLevel);
       if (normalized) {
-        state.thinking = normalized;
-        applyThinkingLevelToEnv(normalized, process.env);
+        const clamped = clampEffortForModel({
+          provider: state.provider,
+          model: state.model,
+          effort: normalized,
+        }) || normalized;
+        state.thinking = clamped;
+        applyThinkingLevelToEnv(clamped, process.env);
+      }
+    } else if (contextDirty && state.thinking) {
+      const clamped = clampEffortForModel({
+        provider: state.provider,
+        model: state.model,
+        effort: state.thinking,
+      });
+      if (clamped && clamped !== state.thinking) {
+        state.thinking = clamped;
+        applyThinkingLevelToEnv(clamped, process.env);
       }
     }
     if (permissionMode !== undefined) {
@@ -158,6 +220,7 @@ function createInternalCodingThread(options = {}) {
       }
     }
     return {
+      modelProvider: state.provider,
       model: state.model,
       thinkingLevel: state.thinking,
       permissionMode: state.permissionMode,
@@ -178,6 +241,7 @@ function createInternalCodingThread(options = {}) {
 
   return {
     get id() { return state.sessionId; },
+    get modelProvider() { return state.provider; },
     get model() { return state.model; },
     get thinkingLevel() { return state.thinking; },
     get permissionMode() { return state.permissionMode; },

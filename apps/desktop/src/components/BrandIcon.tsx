@@ -2,14 +2,37 @@ import React from "react";
 
 const UFOO_PLANET_ASSET = new URL("../assets/ufoo-planet.png", import.meta.url).href;
 
-const BRAND_ASSETS: Record<string, string> = {
+const themedGlyphs = {
+  cursor: (
+    <svg viewBox="0 0 500 545" width="24" height="24">
+      <path d="m466.383 137.073-206.469-119.2034c-6.63-3.8287-14.811-3.8287-21.441 0l-206.4586 119.2034c-5.5734 3.218-9.0144 9.169-9.0144 15.615v240.375c0 6.436 3.441 12.397 9.0144 15.615l206.4686 119.203c6.63 3.829 14.811 3.829 21.441 0l206.468-119.203c5.574-3.218 9.015-9.17 9.015-15.615v-240.375c0-6.436-3.441-12.397-9.015-15.615zm-12.969 25.25-199.316 345.223c-1.347 2.326-4.904 1.376-4.904-1.319v-226.048c0-4.517-2.414-8.695-6.33-10.963l-195.7577-113.019c-2.3263-1.347-1.3764-4.905 1.3182-4.905h398.6305c5.661 0 9.199 6.136 6.368 11.041h-.009z" />
+    </svg>
+  ),
+  codex: (
+    <path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" />
+  ),
+  grok: (
+    <path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815" />
+  ),
+  kimi: (
+    <>
+      <path fill="#1783FF" d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z" />
+      <path d="M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z" />
+    </>
+  ),
+  opencode: (
+    <>
+      <path opacity={0.4} d="M8 10h8v8H8z" />
+      <path d="M16 6H8v12h8V6zm4 16H4V2h16v20z" />
+    </>
+  ),
+};
+
+const BRAND_ASSETS = {
+  workbuddy: new URL("../assets/brands/workbuddy.png", import.meta.url).href,
   claude: new URL("../assets/brands/claude.svg", import.meta.url).href,
-  codex: new URL("../assets/brands/codex.svg", import.meta.url).href,
   antigravity: new URL("../assets/brands/antigravity.svg", import.meta.url).href,
   gemini: new URL("../assets/brands/gemini.svg", import.meta.url).href,
-  opencode: new URL("../assets/brands/opencode.svg", import.meta.url).href,
-  kimi: new URL("../assets/brands/kimi.svg", import.meta.url).href,
-  grok: new URL("../assets/brands/grok.svg", import.meta.url).href,
   goose: new URL("../assets/brands/goose.svg", import.meta.url).href,
   ufoo: UFOO_PLANET_ASSET,
   ucode: UFOO_PLANET_ASSET,
@@ -84,7 +107,7 @@ function saveProjectColorRegistry(registry: Record<string, Record<string, number
   }
 }
 
-export function resolveBrandKey(raw?: string): keyof typeof BRAND_ASSETS | null {
+export function resolveBrandKey(raw?: string): keyof typeof BRAND_ASSETS | keyof typeof themedGlyphs | null {
   const s = String(raw || "").trim().toLowerCase();
   if (!s) return null;
   if (s.includes("claude") || s.includes("anthropic")) return "claude";
@@ -99,6 +122,8 @@ export function resolveBrandKey(raw?: string): keyof typeof BRAND_ASSETS | null 
   if (s.includes("gemini")) return "gemini";
   if (s.includes("opencode")) return "opencode";
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";
+  if (s.includes("workbuddy") || s.includes("codebuddy")) return "workbuddy";
+  if (s.includes("cursor")) return "cursor";
   if (s.includes("grok") || s.includes("xai")) return "grok";
   if (s.includes("goose")) return "goose";
   if (s === "ucode" || s.startsWith("ucode-") || s.startsWith("ucode:")) return "ucode";
@@ -263,6 +288,21 @@ export function BrandIcon({
 }) {
   const key = resolveBrandKey(brand);
   if (!key) return null;
+  if (key === "cursor" || key === "grok" || key === "codex" || key === "kimi" || key === "opencode") {
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="currentColor"
+        fillRule="evenodd"
+        className={`shrink-0 select-none text-zinc-100 ${className}`}
+      >
+        {themedGlyphs[key]}
+      </svg>
+    );
+  }
   const src = BRAND_ASSETS[key];
 
   // Only `ufoo` uses the original orange planet asset; `ucode` always renders with a non-orange palette tint.

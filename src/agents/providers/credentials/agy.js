@@ -8,7 +8,15 @@ const path = require("path");
 const { promisify } = require("util");
 
 const DEFAULT_AGY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
+const DEFAULT_AGY_HUB_VERSION = "2.35.2";
+const DEFAULT_AGY_HUB_CHANGELIST = "1029311855";
 const AGY_SETUP_HINT = "Sign in with `agy`, or set UFOO_AGY_ACCESS_TOKEN or UFOO_AGY_AUTH_PATH.";
+
+function buildDefaultAgyUserAgent(platform = process.platform, arch = process.arch) {
+  const osType = platform === "win32" ? "windows" : (platform === "linux" ? "linux" : "darwin");
+  const normArch = arch === "x64" ? "amd64" : (arch || "arm64");
+  return `antigravity/hub/${DEFAULT_AGY_HUB_VERSION} (aidev_client; os_type=${osType}; arch=${normArch}; cl=${DEFAULT_AGY_HUB_CHANGELIST})`;
+}
 const CLOUD_CODE_ORIGINS = new Set([
   DEFAULT_AGY_BASE_URL,
   "https://cloudcode-pa.googleapis.com",
@@ -158,7 +166,9 @@ async function resolveAgyCredentials({
   if (Date.parse(credential.expiresAt) <= Date.now()) {
     throw new Error("Antigravity access token expired. Renew it with the client that manages it.");
   }
-  credential.userAgent = String(env.UFOO_AGY_USER_AGENT || storedUserAgent || "antigravity/hub/2.32.1 darwin/arm64").trim();
+  credential.userAgent = String(
+    env.UFOO_AGY_USER_AGENT || storedUserAgent || buildDefaultAgyUserAgent(platform, process.arch)
+  ).trim();
   if (!projectId && requireProject) {
     if (!CLOUD_CODE_ORIGINS.has(new URL(baseUrl).origin)) {
       throw new Error("Set UFOO_AGY_PROJECT_ID for the configured Antigravity API URL.");
@@ -168,4 +178,12 @@ async function resolveAgyCredentials({
   return { ...credential, projectId };
 }
 
-module.exports = { DEFAULT_AGY_BASE_URL, AGY_SETUP_HINT, resolveAgyCredentials, buildAgyHeaders };
+module.exports = {
+  DEFAULT_AGY_BASE_URL,
+  DEFAULT_AGY_HUB_VERSION,
+  DEFAULT_AGY_HUB_CHANGELIST,
+  AGY_SETUP_HINT,
+  buildDefaultAgyUserAgent,
+  resolveAgyCredentials,
+  buildAgyHeaders,
+};

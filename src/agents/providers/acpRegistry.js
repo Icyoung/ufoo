@@ -7,6 +7,20 @@ const { loadConfig } = require("../../config");
 
 const BUILTIN_ACP_AGENTS = Object.freeze([
   Object.freeze({
+    id: "workbuddy",
+    label: "WorkBuddy (ACP)",
+    command: "codebuddy",
+    args: ["--acp"],
+    description: "Tencent CodeBuddy Code via Agent Client Protocol",
+  }),
+  Object.freeze({
+    id: "cursor",
+    label: "Cursor (ACP)",
+    command: "cursor-agent",
+    args: ["acp"],
+    description: "Cursor CLI via Agent Client Protocol",
+  }),
+  Object.freeze({
     id: "gemini",
     label: "Gemini CLI (ACP)",
     command: "gemini",

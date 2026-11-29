@@ -260,8 +260,8 @@ describe("daemon ops internal launch", () => {
 
     expect(process.env.UFOO_PARENT_PID).toBe(originalParentPid);
     expect(childEnv.UFOO_PARENT_PID).toBe(String(process.pid));
-    expect(childEnv.UFOO_SCOPED_NICKNAME).toBe("project-a/worker");
-    expect(agents[subscriberId].scoped_nickname).toBe("project-a/worker");
+    expect(childEnv.UFOO_SUBSCRIBER_ID).toBe(subscriberId);
+    expect(agents[subscriberId].subscriber_id).toBe(subscriberId);
   });
 
   test("uses bus-generated numbered nickname for default internal codex launch", async () => {

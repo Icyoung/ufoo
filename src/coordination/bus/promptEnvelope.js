@@ -32,7 +32,7 @@ function getPublisherId(evt = {}) {
 }
 
 function getAgentNickname(meta = {}) {
-  return asTrimmedString(meta.display_nickname || meta.nickname || meta.scoped_nickname);
+  return asTrimmedString(meta.display_nickname || meta.nickname);
 }
 
 function buildPromptInjectionText(evt = {}, subscriber = "", agents = {}) {

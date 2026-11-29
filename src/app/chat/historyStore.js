@@ -253,7 +253,7 @@ function appendChatHistory(projectRoot, type, text, meta = {}, options = {}) {
       ts: new Date().toISOString(),
       type,
       text: value,
-      meta: meta && typeof meta === "object" ? meta : {},
+      meta: { ...meta, project_id: projectRootToId(projectRoot) },
     })}\n`);
   } catch {
     // best-effort

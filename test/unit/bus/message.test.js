@@ -150,10 +150,10 @@ describe('MessageManager', () => {
       expect(targets).toEqual(['claude-code:abc123']);
     });
 
-    it('should resolve short nickname to project-scoped subscriber metadata', () => {
+    it('should resolve short nickname to project subscriber metadata', () => {
       busData.agents['codex:review123'] = {
         agent_type: 'codex',
-        scoped_nickname: 'ufoo-message-test-reviewer',
+        nickname: 'reviewer',
         status: 'active',
       };
       manager = new MessageManager(testBusDir, busData, mockQueueManager, {
@@ -241,10 +241,10 @@ describe('MessageManager', () => {
       expect(manager.targetMatches('architect', 'claude-code:abc123')).toBe(true);
     });
 
-    it('should match short nickname against project-scoped subscriber metadata', () => {
+    it('should match short nickname against project subscriber metadata', () => {
       busData.agents['codex:review123'] = {
         agent_type: 'codex',
-        scoped_nickname: 'ufoo-message-test-reviewer',
+        nickname: 'reviewer',
         status: 'active',
       };
       manager = new MessageManager(testBusDir, busData, mockQueueManager, {
@@ -336,10 +336,10 @@ describe('MessageManager', () => {
       expect(mockQueueManager.appendPending).toHaveBeenCalledTimes(2);
     });
 
-    it('should send short nickname to project-scoped group member metadata', async () => {
+    it('should send short nickname to group member metadata', async () => {
       busData.agents['codex:review123'] = {
         agent_type: 'codex',
-        scoped_nickname: 'ufoo-message-test-reviewer',
+        nickname: 'reviewer',
         status: 'active',
       };
       manager = new MessageManager(testBusDir, busData, mockQueueManager, {
@@ -352,7 +352,7 @@ describe('MessageManager', () => {
       expect(mockQueueManager.appendPending).toHaveBeenCalledWith(
         'codex:review123',
         expect.objectContaining({
-          target: 'reviewer',
+          target: 'codex:review123',
           data: { message: 'Please review', injection_mode: 'immediate' },
         })
       );

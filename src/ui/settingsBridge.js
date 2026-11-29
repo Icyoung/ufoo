@@ -14,8 +14,9 @@ const PROVIDER_OPTIONS = Object.freeze([
 ]);
 
 function buildSettingsSnapshot(settings = {}) {
-  const { normalizeAgentProvider } = require("../config");
+  const { normalizeAgentProvider, normalizeWorkerDefaults } = require("../config");
   const agentProvider = normalizeAgentProvider(settings.agentProvider || "codex-cli");
+  const workerDefaults = normalizeWorkerDefaults(settings.workerDefaults, settings);
   return {
     agent_provider: agentProvider,
     agent_model: settings.agentModel || "",
@@ -25,13 +26,26 @@ function buildSettingsSnapshot(settings = {}) {
     worktree_policy: settings.worktreePolicy || "never",
     permission_mode: settings.permissionMode || "auto_edit",
     acp_agents: Array.isArray(settings.acpAgents) ? settings.acpAgents : [],
+    worker_defaults: {
+      ucode: { ...workerDefaults.ucode },
+      codex: { ...workerDefaults.codex },
+      claude: { ...workerDefaults.claude },
+    },
     provider_options: PROVIDER_OPTIONS.map((opt) => ({ ...opt })),
   };
 }
 
 function applySettingsPatch(projectRoot, patch = {}) {
-  const { loadConfig, saveConfig, normalizeAgentProvider, defaultAgentModelForProvider } = require("../config");
-  const { normalizeThinkingLevel } = require("../agents/providers/thinkingLevels");
+  const {
+    loadConfig,
+    saveConfig,
+    normalizeAgentProvider,
+    normalizeOptionalProvider,
+    normalizeWorkerDefaults,
+    defaultAgentModelForProvider,
+  } = require("../config");
+  const { normalizeThinkingLevel, THINKING_LEVEL_ORDER } = require("../agents/providers/thinkingLevels");
+  const { clampEffortForModel } = require("../agents/providers/modelCapabilities");
   const current = loadConfig(projectRoot);
   const next = {};
   if (patch.agent_provider != null || patch.agentProvider != null) {
@@ -58,6 +72,70 @@ function applySettingsPatch(projectRoot, patch = {}) {
   if (Array.isArray(patch.acp_agents) || Array.isArray(patch.acpAgents)) {
     next.acpAgents = patch.acp_agents ?? patch.acpAgents;
   }
+  const rawWorkerDefaults = patch.worker_defaults ?? patch.workerDefaults;
+  if (rawWorkerDefaults && typeof rawWorkerDefaults === "object" && !Array.isArray(rawWorkerDefaults)) {
+    const existingDefaults = normalizeWorkerDefaults(current.workerDefaults, current);
+    const mergedDefaults = {
+      ucode: { ...existingDefaults.ucode },
+      codex: { ...existingDefaults.codex },
+      claude: { ...existingDefaults.claude },
+    };
+    const effectiveMainProvider = next.agentProvider || current.agentProvider || "codex-cli";
+    for (const engine of ["ucode", "codex", "claude"]) {
+      const entry = rawWorkerDefaults[engine];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const cur = mergedDefaults[engine];
+      const hasProvider = Object.prototype.hasOwnProperty.call(entry, "provider");
+      const rawProv = hasProvider ? String(entry.provider ?? "").trim() : cur.provider;
+      let nextProv = cur.provider;
+      if (hasProvider) {
+        if (!rawProv && engine === "ucode") {
+          nextProv = "";
+        } else if (!rawProv) {
+          nextProv = engine === "claude" ? "claude-cli" : "codex-cli";
+        } else {
+          const normalizedProv = normalizeOptionalProvider(rawProv);
+          if (!normalizedProv) {
+            return { ok: false, error: `Unsupported provider for ${engine}: ${rawProv}` };
+          }
+          nextProv = normalizedProv;
+        }
+      }
+      const providerChangedForEngine = nextProv !== cur.provider;
+      const hasModel = Object.prototype.hasOwnProperty.call(entry, "model");
+      let nextModel = hasModel
+        ? String(entry.model ?? "").trim()
+        : (providerChangedForEngine ? (nextProv ? defaultAgentModelForProvider(nextProv) : "") : cur.model);
+      const hasThinking = Object.prototype.hasOwnProperty.call(entry, "thinking");
+      let nextThinking = cur.thinking;
+      if (hasThinking) {
+        const rawT = String(entry.thinking ?? "").trim();
+        if (!rawT) {
+          nextThinking = "";
+        } else {
+          const normalizedT = normalizeThinkingLevel(rawT);
+          if (!normalizedT) {
+            return { ok: false, error: `Thinking must be ${THINKING_LEVEL_ORDER.join(", ")}` };
+          }
+          nextThinking = normalizedT;
+        }
+      }
+      const effectiveProv = nextProv || effectiveMainProvider;
+      if (nextThinking) {
+        nextThinking = clampEffortForModel({
+          provider: effectiveProv,
+          model: nextModel || defaultAgentModelForProvider(effectiveProv),
+          effort: nextThinking,
+        }) || nextThinking;
+      }
+      mergedDefaults[engine] = {
+        provider: nextProv,
+        model: nextModel,
+        thinking: nextThinking,
+      };
+    }
+    next.workerDefaults = mergedDefaults;
+  }
   if (next.agentBaseUrl) {
     try {
       const url = new URL(next.agentBaseUrl);
@@ -67,9 +145,25 @@ function applySettingsPatch(projectRoot, patch = {}) {
   if (next.agentProvider === "custom" && !(next.agentBaseUrl ?? current.agentBaseUrl)) {
     return { ok: false, error: "Configure the custom API URL first" };
   }
+  const effectiveProvider = next.agentProvider || current.agentProvider || "codex-cli";
+  const effectiveModel = next.agentModel !== undefined ? next.agentModel : current.agentModel;
   if (patch.agent_thinking != null || patch.agentThinking != null) {
-    next.agentThinking = normalizeThinkingLevel(patch.agent_thinking ?? patch.agentThinking);
-    if (!next.agentThinking) return { ok: false, error: "Thinking must be off, low, medium, high, xhigh or max" };
+    const normalized = normalizeThinkingLevel(patch.agent_thinking ?? patch.agentThinking);
+    if (!normalized) return { ok: false, error: `Thinking must be ${THINKING_LEVEL_ORDER.join(", ")}` };
+    next.agentThinking = clampEffortForModel({
+      provider: effectiveProvider,
+      model: effectiveModel || defaultAgentModelForProvider(effectiveProvider),
+      effort: normalized,
+    }) || normalized;
+  } else if (next.agentProvider !== undefined || next.agentModel !== undefined) {
+    const clamped = clampEffortForModel({
+      provider: effectiveProvider,
+      model: effectiveModel || defaultAgentModelForProvider(effectiveProvider),
+      effort: current.agentThinking || "medium",
+    });
+    if (clamped && clamped !== current.agentThinking) {
+      next.agentThinking = clamped;
+    }
   }
   const providerChanged = Boolean(next.agentProvider && next.agentProvider !== current.agentProvider);
   const modelChanged = next.agentModel != null && next.agentModel !== current.agentModel;

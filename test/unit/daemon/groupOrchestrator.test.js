@@ -127,7 +127,6 @@ describe("daemon groupOrchestrator", () => {
   const builtinDir = path.join(TEST_ROOT, "builtin");
   const globalDir = path.join(TEST_ROOT, "global");
   const projectDir = path.join(projectRoot, ".ufoo", "templates", "groups");
-  const runtimeNick = (nickname) => `project-${nickname}`;
   let injectMock;
 
 function createTestOrchestrator(handleOps) {
@@ -180,7 +179,7 @@ function createTestOrchestrator(handleOps) {
     expect(result.members[0]).toEqual(
       expect.objectContaining({
         nickname: "pm",
-        scoped_nickname: runtimeNick("pm"),
+
         resolved_profile: "task-breakdown",
         bootstrap_strategy: "initial-prompt-arg",
       })
@@ -188,7 +187,7 @@ function createTestOrchestrator(handleOps) {
     expect(result.members[1]).toEqual(
       expect.objectContaining({
         nickname: "architect",
-        scoped_nickname: runtimeNick("architect"),
+
         bootstrap_strategy: "system-prompt-file",
       })
     );
@@ -332,17 +331,17 @@ function createTestOrchestrator(handleOps) {
   test("runGroup launches members, injects bootstrap prompts, and persists runtime state", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "ready",
         });
         return [{ action: "launch", ok: true, subscriber_ids: ["codex:pm1"], mode: "internal" }];
       }
-      if (op.action === "launch" && op.nickname === runtimeNick("architect")) {
+      if (op.action === "launch" && op.nickname === "architect") {
         upsertAgentMeta(projectRoot, "claude-code:arch1", {
-          nickname: runtimeNick("architect"),
+          nickname: "architect",
           status: "active",
           activity_state: "ready",
         });
@@ -369,7 +368,7 @@ function createTestOrchestrator(handleOps) {
     expect(runtime.members[0]).toEqual(
       expect.objectContaining({
         subscriber_id: "codex:pm1",
-        scoped_nickname: runtimeNick("pm"),
+
         bootstrap_status: "applied",
         bootstrapped_subscriber_id: "codex:pm1",
         resolved_profile: "task-breakdown",
@@ -378,7 +377,7 @@ function createTestOrchestrator(handleOps) {
     expect(runtime.members[1]).toEqual(
       expect.objectContaining({
         subscriber_id: "claude-code:arch1",
-        scoped_nickname: runtimeNick("architect"),
+
         bootstrap_status: "applied",
         upstream: ["pm"],
       })
@@ -415,7 +414,7 @@ function createTestOrchestrator(handleOps) {
       projectRoot,
       [expect.objectContaining({
         action: "launch",
-        nickname: runtimeNick("pm"),
+        nickname: "pm",
         host_inject_sock: "/tmp/host-inject.sock",
         host_daemon_sock: "/tmp/host-daemon.sock",
         host_name: "horizon",
@@ -432,16 +431,16 @@ function createTestOrchestrator(handleOps) {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
       tmuxContexts.push(op.tmux_layout_context);
-      if (op.nickname === runtimeNick("pm")) {
+      if (op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "ready",
         });
         return [{ action: "launch", ok: true, subscriber_ids: ["codex:pm1"], mode: "tmux" }];
       }
       upsertAgentMeta(projectRoot, "claude-code:arch1", {
-        nickname: runtimeNick("architect"),
+        nickname: "architect",
         status: "active",
         activity_state: "ready",
       });
@@ -460,15 +459,15 @@ function createTestOrchestrator(handleOps) {
   test("runGroup rolls back launched members when a later launch fails", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "ready",
         });
         return [{ action: "launch", ok: true, subscriber_ids: ["codex:pm1"], mode: "internal" }];
       }
-      if (op.action === "launch" && op.nickname === runtimeNick("architect")) {
+      if (op.action === "launch" && op.nickname === "architect") {
         return [{ action: "launch", ok: false, error: "boom" }];
       }
       if (op.action === "close" && op.agent_id === "codex:pm1") {
@@ -494,9 +493,9 @@ function createTestOrchestrator(handleOps) {
   test("runGroup rolls back when claude system-prompt-file bootstrap write fails", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "ready",
         });
@@ -530,9 +529,9 @@ function createTestOrchestrator(handleOps) {
   test("runGroup re-injects bootstrap for reused post-launch members when no matching bootstrap record exists", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "idle",
         });
@@ -544,9 +543,9 @@ function createTestOrchestrator(handleOps) {
           message: "Agent 'pm' already exists",
         }];
       }
-      if (op.action === "launch" && op.nickname === runtimeNick("architect")) {
+      if (op.action === "launch" && op.nickname === "architect") {
         upsertAgentMeta(projectRoot, "claude-code:arch1", {
-          nickname: runtimeNick("architect"),
+          nickname: "architect",
           status: "active",
           activity_state: "ready",
         });
@@ -562,7 +561,7 @@ function createTestOrchestrator(handleOps) {
     expect(result.group.members[0]).toEqual(
       expect.objectContaining({
         nickname: "pm",
-        scoped_nickname: runtimeNick("pm"),
+
         status: "reused",
         bootstrap_status: "applied",
         bootstrapped_subscriber_id: "codex:pm1",
@@ -574,7 +573,7 @@ function createTestOrchestrator(handleOps) {
     expect(result.group.members[1]).toEqual(
       expect.objectContaining({
         nickname: "architect",
-        scoped_nickname: runtimeNick("architect"),
+
         bootstrap_status: "applied",
       })
     );
@@ -642,7 +641,7 @@ function createTestOrchestrator(handleOps) {
       const op = ops[0];
       if (op.action === "launch") {
         upsertAgentMeta(projectRoot, "claude-code:auto1", {
-          nickname: runtimeNick("lead"),
+          nickname: "lead",
           status: "active",
           activity_state: "ready",
         });
@@ -660,7 +659,7 @@ function createTestOrchestrator(handleOps) {
       [expect.objectContaining({
         action: "launch",
         agent: "claude",
-        nickname: runtimeNick("lead"),
+        nickname: "lead",
       })],
       null
     );
@@ -676,9 +675,9 @@ function createTestOrchestrator(handleOps) {
   test("runGroup waits for startup to settle before bootstrap inject", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "working",
         });
@@ -691,9 +690,9 @@ function createTestOrchestrator(handleOps) {
         }, 5);
         return [{ action: "launch", ok: true, subscriber_ids: ["codex:pm1"], mode: "internal" }];
       }
-      if (op.action === "launch" && op.nickname === runtimeNick("architect")) {
+      if (op.action === "launch" && op.nickname === "architect") {
         upsertAgentMeta(projectRoot, "claude-code:arch1", {
-          nickname: runtimeNick("architect"),
+          nickname: "architect",
           status: "active",
           activity_state: "ready",
         });
@@ -713,9 +712,9 @@ function createTestOrchestrator(handleOps) {
   test("runGroup uses system-prompt-file strategy for claude (no inject, no settle delay)", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("lead")) {
+      if (op.action === "launch" && op.nickname === "lead") {
         upsertAgentMeta(projectRoot, "claude-code:lead1", {
-          nickname: runtimeNick("lead"),
+          nickname: "lead",
           status: "active",
           activity_state: "ready",
         });
@@ -761,7 +760,7 @@ function createTestOrchestrator(handleOps) {
       projectRoot,
       [expect.objectContaining({
         action: "launch",
-        nickname: runtimeNick("lead"),
+        nickname: "lead",
         extra_args: ["--append-system-prompt", expect.stringContaining("lead")],
       })],
       null
@@ -777,18 +776,18 @@ function createTestOrchestrator(handleOps) {
   test("runGroup allows bootstrap after prolonged working state", async () => {
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
-      if (op.action === "launch" && op.nickname === runtimeNick("pm")) {
+      if (op.action === "launch" && op.nickname === "pm") {
         upsertAgentMeta(projectRoot, "codex:pm1", {
-          nickname: runtimeNick("pm"),
+          nickname: "pm",
           status: "active",
           activity_state: "working",
           activity_since: new Date(Date.now() - 20).toISOString(),
         });
         return [{ action: "launch", ok: true, subscriber_ids: ["codex:pm1"], mode: "internal" }];
       }
-      if (op.action === "launch" && op.nickname === runtimeNick("architect")) {
+      if (op.action === "launch" && op.nickname === "architect") {
         upsertAgentMeta(projectRoot, "claude-code:arch1", {
-          nickname: runtimeNick("architect"),
+          nickname: "architect",
           status: "active",
           activity_state: "ready",
         });
@@ -806,7 +805,7 @@ function createTestOrchestrator(handleOps) {
     expect(result.group.members[0]).toEqual(
       expect.objectContaining({
         nickname: "pm",
-        scoped_nickname: runtimeNick("pm"),
+
         bootstrap_status: "applied",
         subscriber_id: "codex:pm1",
       })
@@ -923,7 +922,7 @@ function createTestOrchestrator(handleOps) {
       const op = ops[0];
       if (op.action === "launch") {
         upsertAgentMeta(projectRoot, "agy:exp1", {
-          nickname: runtimeNick("explorer"),
+          nickname: "explorer",
           status: "active",
           activity_state: "ready",
         });
@@ -942,7 +941,7 @@ function createTestOrchestrator(handleOps) {
       [expect.objectContaining({
         action: "launch",
         agent: "agy",
-        nickname: runtimeNick("explorer"),
+        nickname: "explorer",
         extra_args: expect.arrayContaining(["-i"]),
       })],
       null,
@@ -986,7 +985,7 @@ function createTestOrchestrator(handleOps) {
       const op = ops[0];
       if (op.action === "launch") {
         upsertAgentMeta(projectRoot, "agy:auto1", {
-          nickname: runtimeNick("lead"),
+          nickname: "lead",
           status: "active",
           activity_state: "ready",
         });
@@ -1004,7 +1003,7 @@ function createTestOrchestrator(handleOps) {
       [expect.objectContaining({
         action: "launch",
         agent: "agy",
-        nickname: runtimeNick("lead"),
+        nickname: "lead",
       })],
       null,
     );

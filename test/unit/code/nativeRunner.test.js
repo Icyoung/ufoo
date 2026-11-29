@@ -1061,6 +1061,23 @@ describe("ucode native runner", () => {
     expect(anthropicConfig.transport).toBe("anthropic-messages");
   });
 
+  test("explicit custom workers use the project gateway even with a Codex main agent", async () => {
+    const baseUrl = "https://worker-gateway.invalid/v1";
+    fs.writeFileSync(path.join(workspaceRoot, ".ufoo", "config.json"), JSON.stringify({
+      agentProvider: "codex-cli", agentBaseUrl: baseUrl, agentApiKey: "worker-key",
+    }));
+    const { resolveUpstreamRuntime } = require("../../../src/agents/providers/upstreamRuntime");
+    const { resolveUcodeProviderModel } = require("../../../src/code/agent");
+    const custom = resolveUcodeProviderModel({ workspaceRoot, provider: "custom", model: "worker-model" });
+    expect(resolveRuntimeConfig({ workspaceRoot, ...custom })).toMatchObject({ baseUrl, apiKey: "worker-key" });
+    await expect(resolveUpstreamRuntime({ projectRoot: workspaceRoot, ...custom })).resolves.toMatchObject({
+      baseUrl, auth: { apiKey: "worker-key" },
+    });
+    const kimi = resolveUcodeProviderModel({ workspaceRoot, provider: "kimi-cli", model: "k3" });
+    expect(kimi.provider).toBe("kimi");
+    expect(new URL(resolveRuntimeConfig({ workspaceRoot, ...kimi }).baseUrl).hostname).toBe("api.kimi.com");
+  });
+
   test("runtime config routes Codex API keys to the public OpenAI Responses API", () => {
     process.env.OPENAI_API_KEY = "sk-openai-test";
     process.env.UFOO_CODEX_BASE_URL = "https://chatgpt.example/backend-api/codex";
@@ -1175,7 +1192,7 @@ describe("ucode native runner", () => {
     const kimiHome = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-kimi-home-"));
     process.env.KIMI_CODE_HOME = kimiHome;
     try {
-      for (const alias of ["kimi", "kimi-code", "moonshot"]) {
+      for (const alias of ["kimi", "kimi-cli", "kimi-code", "moonshot"]) {
         const config = resolveRuntimeConfig({ workspaceRoot, provider: alias });
         expect(config.provider).toBe("kimi");
         expect(config.baseUrl).toBe("https://api.kimi.com/coding/v1");

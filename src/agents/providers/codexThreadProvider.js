@@ -137,6 +137,7 @@ async function* defaultCodexStreamFactory({
 class CodexSdkThread {
   constructor({
     model = "",
+    modelProvider = "codex-cli",
     cwd = "",
     extraArgs = [],
     streamFactory = defaultCodexStreamFactory,
@@ -152,6 +153,7 @@ class CodexSdkThread {
   } = {}) {
     this.id = String(threadId || "").trim();
     this.model = model;
+    this.modelProvider = String(modelProvider || "codex-cli").trim();
     this.cwd = cwd;
     this.extraArgs = Array.isArray(extraArgs) ? extraArgs.slice() : [];
     this.streamFactory = streamFactory;
@@ -160,13 +162,31 @@ class CodexSdkThread {
     this.sdkThread = sdkThread || null;
     this.tools = Array.isArray(tools) ? tools.slice() : [];
     this.permissionMode = String(permissionMode || "").trim();
+    this.mcpConfig = mcpConfig || null;
     this.codexOptions = buildCodexOptions({ codexOptions, mcpConfig });
     this.threadOptions = { ...threadOptions };
     this.messages = [];
   }
 
-  configure({ model, thinkingLevel, permissionMode } = {}) {
+  configure({ modelProvider, model, thinkingLevel, permissionMode, codexOptions } = {}) {
     let changed = false;
+    let clientChanged = false;
+    if (modelProvider !== undefined) {
+      const nextProvider = String(modelProvider || "codex-cli").trim() || "codex-cli";
+      if (nextProvider !== this.modelProvider) {
+        this.modelProvider = nextProvider;
+        clientChanged = true;
+        changed = true;
+      }
+    }
+    if (codexOptions !== undefined) {
+      this.codexOptions = buildCodexOptions({
+        codexOptions: codexOptions && typeof codexOptions === "object" ? codexOptions : {},
+        mcpConfig: this.mcpConfig,
+      });
+      clientChanged = true;
+      changed = true;
+    }
     if (model !== undefined) {
       const nextModel = String(model || "").trim();
       if (nextModel !== this.model) {
@@ -175,12 +195,13 @@ class CodexSdkThread {
       }
     }
     if (thinkingLevel !== undefined) {
+      const { clampEffortForModel } = require("./modelCapabilities");
       const raw = String(thinkingLevel || "").trim().toLowerCase();
-      const mapped = raw === "off" || raw === "none" ? "minimal"
-        : raw === "max" ? "xhigh"
-          : ["minimal", "low", "medium", "high", "xhigh"].includes(raw) ? raw : "";
+      const clamped = raw === "off" || raw === "none"
+        ? "minimal"
+        : clampEffortForModel({ provider: this.modelProvider || "codex-cli", model: this.model, effort: raw });
       const nextOpts = { ...this.threadOptions };
-      if (mapped) nextOpts.modelReasoningEffort = mapped;
+      if (clamped) nextOpts.modelReasoningEffort = clamped;
       else delete nextOpts.modelReasoningEffort;
       if (nextOpts.modelReasoningEffort !== this.threadOptions.modelReasoningEffort) {
         this.threadOptions = nextOpts;
@@ -194,10 +215,15 @@ class CodexSdkThread {
         changed = true;
       }
     }
+    if (clientChanged) {
+      this.codexClient = null;
+      this.id = "";
+    }
     if (changed) {
       this.sdkThread = null;
     }
     return {
+      modelProvider: this.modelProvider,
       model: this.model,
       thinkingLevel: String(this.threadOptions.modelReasoningEffort || ""),
       permissionMode: this.permissionMode,
@@ -282,6 +308,7 @@ class CodexSdkThread {
 class CodexThreadProvider {
   constructor({
     model = "",
+    modelProvider = "codex-cli",
     cwd = "",
     extraArgs = [],
     streamFactory = defaultCodexStreamFactory,
@@ -294,6 +321,7 @@ class CodexThreadProvider {
     threadOptions = {},
   } = {}) {
     this.model = model;
+    this.modelProvider = String(modelProvider || "codex-cli").trim();
     this.cwd = cwd;
     this.extraArgs = Array.isArray(extraArgs) ? extraArgs.slice() : [];
     this.streamFactory = streamFactory;
@@ -301,6 +329,7 @@ class CodexThreadProvider {
     this.codexClient = codexClient || null;
     this.tools = Array.isArray(tools) ? tools.slice() : [];
     this.permissionMode = String(permissionMode || "").trim();
+    this.mcpConfig = mcpConfig || null;
     this.codexOptions = buildCodexOptions({ codexOptions, mcpConfig });
     this.threadOptions = { ...threadOptions };
   }
@@ -308,6 +337,7 @@ class CodexThreadProvider {
   startThread() {
     return new CodexSdkThread({
       model: this.model,
+      modelProvider: this.modelProvider,
       cwd: this.cwd,
       extraArgs: this.extraArgs,
       streamFactory: this.streamFactory,
@@ -315,6 +345,7 @@ class CodexThreadProvider {
       codexClient: this.codexClient,
       tools: this.tools,
       permissionMode: this.permissionMode,
+      mcpConfig: this.mcpConfig,
       codexOptions: this.codexOptions,
       threadOptions: this.threadOptions,
     });
@@ -323,6 +354,7 @@ class CodexThreadProvider {
   resumeThread(threadId = "") {
     return new CodexSdkThread({
       model: this.model,
+      modelProvider: this.modelProvider,
       cwd: this.cwd,
       extraArgs: this.extraArgs,
       streamFactory: this.streamFactory,
@@ -331,6 +363,7 @@ class CodexThreadProvider {
       threadId,
       tools: this.tools,
       permissionMode: this.permissionMode,
+      mcpConfig: this.mcpConfig,
       codexOptions: this.codexOptions,
       threadOptions: this.threadOptions,
     });

@@ -33,6 +33,12 @@ const SETTINGS_MODEL_DEFAULTS = Object.freeze({
   }),
 });
 
+const DEFAULT_WORKER_DEFAULTS = Object.freeze({
+  ucode: Object.freeze({ provider: "", model: "", thinking: "" }),
+  codex: Object.freeze({ provider: "codex-cli", model: "", thinking: "" }),
+  claude: Object.freeze({ provider: "claude-cli", model: "", thinking: "" }),
+});
+
 const DEFAULT_CONFIG = {
   launchMode: "auto",
   daemonTopology: "global",
@@ -53,6 +59,11 @@ const DEFAULT_CONFIG = {
   worktreePolicy: "never",
   permissionMode: "auto_edit",
   acpAgents: [],
+  workerDefaults: {
+    ucode: { ...DEFAULT_WORKER_DEFAULTS.ucode },
+    codex: { ...DEFAULT_WORKER_DEFAULTS.codex },
+    claude: { ...DEFAULT_WORKER_DEFAULTS.claude },
+  },
 };
 
 const DEFAULT_UCODE_CONFIG = {
@@ -133,6 +144,43 @@ function normalizeAgentProvider(value) {
   if (value === "kimi-cli" || value === "kimi") return "kimi-cli";
   if (value === "grok-cli" || value === "grok" || value === "grok-build" || value === "xai") return "grok-cli";
   return "codex-cli";
+}
+
+function normalizeOptionalProvider(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw === "codex" || raw === "codex-cli" || raw === "codex-code") return "codex-cli";
+  if (raw === "claude" || raw === "claude-cli" || raw === "claude-code" || raw === "anthropic") return "claude-cli";
+  if (raw === "agy" || raw === "agy-cli" || raw === "antigravity") return "agy-cli";
+  if (raw === "kimi" || raw === "kimi-cli" || raw === "kimi-code") return "kimi-cli";
+  if (raw === "grok" || raw === "grok-cli" || raw === "grok-build" || raw === "grok-shell" || raw === "xai") return "grok-cli";
+  if (raw === "custom" || raw === "openai") return "custom";
+  return "";
+}
+
+function normalizeWorkerDefaultEntry(raw = {}, fallbackProvider = "") {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const rawProvider = typeof src.provider === "string" ? src.provider.trim() : "";
+  const provider = rawProvider ? (normalizeOptionalProvider(rawProvider) || fallbackProvider) : fallbackProvider;
+  const model = typeof src.model === "string" ? src.model.trim() : "";
+  const thinking = typeof src.thinking === "string" ? src.thinking.trim().toLowerCase() : "";
+  return { provider, model, thinking };
+}
+
+function normalizeWorkerDefaults(raw = {}, legacyUcode = null) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const ucodeRaw = src.ucode && typeof src.ucode === "object" ? src.ucode : {};
+  const legacy = legacyUcode && typeof legacyUcode === "object" ? legacyUcode : {};
+  const mergedUcode = {
+    provider: Object.prototype.hasOwnProperty.call(ucodeRaw, "provider") ? ucodeRaw.provider : (legacy.ucodeProvider || ""),
+    model: Object.prototype.hasOwnProperty.call(ucodeRaw, "model") ? ucodeRaw.model : (legacy.ucodeModel || ""),
+    thinking: Object.prototype.hasOwnProperty.call(ucodeRaw, "thinking") ? ucodeRaw.thinking : (legacy.ucodeThinking || ""),
+  };
+  return {
+    ucode: normalizeWorkerDefaultEntry(mergedUcode, DEFAULT_WORKER_DEFAULTS.ucode.provider),
+    codex: normalizeWorkerDefaultEntry(src.codex, DEFAULT_WORKER_DEFAULTS.codex.provider),
+    claude: normalizeWorkerDefaultEntry(src.claude, DEFAULT_WORKER_DEFAULTS.claude.provider),
+  };
 }
 
 function providerKey(value = "") {
@@ -306,6 +354,10 @@ function loadConfig(projectRoot) {
       ),
       // Merge ucode fields from global config so callers still see them
       ...loadGlobalUcodeConfig(),
+      workerDefaults: normalizeWorkerDefaults(
+        raw.workerDefaults && typeof raw.workerDefaults === "object" ? raw.workerDefaults : globalRaw.workerDefaults,
+        loadGlobalUcodeConfig()
+      ),
     };
   } catch {
     const agentProvider = DEFAULT_CONFIG.agentProvider;
@@ -313,6 +365,7 @@ function loadConfig(projectRoot) {
       ...DEFAULT_CONFIG,
       agentModel: defaultAgentModelForProvider(agentProvider),
       ...DEFAULT_UCODE_CONFIG,
+      workerDefaults: normalizeWorkerDefaults(),
     };
   }
 }
@@ -366,6 +419,9 @@ function saveConfig(projectRoot, config) {
       merged.acpAgents = normalizeAcpAgents(merged.acpAgents);
     } else {
       delete merged.acpAgents;
+    }
+    if (merged.workerDefaults && typeof merged.workerDefaults === "object") {
+      merged.workerDefaults = normalizeWorkerDefaults(merged.workerDefaults);
     }
     writeFileAtomic(target, JSON.stringify(merged, null, 2), { mode: 0o600 });
     return merged;
@@ -466,6 +522,7 @@ function saveGlobalMacConfig(updates = {}) {
 
 module.exports = {
   SETTINGS_MODEL_DEFAULTS,
+  DEFAULT_WORKER_DEFAULTS,
   DEFAULT_BROWSER_CONFIG,
   DEFAULT_MAC_CONFIG,
   globalConfigPath,
@@ -486,6 +543,8 @@ module.exports = {
   normalizeLaunchMode,
   normalizeDaemonTopology,
   normalizeAgentProvider,
+  normalizeOptionalProvider,
+  normalizeWorkerDefaults,
   normalizeAuxModel,
   providerKey,
   sameModelProvider,

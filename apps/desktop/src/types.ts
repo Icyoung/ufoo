@@ -169,6 +169,7 @@ export interface WorkerSummary {
   launch_mode?: string;
   worktree_root?: string;
   worktree_branch?: string;
+  model_provider?: string;
   model?: string;
   thinking_level?: string;
   permission_mode?: PermissionMode | string;
@@ -195,6 +196,7 @@ export interface ArchivedSessionItem {
 }
 
 export interface ProjectTreeNode {
+  pinned?: boolean;
   id: string;
   label: string;
   root: string;
@@ -327,6 +329,7 @@ export interface WorkerViewFrame {
   host_name?: string;
   launch_mode?: string;
   worktree_root?: string;
+  model_provider?: string;
   model?: string;
   thinking_level?: string;
   permission_mode?: PermissionMode | string;
@@ -334,11 +337,41 @@ export interface WorkerViewFrame {
   input_revision: number;
 }
 
+export interface ModelCapabilityDetail {
+  id: string;
+  effort_levels: string[];
+  default_effort: string;
+  supports_effort: boolean;
+}
+
+export interface AvailableProviderItem {
+  id: string;
+  label: string;
+  ready: boolean;
+  detail?: string;
+}
+
+export interface WorkerDefaultEntry {
+  provider: string;
+  model: string;
+  thinking: string;
+}
+
+export interface WorkerDefaultsConfig {
+  ucode: WorkerDefaultEntry;
+  codex: WorkerDefaultEntry;
+  claude: WorkerDefaultEntry;
+}
+
 export interface WorkerModelCatalogResponse {
   ok: boolean;
   agent_id: string;
   provider: string;
+  current_provider?: string;
+  supports_provider_switch?: boolean;
+  available_providers?: AvailableProviderItem[];
   models: string[];
+  model_details?: ModelCapabilityDetail[];
   default_model: string;
   current_model: string;
   current_thinking: string;
@@ -511,6 +544,17 @@ export interface QueuedMessageBucket {
   paused: boolean;
 }
 
+export interface CronTask {
+  id: string;
+  label?: string;
+  summary?: string;
+  title: string;
+  prompt: string;
+  interval: string;
+  onceAt: string;
+  targets: string[];
+}
+
 export interface BackgroundTask {
   id: string;
   title: string;
@@ -534,6 +578,7 @@ export interface SettingsSnapshot {
   worktree_policy?: WorktreePolicy;
   permission_mode?: PermissionMode;
   acp_agents?: Array<{ id: string; label?: string; command: string; args?: string[] }>;
+  worker_defaults?: WorkerDefaultsConfig;
   provider_options?: Array<{ value: string; label: string }>;
 }
 

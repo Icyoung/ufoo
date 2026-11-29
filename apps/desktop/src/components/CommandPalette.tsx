@@ -1,3 +1,4 @@
+import { t, useAppearance } from "../appearance";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useWorkspace } from "../store/workspaceStore";
@@ -16,6 +17,7 @@ interface PaletteAction {
 }
 
 export function CommandPalette() {
+  const { language } = useAppearance();
   const {
     state,
     dispatch,
@@ -70,7 +72,7 @@ export function CommandPalette() {
         list.push({
           id: `launch:${engine.agentType}`,
           section: "Launch",
-          label: `New ${engine.label} worker`,
+          label: t("New {name} worker", engine.label),
           brand: engine.agentType,
           hint: engine.kind.toUpperCase(),
           keywords: `launch new worker start ${engine.label} ${engine.agentType} ${engine.kind}`,
@@ -87,7 +89,7 @@ export function CommandPalette() {
         list.push({
           id: `layout:${l.id}`,
           section: "View",
-          label: l.label,
+          label: t(l.label),
           hint: "⌘W",
           keywords: `window layout mode ${l.id} ${l.label}`,
           run: () => setWindowMode(l.id),
@@ -103,7 +105,7 @@ export function CommandPalette() {
         list.push({
           id: `perm:${p.id}`,
           section: "Safety",
-          label: p.label,
+          label: t(p.label),
           keywords: `permission safety approval ${p.id} ${p.label}`,
           run: () => setPermissionMode(p.id),
         });
@@ -113,7 +115,7 @@ export function CommandPalette() {
     list.push({
       id: "action:onboarding",
       section: "Action",
-      label: "Run Setup & Auth Wizard",
+      label: t("Run Setup & Auth Wizard"),
       hint: "Engines · CLI · MCP",
       keywords: "onboarding setup wizard auth login welcome",
       run: () => dispatch({ type: "SET_ONBOARDING_OPEN", open: true }),
@@ -122,7 +124,7 @@ export function CommandPalette() {
     list.push({
       id: "action:settings",
       section: "Action",
-      label: "Open Settings",
+      label: t("Open Settings"),
       hint: "⌘,",
       keywords: "settings config worktree model acp",
       run: () => dispatch({ type: "SET_SETTINGS_MODAL", open: true }),
@@ -130,6 +132,7 @@ export function CommandPalette() {
 
     return list;
   }, [
+    language,
     state.projects,
     state.scope,
     state.activeRoot,
@@ -196,7 +199,7 @@ export function CommandPalette() {
                 execute(filtered[selectedIdx]);
               }
             }}
-            placeholder="Jump to workspace, launch worker, switch layout…"
+            placeholder={t("Jump to workspace, launch worker, switch layout…")}
             className="flex-1 bg-transparent text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <kbd className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
@@ -207,7 +210,7 @@ export function CommandPalette() {
         <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="py-8 text-center text-[12px] text-zinc-500">
-              No matching commands
+              {t("No matching commands")}
             </div>
           ) : (
             filtered.map((item, idx) => {
@@ -225,7 +228,7 @@ export function CommandPalette() {
                   <div className="flex items-center gap-2 min-w-0">
                     {item.brand && <BrandIcon brand={item.brand} color={item.brandColor} size={14} />}
                     <span className="truncate font-medium">{item.label}</span>
-                    <span className="text-[10.5px] text-zinc-500 shrink-0">{item.section}</span>
+                    <span className="text-[10.5px] text-zinc-500 shrink-0">{t(item.section)}</span>
                   </div>
                   {item.hint && (
                     <span className="font-mono text-[10.5px] text-zinc-500 truncate max-w-[150px]">

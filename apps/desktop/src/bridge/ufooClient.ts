@@ -2204,8 +2204,34 @@ class UfooDesktopBridge {
       };
     }
     if (name === "settings.models") {
-      const models = payload.agent_provider === "codex-cli" ? ["gpt-6.1-sol"] : [];
-      return { ok: Boolean(models.length), models, default_model: models[0] || "" };
+      const prov = String(payload.agent_provider || "codex-cli");
+      const previewCatalogs: Record<string, { models: string[]; efforts: string[]; defaultEffort: string }> = {
+        "codex-cli": { models: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], defaultEffort: "medium" },
+        "claude-cli": { models: ["claude-opus-5-5", "claude-sonnet-4-6", "claude-haiku-4-5"], efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
+        "agy-cli": { models: ["gemini-4-carbon-high", "gemini-3-pro", "gemini-3-flash"], efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
+      };
+      const entry = previewCatalogs[prov] || { models: [], efforts: ["off", "low", "medium", "high"], defaultEffort: "medium" };
+      return {
+        ok: Boolean(entry.models.length),
+        provider: prov,
+        models: entry.models,
+        model_details: entry.models.map((id) => ({
+          id,
+          effort_levels: id === "claude-haiku-4-5" ? [] : entry.efforts,
+          default_effort: id === "claude-haiku-4-5" ? "" : entry.defaultEffort,
+          supports_effort: id !== "claude-haiku-4-5",
+        })),
+        default_model: entry.models[0] || "",
+        thinking_levels: entry.efforts,
+        available_providers: [
+          { id: "codex-cli", label: "Codex", ready: true },
+          { id: "claude-cli", label: "Claude", ready: true },
+          { id: "agy-cli", label: "AGY", ready: true },
+          { id: "kimi-cli", label: "Kimi", ready: false },
+          { id: "grok-cli", label: "Grok", ready: false },
+          { id: "custom", label: "Custom", ready: false },
+        ],
+      };
     }
     if (name === "window.set") {
       const mode = payload.mode || "main";

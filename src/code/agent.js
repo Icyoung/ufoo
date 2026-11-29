@@ -6,6 +6,7 @@ const { runNativeAgentTask } = require("./nativeRunner");
 const { resolveTaskTimeoutMs: resolveNlTaskTimeoutMs, DEFAULT_TASK_TIMEOUT_MS: DEFAULT_NL_TASK_TIMEOUT_MS } = require("../agents/runtime/core/executionBudget");
 const { runDecomposedTask } = require("./taskDecomposer");
 const { loadConfig, defaultAgentModelForProvider, sameModelProvider } = require("../config");
+const { normalizeProvider: normalizeNativeProvider } = require("../agents/providers/providerId");
 const { resolveRuntimeConfig } = require("../agents/providers/runtimeConfig");
 const {
   resolveSessionId,
@@ -286,13 +287,9 @@ function clampContext(text = "", maxChars = 32000) {
 function resolvePlannerProvider(value = "") {
   const text = String(value || "").trim().toLowerCase();
   if (!text) return "";
-  if (text === "claude" || text === "claude-cli" || text === "claude-code" || text === "anthropic") return "anthropic";
-  if (text === "codex" || text === "codex-cli" || text === "codex-code") return "codex";
-  if (text === "agy" || text === "agy-cli" || text === "antigravity") return "agy";
-  if (text === "grok" || text === "grok-cli" || text === "grok-build" || text === "grok-shell" || text === "grok-api") return "grok-build";
-  if (text === "xai") return "xai";
-  if (text === "openai") return "openai";
-  return text;
+  // Keep the gateway selection until runtimeConfig resolves its URL and credentials.
+  if (text === "custom") return text;
+  return normalizeNativeProvider(text);
 }
 
 function extractJsonSummary(text = "") {

@@ -1,8 +1,9 @@
+const { buildProjectId } = require("../projects/projectId");
 const fs = require("fs");
 const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
 const { isMetaActive } = require("../../coordination/bus/utils");
-const { resolveDisplayNickname, resolveScopedNickname } = require("./nicknameScope");
+const { resolveDisplayNickname } = require("./nicknameScope");
 const { readReportSummary, countControllerInboxEntries } = require("../../coordination/report/store");
 const { reconcileGroupStatus } = require("./groupStatus");
 
@@ -147,8 +148,7 @@ function buildStatus(projectRoot, options = {}) {
     : [];
   const active = activeEntries.map(({ id }) => id);
   const activeMeta = activeEntries.map(({ id, meta }) => {
-    const nickname = resolveDisplayNickname(projectRoot, meta);
-    const scoped_nickname = resolveScopedNickname(projectRoot, meta);
+    const nickname = resolveDisplayNickname(meta);
     const display = nickname ? nickname : id;
     const launch_mode = meta?.launch_mode || "unknown";
     const tmux_pane = meta?.tmux_pane || "";
@@ -160,7 +160,8 @@ function buildStatus(projectRoot, options = {}) {
       id,
       agent_type: meta?.agent_type || "",
       nickname,
-      scoped_nickname,
+      project_id: buildProjectId(projectRoot),
+      subscriber_id: id,
       display_nickname: nickname,
       display,
       launch_mode,
@@ -169,6 +170,7 @@ function buildStatus(projectRoot, options = {}) {
       activity_state,
       activity_since,
       activity_detail,
+      model_provider: meta?.model_provider || "",
       model: meta?.model || "",
       thinking_level: meta?.thinking_level || "",
       permission_mode: meta?.permission_mode || "",

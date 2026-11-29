@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildProjectId } = require("../projects/projectId");
 const crypto = require("crypto");
 const net = require("net");
 const path = require("path");
@@ -21,7 +22,6 @@ const {
   MCP_WAIT_FOR_MESSAGE_MAX_TIMEOUT_SECONDS,
 } = require("../contracts/mcpContract");
 const {
-  applyProjectNicknamePrefix,
   checkAndCleanupNickname,
 } = require("./nicknameScope");
 
@@ -71,8 +71,9 @@ function assertSubscriberExists(bus, subscriber) {
   return meta;
 }
 
-function resolveSubscriberArg(args = {}) {
-  const subscriber = String(args.subscriber || args.source || "").trim();
+function resolveSubscriberArg(args, projectRoot) {
+  if (args.project_id && args.project_id !== buildProjectId(projectRoot)) throw Error("Project identity mismatch");
+  const subscriber = String(args.subscriber_id || args.subscriber || args.source || "").trim();
   if (!subscriber) {
     const err = new Error("subscriber is required");
     err.code = "invalid_subscriber";
@@ -256,17 +257,13 @@ async function registerAgentFull(projectRoot, args = {}, options = {}) {
 
   // Nickname scope and conflict check
   let finalNickname = nickname;
-  let scopedNickname = String(args.scoped_nickname || args.scopedNickname || "").trim()
-    || (nickname ? applyProjectNicknamePrefix(projectRoot, nickname, { agentType }) : "");
   if (checkNicknameConflicts && finalNickname) {
     const nickCheck = checkAndCleanupNickname(projectRoot, finalNickname, {
       tty: String(args.tty || ""),
       agentType,
-      scopedNickname,
     });
     if (nickCheck.existing) {
       finalNickname = "";
-      scopedNickname = "";
     }
   }
 
@@ -282,7 +279,6 @@ async function registerAgentFull(projectRoot, args = {}, options = {}) {
     hostSessionId: String(args.hostSessionId || `mcp-${process.pid}`),
     hostCapabilities: hostCapabilities,
     providerSessionId: String(args.providerSessionId || ""),
-    scopedNickname: scopedNickname || String(args.scoped_nickname || args.scopedNickname || finalNickname || "").trim(),
   };
   if (args.skipSessionResolve) joinOptions.skipSessionResolve = true;
   if (reuseSessionId) joinOptions.reuseSessionId = reuseSessionId;
@@ -303,7 +299,7 @@ async function registerAgentFull(projectRoot, args = {}, options = {}) {
   const result = await bus.subscriberManager.join(sessionId, agentType, finalNickname, joinOptions);
   const subscriber = result.subscriber;
   if (finalNickname) {
-    await bus.subscriberManager.rename(subscriber, finalNickname, { scopedNickname });
+    await bus.subscriberManager.rename(subscriber, finalNickname);
   }
   const meta = bus.subscriberManager.getSubscriber(subscriber) || {};
   meta.activity_state = String(args.activity_state || (validateParentPid ? "starting" : "ready"));
@@ -342,7 +338,7 @@ async function registerAgentFull(projectRoot, args = {}, options = {}) {
     session_id: sessionId,
     agent_type: agentType,
     nickname: meta.nickname || result.nickname || finalNickname || "",
-    scoped_nickname: meta.scoped_nickname || result.scopedNickname || scopedNickname || "",
+    project_id: buildProjectId(projectRoot),
     launch_mode: launchMode,
     ...(agentHandle ? {
       agent_handle: agentHandle,
@@ -378,7 +374,7 @@ async function registerAgent(projectRoot, args = {}, options = {}) {
 }
 
 async function heartbeatAgent(projectRoot, args = {}, options = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const bus = ensureBusLoaded(projectRoot);
   const meta = assertAgentHandle(bus, subscriber, args);
   bus.subscriberManager.updateLastSeen(subscriber);
@@ -396,7 +392,7 @@ async function heartbeatAgent(projectRoot, args = {}, options = {}) {
 }
 
 async function publishActivityState(projectRoot, args = {}, options = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const activityState = String(args.activity_state || args.activityState || "").trim();
   if (!activityState) {
     const err = new Error("activity_state is required");
@@ -429,7 +425,7 @@ async function updateAgentMetadata(projectRoot, args = {}, options = {}) {
     "scoped_nickname",
     "scopedNickname",
   ], "update_agent_metadata");
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const bus = ensureBusLoaded(projectRoot);
   const meta = assertAgentHandle(bus, subscriber, args);
   const metadata = args.metadata && typeof args.metadata === "object" ? args.metadata : {};
@@ -448,13 +444,13 @@ async function updateAgentMetadata(projectRoot, args = {}, options = {}) {
     project_root: projectRoot,
     subscriber,
     nickname: nextMeta.nickname || "",
-    scoped_nickname: nextMeta.scoped_nickname || nextMeta.nickname || "",
+    project_id: buildProjectId(projectRoot),
     metadata: nextMeta.mcp_metadata || {},
   };
 }
 
 async function pollInbox(projectRoot, args = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0
     ? Math.floor(Number(args.limit))
     : 50;
@@ -560,7 +556,7 @@ function touchWaitingSubscriber(bus, subscriber, args = {}) {
 }
 
 async function waitForMessage(projectRoot, args = {}, options = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const { afterSeq, timeoutSeconds, limit } = normalizeWaitForMessageArgs(args);
   const signal = options.signal || null;
   const now = typeof options.now === "function" ? options.now : Date.now;
@@ -654,7 +650,7 @@ async function waitForMessage(projectRoot, args = {}, options = {}) {
 }
 
 async function reportAgentStatus(projectRoot, args = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const bus = ensureBusLoaded(projectRoot);
   assertAgentHandle(bus, subscriber, args);
   const reportInput = {
@@ -675,7 +671,7 @@ async function reportAgentStatus(projectRoot, args = {}) {
 }
 
 async function unregisterAgent(projectRoot, args = {}, options = {}) {
-  const subscriber = resolveSubscriberArg(args);
+  const subscriber = resolveSubscriberArg(args, projectRoot);
   const bus = ensureBusLoaded(projectRoot);
   const meta = assertAgentHandle(bus, subscriber, args, {
     allowExpired: true,

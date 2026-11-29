@@ -65,6 +65,18 @@ describe("tool handlers", () => {
     );
   });
 
+  test("dispatch_message binds addressed delivery to the owning project", async () => {
+    const { buildProjectId } = require("../../../src/runtime/projects/projectId");
+    const ctx = { projectRoot, subscriber: sender, eventBus };
+    const target = { subscriber_id: receiver, project_id: buildProjectId(projectRoot) };
+    await expect(dispatchMessageHandler(ctx, { target: { ...target, project_id: "000000000000" }, message: "wrong" }))
+      .rejects.toMatchObject({ code: "invalid_target" });
+    await dispatchMessageHandler(ctx, { target, message: "right" });
+    expect(await eventBus.messageManager.check(receiver)).toMatchObject([
+      { ...target, data: { message: "right" } },
+    ]);
+  });
+
   test("dispatch_message allows broadcast target alias", async () => {
     const result = await dispatchMessageHandler(
       { projectRoot, subscriber: sender, eventBus },

@@ -1,3 +1,4 @@
+const { resolveRequestProjectRoot } = require("../projects/registry");
 const fs = require("fs");
 const path = require("path");
 const net = require("net");
@@ -40,9 +41,7 @@ const {
   rollbackLaunchAfterRoleAssignmentFailure,
 } = require("./soloBootstrap");
 const {
-  applyProjectNicknamePrefix,
   resolveDisplayNickname,
-  resolveScopedNickname,
   checkAndCleanupNickname,
 } = require("./nicknameScope");
 const { resolveNodeExecutable } = require("../process/nodeExecutable");
@@ -91,7 +90,7 @@ function normalizeLaunchAgent(agent = "") {
   return "";
 }
 
-async function renameSpawnedAgent(projectRoot, agentType, nickname, startIso, scopedNickname = "") {
+async function renameSpawnedAgent(projectRoot, agentType, nickname, startIso) {
   if (!nickname) return null;
   const busPath = getUfooPaths(projectRoot).agentsFile;
   const targetType = normalizeBusAgentType(agentType);
@@ -110,11 +109,11 @@ async function renameSpawnedAgent(projectRoot, agentType, nickname, startIso, sc
         await sleep(200);
         continue;
       }
-      let candidates = entries.filter(([, meta]) => !resolveDisplayNickname(projectRoot, meta));
+      let candidates = entries.filter(([, meta]) => !resolveDisplayNickname(meta));
       if (candidates.length === 0) candidates = entries;
       candidates.sort((a, b) => (a[1].joined_at || "").localeCompare(b[1].joined_at || ""));
       const [agentId] = candidates[candidates.length - 1];
-      await eventBus.rename(agentId, nickname, "ufoo-agent", { scopedNickname });
+      await eventBus.rename(agentId, nickname, "ufoo-agent");
       return { ok: true, agent_id: agentId, nickname };
     } catch (err) {
       lastError = err && err.message ? err.message : String(err || "rename failed");
@@ -526,7 +525,7 @@ function resolveSubscriberNickname(projectRoot, subscriberId) {
   try {
     const busPath = getUfooPaths(projectRoot).agentsFile;
     const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
-    return resolveDisplayNickname(projectRoot, bus.agents?.[subscriberId] || {});
+    return resolveDisplayNickname(bus.agents?.[subscriberId] || {});
   } catch {
     return "";
   }
@@ -552,7 +551,6 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
       }
       const requestedNickname = String(op.nickname || "").trim();
       const nickname = requestedNickname;
-      const scopedNickname = applyProjectNicknamePrefix(projectRoot, requestedNickname, { agentType: agent });
       const startTime = new Date(Date.now() - 1000);
       const startIso = startTime.toISOString();
       if (nickname && count > 1) {
@@ -567,7 +565,7 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
       }
       try {
         // Check for existing agent with same nickname
-        const { existing, cleaned } = checkAndCleanupNickname(projectRoot, nickname, { scopedNickname, agentType: agent });
+        const { existing, cleaned } = checkAndCleanupNickname(projectRoot, nickname, { agentType: agent });
         if (existing) {
           if (op.internal_only || runtimeServices.internalOnly) {
             const meta = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents[existing];
@@ -593,7 +591,6 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
         // eslint-disable-next-line no-await-in-loop
         const launchResult = await launchAgent(projectRoot, agent, count, nickname, processManager, {
           internalOnly: op.internal_only === true || runtimeServices.internalOnly === true,
-          scopedNickname,
           launchScope: op.launch_scope || "",
           terminalApp: op.terminal_app || "",
           tmuxTarget: op.tmux_target || op.tmuxTarget || "",
@@ -664,7 +661,7 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
         });
         if (nickname) {
           // eslint-disable-next-line no-await-in-loop
-          const renameResult = await renameSpawnedAgent(projectRoot, agent, nickname, startIso, scopedNickname);
+          const renameResult = await renameSpawnedAgent(projectRoot, agent, nickname, startIso);
           if (renameResult) {
             results.push({ action: "rename", ...renameResult });
           }
@@ -705,13 +702,6 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
           const nicknameManager = new NicknameManager(eventBus.busData || { agents: {} });
           const resolved = nicknameManager.resolveNickname(agentId);
           if (resolved) targetId = resolved;
-          if (!resolved) {
-            const scopedTarget = applyProjectNicknamePrefix(projectRoot, agentId);
-            if (scopedTarget && scopedTarget !== agentId) {
-              const scopedResolved = nicknameManager.resolveNickname(scopedTarget);
-              if (scopedResolved) targetId = scopedResolved;
-            }
-          }
         }
         if (!eventBus.busData?.agents?.[targetId]) {
           results.push({
@@ -723,12 +713,8 @@ async function handleOps(projectRoot, ops = [], processManager = null, runtimeSe
           });
           continue;
         }
-        const targetMeta = eventBus.busData.agents[targetId] || {};
-        const scopedNickname = applyProjectNicknamePrefix(projectRoot, requestedNickname, {
-          agentType: targetMeta.agent_type || "",
-        });
         nickname = requestedNickname;
-        const result = await eventBus.rename(targetId, nickname, "ufoo-agent", { scopedNickname });
+        const result = await eventBus.rename(targetId, nickname, "ufoo-agent");
         results.push({
           action: "rename",
           ok: true,
@@ -813,6 +799,7 @@ async function dispatchMessages(projectRoot, dispatch = [], { strict = false } =
   // Always use "ufoo-agent" as the publisher for daemon messages
   const defaultPublisher = "ufoo-agent";
   const resolveDispatchTarget = (target) => {
+    if (target && typeof target === "object") return target;
     const raw = String(target || "").trim();
     if (!raw || raw === "broadcast") return raw;
     try {
@@ -823,21 +810,8 @@ async function dispatchMessages(projectRoot, dispatch = [], { strict = false } =
         : {};
       if (agents[raw]) return raw;
 
-      const candidates = [raw];
-      const scoped = applyProjectNicknamePrefix(projectRoot, raw);
-      if (scoped && scoped !== raw) candidates.push(scoped);
-
-      for (const candidate of candidates) {
-        for (const [id, meta] of Object.entries(agents)) {
-          if (!meta || meta.status !== "active") continue;
-          if (
-            meta.nickname === candidate
-            || meta.scoped_nickname === candidate
-            || meta.display_nickname === candidate
-          ) {
-            return id;
-          }
-        }
+      for (const [id, meta] of Object.entries(agents)) {
+        if (meta?.status === "active" && meta.nickname === raw) return id;
       }
 
       if (eventBus.messageManager && eventBus.messageManager.resolveTarget(raw).length > 0) {
@@ -1239,7 +1213,16 @@ function startDaemon({
 
   handleIpcRequest = async (req, socket) => {
     if (!req || typeof req !== "object") return;
-    const routedProjectRoot = String(req.project_root || req.projectRoot || "").trim();
+    let routedProjectRoot;
+    try {
+      routedProjectRoot = resolveRequestProjectRoot(req.project_id, String(req.project_root || req.projectRoot || "").trim(), projectRoot);
+      if (req.project_id && !globalRuntimeRouter && !sameProjectRoot(routedProjectRoot, projectRoot)) {
+        throw new Error("Project identity mismatch");
+      }
+    } catch (err) {
+      socket.write(JSON.stringify({ type: IPC_RESPONSE_TYPES.ERROR, code: "invalid_project", error: err.message }) + "\n");
+      return;
+    }
     if (
       globalRuntimeRouter
       && req.type === IPC_REQUEST_TYPES.CLOSE_PROJECT_RUNTIME

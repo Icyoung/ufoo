@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildProjectId } = require("../../runtime/projects/projectId");
 const fs = require("fs");
 const path = require("path");
 const { getTimestamp, ensureDir, safeNameToSubscriber, getTtyProcessInfo } = require("./utils");
@@ -26,13 +27,15 @@ function buildUsedNicknameSet(agents = {}) {
   return set;
 }
 
-function recoverQueueEntry(data, subscriber, queueDir, usedNicknames, now, agentsFile) {
+function recoverQueueEntry(data, subscriber, queueDir, usedNicknames, now, agentsFile, projectRoot) {
   if (!subscriber || data.agents[subscriber]) return false;
 
   if (subscriber === "ufoo-agent") {
     const tty = readQueueTty(queueDir);
     const ttyInfo = tty ? getTtyProcessInfo(tty) : null;
     data.agents[subscriber] = {
+      project_id: buildProjectId(projectRoot),
+      subscriber_id: subscriber,
       agent_type: "ufoo-agent",
       nickname: "ufoo-agent",
       status: "active",
@@ -124,7 +127,7 @@ class BusStore {
       if (!stat.isDirectory()) continue;
 
       const subscriber = safeNameToSubscriber(entry);
-      recovered = recoverQueueEntry(data, subscriber, queueDir, usedNicknames, now, this.agentsFile) || recovered;
+      recovered = recoverQueueEntry(data, subscriber, queueDir, usedNicknames, now, this.agentsFile, this.projectRoot) || recovered;
     }
 
     recovered = reconcileReservedControllerAliases(data, now) || recovered;

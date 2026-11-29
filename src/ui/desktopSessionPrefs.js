@@ -174,6 +174,13 @@ function createDesktopSessionPrefs(controllerRoot) {
     setArchivedMeta,
     clearArchivedMeta,
     purgeSession,
+    purgeProject(root) {
+      mutate(state => {
+        for (const key of ["labels", "pinned", "archivedMeta"]) {
+          state[key] = state[key].filter(item => item.root !== root);
+        }
+      });
+    },
     rekeySession,
   };
 }

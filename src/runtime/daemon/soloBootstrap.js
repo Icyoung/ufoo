@@ -6,9 +6,7 @@ const { prepareUcodeBootstrap } = require("../../code/launcher/ucodeBootstrap");
 const { isMetaActive } = require("../../coordination/bus/utils");
 const { getUfooPaths } = require("../../coordination/state/paths");
 const {
-  applyProjectNicknamePrefix,
   resolveDisplayNickname,
-  resolveScopedNickname,
 } = require("./nicknameScope");
 const { loadAgentsData, saveAgentsData } = require("../../coordination/state/agentsStore");
 const {
@@ -199,22 +197,16 @@ function isLiveAgentMeta(meta) {
 function resolveExistingAgent(projectRoot, target = "") {
   const key = String(target || "").trim();
   if (!key) return null;
-  const scopedKey = applyProjectNicknamePrefix(projectRoot, key);
   const bus = loadBusMeta(projectRoot);
   const agents = bus && bus.agents ? bus.agents : {};
   if (isLiveAgentMeta(agents[key])) {
     return { subscriberId: key, meta: agents[key] };
-  }
-  if (scopedKey && scopedKey !== key && isLiveAgentMeta(agents[scopedKey])) {
-    return { subscriberId: scopedKey, meta: agents[scopedKey] };
   }
   for (const [subscriberId, meta] of Object.entries(agents)) {
     if (
       meta
       && (
         meta.nickname === key
-        || meta.scoped_nickname === key
-        || (scopedKey && scopedKey !== key && (meta.nickname === scopedKey || meta.scoped_nickname === scopedKey))
       )
       && isLiveAgentMeta(meta)
     ) {
@@ -230,8 +222,7 @@ function findOwningGroup(projectRoot, subscriberId = "") {
   const liveMeta = getAgentRuntimeMeta(projectRoot, targetSubscriber);
   if (!isLiveAgentMeta(liveMeta)) return null;
   if (asTrimmedString(liveMeta.role_owner).toLowerCase() === "solo") return null;
-  const liveNickname = resolveDisplayNickname(projectRoot, liveMeta);
-  const liveScopedNickname = resolveScopedNickname(projectRoot, liveMeta);
+  const liveNickname = resolveDisplayNickname(liveMeta);
   const groupsDir = getUfooPaths(projectRoot).groupsDir;
   if (!groupsDir) return null;
   let files = [];
@@ -253,10 +244,6 @@ function findOwningGroup(projectRoot, subscriberId = "") {
         && (
           !liveNickname
           || asTrimmedString(member.nickname) === liveNickname
-          || asTrimmedString(member.scoped_nickname) === liveNickname
-          || asTrimmedString(member.scoped_nickname) === liveScopedNickname
-          || asTrimmedString(member.runtime_nickname) === liveNickname
-          || asTrimmedString(member.runtime_nickname) === liveScopedNickname
         )
       );
       if (found) {

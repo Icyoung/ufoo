@@ -41,7 +41,7 @@ export function WorkspaceFilePreview({ filePath, mime, revision, size }: Props) 
   }, [filePath, mime, revision, size]);
 
   if (error || !url) return <p className="p-3 text-xs text-zinc-400">{error || `Loading preview… ${percent}%`}</p>;
-  if (mime === "text/html") return <iframe title={name} src={url} sandbox="allow-scripts" className="h-full w-full border-0 bg-white" />;
+  if (mime === "text/html") return <iframe title={name} src={url} sandbox="allow-scripts" className="h-full w-full border-0 bg-[#fff]" />;
   if (mime.startsWith("video/")) return <video src={url} aria-label={name} controls playsInline
     className="h-full w-full object-contain" onError={() => setError("This video could not be played in this browser.")} />;
   return <img src={url} alt={name} className="mx-auto max-h-full max-w-full object-contain"

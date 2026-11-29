@@ -17,11 +17,10 @@ function createDesktopArchive(controllerRoot) {
     }
   }
 
-  function update(entry, archived) {
+  function update(entry, archived, key = entry.id ? "sessions" : "projects") {
     withFileLock(file, () => {
       const state = read();
-      const key = entry.id ? "sessions" : "projects";
-      const items = state[key];
+      const items = state[key] ||= [];
       const index = items.findIndex((item) => item.root === entry.root && item.id === entry.id);
       if (archived === (index >= 0)) return;
       if (archived) items.push(entry);
@@ -32,6 +31,16 @@ function createDesktopArchive(controllerRoot) {
 
   return {
     read,
+    pinProject: (root, pinned) => update({ root }, pinned, "pinnedProjects"),
+    forgetProject(root) {
+      withFileLock(file, () => {
+        const state = read();
+        if (!state.projects.some(item => item.root === root)) state.projects.push({ root });
+        state.sessions = state.sessions.filter(item => item.root !== root);
+        state.pinnedProjects = (state.pinnedProjects || []).filter(item => item.root !== root);
+        writeFileAtomic(file, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+      });
+    },
     archiveProject: (root) => update({ root }, true),
     restoreProject: (root) => update({ root }, false),
     archiveSession: (root, id) => update({ root, id }, true),

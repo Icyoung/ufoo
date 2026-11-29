@@ -36,7 +36,7 @@ describe("daemon dispatchMessages", () => {
           },
           "codex:qa123": {
             agent_type: "codex",
-            nickname: "ufoo-qa",
+            nickname: "qa",
             status: "active",
           },
         },
@@ -49,7 +49,7 @@ describe("daemon dispatchMessages", () => {
     fs.rmSync(projectRoot, { recursive: true, force: true });
   });
 
-  test("resolves project-prefixed agent nicknames before sending", async () => {
+  test("resolves project-local agent nicknames before sending", async () => {
     const paths = getUfooPaths(projectRoot);
 
     await dispatchMessages(projectRoot, [{
@@ -74,7 +74,7 @@ describe("daemon dispatchMessages", () => {
 
     const pendingFile = path.join(paths.busDir, "queues", "codex_qa123", "pending.jsonl");
     const pending = readJsonl(pendingFile);
-    expect(pending[0].target).toBe("codex:qa123");
+    expect(pending[0]).toMatchObject({ project_id: events[0].project_id, subscriber_id: "codex:qa123" });
   });
 
   test("logs dispatch failures instead of swallowing them silently", async () => {

@@ -17,7 +17,15 @@ const { normalizeTraceContext } = require("../runtime/protocol/traceContext");
 const { buildRunObservation, observationFingerprint } = require("../runtime/protocol/runObservation");
 const { getTaskIdFromEvent } = require("../../coordination/bus/messageMeta");
 const { enqueueAgentReport } = require("../../runtime/daemon/reportControlBus");
-const { loadConfig, defaultAgentModelForProvider, sameModelProvider } = require("../../config");
+const {
+  loadConfig,
+  defaultAgentModelForProvider,
+  sameModelProvider,
+  normalizeOptionalProvider,
+  normalizeWorkerDefaults,
+} = require("../../config");
+const { clampEffortForModel } = require("../providers/modelCapabilities");
+const { getSharedProviderProxy } = require("../providers/proxy");
 const { createCodexThreadProvider } = require("../providers/codexThreadProvider");
 const { createClaudeThreadProvider } = require("../providers/claudeThreadProvider");
 const { createAgyThreadProvider } = require("../providers/agyThreadProvider");
@@ -860,26 +868,86 @@ function persistAgentRuntimeMeta(projectRoot, subscriber, fields = {}) {
   }
 }
 
-function resolveInternalModel({ projectRoot, provider, extraArgs = [], env = process.env }) {
+function resolveWorkerEngineKey(provider = "") {
+  if (provider === "ucode") return "ucode";
+  if (provider === "codex-cli") return "codex";
+  if (provider === "claude-cli") return "claude";
+  return "";
+}
+
+function resolveInitialModelProvider({ projectRoot, provider, modelProvider = "", env = process.env } = {}) {
+  const explicit = normalizeOptionalProvider(modelProvider || env?.UFOO_MODEL_PROVIDER || "");
+  if (explicit) return explicit;
+  const engineKey = resolveWorkerEngineKey(provider);
+  const config = loadConfig(projectRoot);
+  const defaults = normalizeWorkerDefaults(config.workerDefaults, config);
+  if (engineKey && defaults[engineKey]?.provider) {
+    return defaults[engineKey].provider;
+  }
+  if (provider === "ucode") {
+    return normalizeOptionalProvider(config.ucodeProvider || config.agentProvider || "") || "codex-cli";
+  }
+  return normalizeOptionalProvider(provider) || provider;
+}
+
+async function buildCrossProviderCodexOptions(projectRoot, modelProvider = "") {
+  const normalized = normalizeOptionalProvider(modelProvider);
+  if (!normalized || normalized === "codex-cli") return {};
+  const proxy = getSharedProviderProxy(projectRoot);
+  await proxy.ensureStarted();
+  return {
+    baseUrl: proxy.responsesBaseUrl(normalized),
+    apiKey: proxy.token,
+  };
+}
+
+async function buildCrossProviderClaudeEnv(projectRoot, modelProvider = "") {
+  const normalized = normalizeOptionalProvider(modelProvider);
+  if (!normalized || normalized === "claude-cli") return null;
+  const proxy = getSharedProviderProxy(projectRoot);
+  await proxy.ensureStarted();
+  const childEnv = { ...process.env };
+  delete childEnv.CLAUDE_CODE_OAUTH_TOKEN;
+  childEnv.ANTHROPIC_BASE_URL = proxy.anthropicBaseUrl(normalized);
+  childEnv.ANTHROPIC_AUTH_TOKEN = proxy.token;
+  childEnv.ANTHROPIC_API_KEY = proxy.token;
+  return childEnv;
+}
+
+function resolveInternalModel({ projectRoot, provider, modelProvider = "", extraArgs = [], env = process.env }) {
   for (let index = 0; index < extraArgs.length; index++) {
     if (["-m", "--model"].includes(extraArgs[index]) && extraArgs[index + 1]) return String(extraArgs[index + 1]);
     if (String(extraArgs[index]).startsWith("--model=")) return String(extraArgs[index]).slice(8);
   }
   if (env.UFOO_AGENT_MODEL) return String(env.UFOO_AGENT_MODEL);
-  // Native ucode resolves its own provider/model in the coding host.
-  if (provider === "ucode") return "";
   const config = loadConfig(projectRoot);
-  return (sameModelProvider(config.agentProvider, provider) && config.agentModel)
-    || defaultAgentModelForProvider(provider);
+  const engineKey = resolveWorkerEngineKey(provider);
+  const defaults = normalizeWorkerDefaults(config.workerDefaults, config);
+  const effectiveProvider = normalizeOptionalProvider(modelProvider) || resolveInitialModelProvider({ projectRoot, provider, env });
+  const engineDefault = engineKey ? defaults[engineKey] : null;
+  if (engineDefault?.model) {
+    const defaultProv = engineDefault.provider || (provider === "ucode" ? (config.agentProvider || "codex-cli") : provider);
+    if (sameModelProvider(defaultProv, effectiveProvider)) {
+      return engineDefault.model;
+    }
+  }
+  // Native ucode resolves its own provider/model in the coding host when no explicit default is set.
+  if (provider === "ucode") return "";
+  return (sameModelProvider(config.agentProvider, effectiveProvider) && config.agentModel)
+    || defaultAgentModelForProvider(effectiveProvider);
+}
+
+function resolveInternalCodexEffortArg(extraArgs = []) {
+  for (let index = 0; index < extraArgs.length; index++) {
+    if (!["-c", "--config"].includes(extraArgs[index])) continue;
+    const match = String(extraArgs[index + 1] || "").match(/^model_reasoning_effort\s*=\s*["']?(none|minimal|low|medium|high|xhigh|max|ultra)["']?$/);
+    if (match) return match[1];
+  }
+  return "";
 }
 
 function resolveInternalCodexEffort(extraArgs = []) {
-  for (let index = 0; index < extraArgs.length; index++) {
-    if (!["-c", "--config"].includes(extraArgs[index])) continue;
-    const match = String(extraArgs[index + 1] || "").match(/^model_reasoning_effort\s*=\s*["']?(none|minimal|low|medium|high|xhigh|max)["']?$/);
-    if (match) return match[1];
-  }
-  return "medium";
+  return resolveInternalCodexEffortArg(extraArgs) || "medium";
 }
 
 function resolveInternalEffortArg(extraArgs = []) {
@@ -899,6 +967,7 @@ function createThreadRuntime({
   projectRoot,
   cwd = "",
   provider,
+  modelProvider = "",
   model,
   thinkingLevel = "",
   extraArgs = [],
@@ -906,14 +975,28 @@ function createThreadRuntime({
   providerSessionId = "",
   permissionMode = "",
   systemPrompt = "",
+  codexOptions = {},
+  claudeEnv = null,
 } = {}) {
   const effectiveCwd = String(cwd || projectRoot || process.cwd());
+  const loadedConfig = loadConfig(projectRoot) || {};
+  const engineKey = resolveWorkerEngineKey(provider);
+  const workerDefaults = normalizeWorkerDefaults(loadedConfig.workerDefaults, loadedConfig);
+  const engineDefault = engineKey ? workerDefaults[engineKey] : null;
+  let currentModelProvider = resolveInitialModelProvider({ projectRoot, provider, modelProvider });
   let currentModel = String(model || "").trim();
-  let currentPermission = String(permissionMode || process.env.UFOO_PERMISSION_MODE || loadConfig(projectRoot)?.permissionMode || "auto_edit").trim();
-  let currentThinking = String(thinkingLevel || process.env.UFOO_AGENT_THINKING || "").trim()
+  let currentPermission = String(permissionMode || process.env.UFOO_PERMISSION_MODE || loadedConfig.permissionMode || "auto_edit").trim();
+  const rawInitialThinking = String(thinkingLevel || process.env.UFOO_AGENT_THINKING || "").trim()
     || (provider === "codex-cli"
-      ? resolveInternalCodexEffort(extraArgs)
-      : (resolveInternalEffortArg(extraArgs) || loadConfig(projectRoot)?.agentThinking || "medium"));
+      ? (resolveInternalCodexEffortArg(extraArgs) || engineDefault?.thinking || loadedConfig.agentThinking || "medium")
+      : (resolveInternalEffortArg(extraArgs) || engineDefault?.thinking || loadedConfig.agentThinking || "medium"));
+  let currentThinking = clampEffortForModel({
+    provider: currentModelProvider || provider,
+    model: currentModel,
+    effort: rawInitialThinking,
+  }) || rawInitialThinking;
+  let activeCodexOptions = codexOptions && typeof codexOptions === "object" ? { ...codexOptions } : {};
+  let activeClaudeEnv = claudeEnv && typeof claudeEnv === "object" ? { ...claudeEnv } : null;
   const disabledRuntime = {
     enabled: false,
     thread: null,
@@ -937,6 +1020,11 @@ function createThreadRuntime({
   }
 
   function applyRuntimePatch(patch = {}) {
+    const rawProvider = patch.model_provider ?? patch.modelProvider;
+    if (rawProvider !== undefined) {
+      const normalized = normalizeOptionalProvider(rawProvider);
+      if (normalized) currentModelProvider = normalized;
+    }
     if (patch.model !== undefined) currentModel = String(patch.model || "").trim();
     const rawThinking = patch.thinking_level ?? patch.thinkingLevel;
     if (rawThinking !== undefined) currentThinking = String(rawThinking || "").trim().toLowerCase() || currentThinking;
@@ -948,27 +1036,44 @@ function createThreadRuntime({
     const { createInternalCodingThread } = require("../../code/internalThread");
     const thread = createInternalCodingThread({
       workspaceRoot: effectiveCwd,
+      modelProvider: currentModelProvider,
       model: currentModel,
       thinkingLevel: currentThinking,
       permissionMode: currentPermission,
       sessionId: initialProviderSessionId,
     });
+    currentModelProvider = normalizeOptionalProvider(thread.modelProvider) || currentModelProvider;
     currentModel = String(thread.model || currentModel || "");
     currentThinking = String(thread.thinkingLevel || currentThinking || "medium");
     return {
       enabled: true, thread,
-      getRuntimeState: () => ({ model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission }),
+      getRuntimeState: () => ({
+        model_provider: currentModelProvider,
+        model: currentModel,
+        thinking_level: currentThinking,
+        permission_mode: currentPermission,
+      }),
       async configure(patch = {}) {
         applyRuntimePatch(patch);
         const applied = thread.configure ? await thread.configure({
+          modelProvider: patch.model_provider ?? patch.modelProvider,
           model: patch.model,
           thinkingLevel: patch.thinking_level ?? patch.thinkingLevel,
           permissionMode: patch.permission_mode ?? patch.permissionMode,
         }) : {};
+        if (applied?.modelProvider) {
+          currentModelProvider = normalizeOptionalProvider(applied.modelProvider) || currentModelProvider;
+        }
         if (applied?.model) currentModel = applied.model;
         if (applied?.thinkingLevel) currentThinking = applied.thinkingLevel;
         if (applied?.permissionMode) currentPermission = applied.permissionMode;
-        return { ok: true, model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission };
+        return {
+          ok: true,
+          model_provider: currentModelProvider,
+          model: currentModel,
+          thinking_level: currentThinking,
+          permission_mode: currentPermission,
+        };
       },
       syncProviderSessionId: () => rememberProviderSessionId(thread),
       async clearContext() {
@@ -1071,15 +1176,18 @@ function createThreadRuntime({
         projectRoot,
         subscriber,
       });
-      let providerInstance = createCodexThreadProvider({
+      const buildCodexProvider = () => createCodexThreadProvider({
         model: currentModel,
+        modelProvider: currentModelProvider,
         cwd: effectiveCwd,
         extraArgs,
         tools: toolRuntime.tools,
         permissionMode: currentPermission,
         mcpConfig: buildCodexMcpConfig({ projectRoot, subscriber }),
+        codexOptions: activeCodexOptions,
         threadOptions: { modelReasoningEffort: currentThinking },
       });
+      let providerInstance = buildCodexProvider();
       let thread = initialProviderSessionId
         ? providerInstance.resumeThread(initialProviderSessionId)
         : providerInstance.startThread();
@@ -1090,20 +1198,40 @@ function createThreadRuntime({
         get thread() {
           return thread;
         },
-        getRuntimeState: () => ({ model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission }),
+        getRuntimeState: () => ({
+          model_provider: currentModelProvider,
+          model: currentModel,
+          thinking_level: currentThinking,
+          permission_mode: currentPermission,
+        }),
         async configure(patch = {}) {
+          const prevProvider = currentModelProvider;
           applyRuntimePatch(patch);
+          const providerChanged = currentModelProvider !== prevProvider;
+          if (providerChanged) {
+            activeCodexOptions = await buildCrossProviderCodexOptions(projectRoot, currentModelProvider);
+            savedProviderSessionId = "";
+            clearProviderSessionId(projectRoot, subscriber);
+          }
           if (thread && typeof thread.configure === "function") {
             const applied = thread.configure({
+              modelProvider: currentModelProvider,
               model: patch.model,
               thinkingLevel: patch.thinking_level ?? patch.thinkingLevel,
               permissionMode: patch.permission_mode ?? patch.permissionMode,
+              ...(providerChanged ? { codexOptions: activeCodexOptions } : {}),
             });
             if (applied?.model !== undefined) currentModel = applied.model;
             if (applied?.thinkingLevel) currentThinking = applied.thinkingLevel;
             if (applied?.permissionMode) currentPermission = applied.permissionMode;
           }
-          return { ok: true, model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission };
+          return {
+            ok: true,
+            model_provider: currentModelProvider,
+            model: currentModel,
+            thinking_level: currentThinking,
+            permission_mode: currentPermission,
+          };
         },
         syncProviderSessionId() {
           return rememberProviderSessionId(thread);
@@ -1114,15 +1242,7 @@ function createThreadRuntime({
           if (thread && typeof thread.close === "function") {
             await thread.close();
           }
-          providerInstance = createCodexThreadProvider({
-            model: currentModel,
-            cwd: effectiveCwd,
-            extraArgs,
-            tools: toolRuntime.tools,
-            permissionMode: currentPermission,
-            mcpConfig: buildCodexMcpConfig({ projectRoot, subscriber }),
-            threadOptions: { modelReasoningEffort: currentThinking },
-          });
+          providerInstance = buildCodexProvider();
           thread = providerInstance.startThread();
           return { ok: true, session_id: thread?.id || "" };
         },
@@ -1130,15 +1250,7 @@ function createThreadRuntime({
           if (thread && typeof thread.close === "function") {
             await thread.close();
           }
-          providerInstance = createCodexThreadProvider({
-            model: currentModel,
-            cwd: effectiveCwd,
-            extraArgs,
-            tools: toolRuntime.tools,
-            permissionMode: currentPermission,
-            mcpConfig: buildCodexMcpConfig({ projectRoot, subscriber }),
-            threadOptions: { modelReasoningEffort: currentThinking },
-          });
+          providerInstance = buildCodexProvider();
           thread = savedProviderSessionId
             ? providerInstance.resumeThread(savedProviderSessionId)
             : providerInstance.startThread();
@@ -1159,23 +1271,29 @@ function createThreadRuntime({
       return disabledRuntime;
     }
 
-    const buildClaudeEffortOptions = (level) => {
-      const raw = String(level || "").trim().toLowerCase();
-      const mapped = raw === "xhigh" ? "max"
-        : ["low", "medium", "high", "max"].includes(raw) ? raw : "";
-      return mapped ? { effort: mapped } : {};
+    const buildClaudeAgentOpts = () => {
+      const clamped = clampEffortForModel({
+        provider: currentModelProvider || "claude-cli",
+        model: currentModel,
+        effort: currentThinking,
+      });
+      return {
+        ...(clamped && clamped !== "off" ? { effort: clamped } : {}),
+        ...(activeClaudeEnv ? { env: { ...activeClaudeEnv } } : {}),
+      };
     };
 
     try {
-      const mcpServers = buildClaudeMcpServers({ projectRoot, subscriber });
-      let providerInstance = createClaudeThreadProvider({
+      const buildClaudeProvider = () => createClaudeThreadProvider({
         model: currentModel,
+        modelProvider: currentModelProvider,
         cwd: effectiveCwd,
         extraArgs,
         permissionMode: currentPermission,
-        mcpServers,
-        agentOptions: buildClaudeEffortOptions(currentThinking),
+        mcpServers: buildClaudeMcpServers({ projectRoot, subscriber }),
+        agentOptions: buildClaudeAgentOpts(),
       });
+      let providerInstance = buildClaudeProvider();
       let thread = initialProviderSessionId
         ? providerInstance.resumeThread(initialProviderSessionId)
         : providerInstance.startThread();
@@ -1185,19 +1303,40 @@ function createThreadRuntime({
         get thread() {
           return thread;
         },
-        getRuntimeState: () => ({ model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission }),
+        getRuntimeState: () => ({
+          model_provider: currentModelProvider,
+          model: currentModel,
+          thinking_level: currentThinking,
+          permission_mode: currentPermission,
+        }),
         async configure(patch = {}) {
+          const prevProvider = currentModelProvider;
           applyRuntimePatch(patch);
+          const providerChanged = currentModelProvider !== prevProvider;
+          if (providerChanged) {
+            activeClaudeEnv = await buildCrossProviderClaudeEnv(projectRoot, currentModelProvider);
+            savedProviderSessionId = "";
+            clearProviderSessionId(projectRoot, subscriber);
+          }
           if (thread && typeof thread.configure === "function") {
             const applied = thread.configure({
+              modelProvider: currentModelProvider,
               model: patch.model,
               thinkingLevel: patch.thinking_level ?? patch.thinkingLevel,
               permissionMode: patch.permission_mode ?? patch.permissionMode,
+              ...(providerChanged ? { env: activeClaudeEnv } : {}),
             });
             if (applied?.model !== undefined) currentModel = applied.model;
+            if (applied?.thinkingLevel) currentThinking = applied.thinkingLevel;
             if (applied?.permissionMode) currentPermission = applied.permissionMode;
           }
-          return { ok: true, model: currentModel, thinking_level: currentThinking, permission_mode: currentPermission };
+          return {
+            ok: true,
+            model_provider: currentModelProvider,
+            model: currentModel,
+            thinking_level: currentThinking,
+            permission_mode: currentPermission,
+          };
         },
         syncProviderSessionId() {
           return rememberProviderSessionId(thread);
@@ -1208,14 +1347,7 @@ function createThreadRuntime({
           if (thread && typeof thread.close === "function") {
             await thread.close();
           }
-          providerInstance = createClaudeThreadProvider({
-            model: currentModel,
-            cwd: effectiveCwd,
-            extraArgs,
-            permissionMode: currentPermission,
-            mcpServers: buildClaudeMcpServers({ projectRoot, subscriber }),
-            agentOptions: buildClaudeEffortOptions(currentThinking),
-          });
+          providerInstance = buildClaudeProvider();
           thread = providerInstance.startThread();
           return { ok: true, session_id: thread?.id || "" };
         },
@@ -1223,14 +1355,7 @@ function createThreadRuntime({
           if (thread && typeof thread.close === "function") {
             await thread.close();
           }
-          providerInstance = createClaudeThreadProvider({
-            model: currentModel,
-            cwd: effectiveCwd,
-            extraArgs,
-            permissionMode: currentPermission,
-            mcpServers: buildClaudeMcpServers({ projectRoot, subscriber }),
-            agentOptions: buildClaudeEffortOptions(currentThinking),
-          });
+          providerInstance = buildClaudeProvider();
           thread = savedProviderSessionId
             ? providerInstance.resumeThread(savedProviderSessionId)
             : providerInstance.startThread();
@@ -1331,7 +1456,12 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
   const provider = isAcpAgentType(normalizedAgentType)
     ? normalizedAgentType
     : ({ ucode: "ucode", codex: "codex-cli", claude: "claude-cli", agy: "agy-cli" }[normalizedAgentType]);
-  let currentModel = isAcpAgentType(normalizedAgentType) ? "" : resolveInternalModel({ projectRoot, provider, extraArgs });
+  const initialModelProvider = isAcpAgentType(normalizedAgentType)
+    ? provider
+    : resolveInitialModelProvider({ projectRoot, provider, env: process.env });
+  let currentModel = isAcpAgentType(normalizedAgentType)
+    ? ""
+    : resolveInternalModel({ projectRoot, provider, modelProvider: initialModelProvider, extraArgs });
   const bootstrap = resolveInternalBootstrap({
     projectRoot,
     agentType: normalizedAgentType,
@@ -1340,16 +1470,25 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
   });
   const busSender = createBusSender(projectRoot, subscriber);
   const interactiveSessions = new Map();
+  const initialCodexOptions = provider === "codex-cli"
+    ? await buildCrossProviderCodexOptions(projectRoot, initialModelProvider)
+    : {};
+  const initialClaudeEnv = provider === "claude-cli"
+    ? await buildCrossProviderClaudeEnv(projectRoot, initialModelProvider)
+    : null;
   const threadRuntime = createThreadRuntime({
     projectRoot,
     cwd: effectiveCwd,
     provider,
+    modelProvider: initialModelProvider,
     model: currentModel,
     extraArgs: bootstrap.extraArgs,
     subscriber,
     providerSessionId: process.env.UFOO_PROVIDER_SESSION_ID || "",
     permissionMode: process.env.UFOO_PERMISSION_MODE || "",
     systemPrompt: bootstrap.promptText,
+    codexOptions: initialCodexOptions,
+    claudeEnv: initialClaudeEnv,
   });
 
   if (typeof threadRuntime.getRuntimeState === "function") {
@@ -1375,6 +1514,7 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
       if (res?.ok) {
         if (res.model !== undefined) currentModel = res.model;
         persistAgentRuntimeMeta(projectRoot, subscriber, {
+          ...(res.model_provider !== undefined ? { model_provider: res.model_provider } : {}),
           model: res.model,
           thinking_level: res.thinking_level,
           permission_mode: res.permission_mode,

@@ -15,6 +15,7 @@ const { resolveCodexClientVersion, resolveCodexUserAgent, resolveGrokClientVersi
 const { normalizeProvider } = require("./runtimeConfig");
 const { DEFAULT_AGY_BASE_URL, resolveAgyCredentials, buildAgyHeaders } = require("./credentials/agy");
 const { resolveAgyUrl } = require("./transports/antigravityTransport");
+const { buildModelDetails } = require("./modelCapabilities");
 
 const OFFICIAL_MODEL_ORIGINS = Object.freeze({
   openai: ["https://api.openai.com"],
@@ -100,6 +101,32 @@ function resolveModelsUrl({ transport = "", baseUrl = "", provider = "", clientV
 function cacheKey({ transport = "", baseUrl = "", url = "", apiKey = "", provider = "", requestHeaders = {} } = {}) {
   const authHash = createHash("sha256").update(JSON.stringify([apiKey, requestHeaders])).digest("hex");
   return `${provider}|${transport}|${url || baseUrl}|${authHash}`;
+}
+
+function extractModelMeta(payload, { visibleOnly = false } = {}) {
+  const meta = {};
+  const collect = (items) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      if (visibleOnly && item.visibility && item.visibility !== "list") continue;
+      const id = String(item.id || item.slug || item.model || item.name || "").trim();
+      if (!id) continue;
+      if (item.supported_reasoning_levels || item.default_reasoning_level || item.supportedEffortLevels || item.defaultEffortLevel) {
+        meta[id] = {
+          ...(item.supported_reasoning_levels ? { supported_reasoning_levels: item.supported_reasoning_levels } : {}),
+          ...(item.default_reasoning_level ? { default_reasoning_level: item.default_reasoning_level } : {}),
+          ...(item.supportedEffortLevels ? { supportedEffortLevels: item.supportedEffortLevels } : {}),
+          ...(item.defaultEffortLevel ? { defaultEffortLevel: item.defaultEffortLevel } : {}),
+        };
+      }
+    }
+  };
+  if (payload && typeof payload === "object") {
+    collect(payload.data);
+    collect(payload.models);
+  }
+  return meta;
 }
 
 function extractModelIds(payload, { visibleOnly = false } = {}) {
@@ -218,6 +245,7 @@ async function listProviderModels(options = {}) {
   try {
     let nextUrl = url;
     const models = [];
+    const serverMetaMap = {};
     const seenPages = new Set();
     let status = 0;
     do {
@@ -246,6 +274,7 @@ async function listProviderModels(options = {}) {
         const result = {
           ok: false,
           models: [],
+          modelDetails: [],
           url,
           error: `models route failed (${status}): ${clipText(bodyText || response.statusText || "unknown")}`,
           status,
@@ -254,9 +283,11 @@ async function listProviderModels(options = {}) {
         return result;
       }
 
+      const visibleOnly = provider.toLowerCase() === "codex";
       const pageModels = agy && payload?.models && typeof payload.models === "object" && !Array.isArray(payload.models)
         ? Object.keys(payload.models)
-        : extractModelIds(payload, { visibleOnly: provider.toLowerCase() === "codex" });
+        : extractModelIds(payload, { visibleOnly });
+      Object.assign(serverMetaMap, extractModelMeta(payload, { visibleOnly }));
       for (const id of pageModels) {
         if (!models.includes(id)) models.push(id);
       }
@@ -269,9 +300,11 @@ async function listProviderModels(options = {}) {
         nextUrl = pageUrl.toString();
       }
     } while (nextUrl);
+    const modelDetails = buildModelDetails({ provider, models, serverMetaMap, codexHome: options.codexHome });
     const result = {
       ok: true,
       models,
+      modelDetails,
       url,
       error: models.length === 0 ? "models route returned an empty catalog" : "",
       status,

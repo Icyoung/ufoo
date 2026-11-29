@@ -334,6 +334,9 @@ class AcpThread {
       this.agentCapabilities = (initRes && initRes.agentCapabilities && typeof initRes.agentCapabilities === "object")
         ? initRes.agentCapabilities
         : {};
+      if (this.agentId === "cursor" && initRes?.authMethods?.some(method => method.id === "cursor_login")) {
+        await this.conn.sendRequest("authenticate", { methodId: "cursor_login" }, { timeoutMs: 90000 });
+      }
       this.initialized = true;
     }
 

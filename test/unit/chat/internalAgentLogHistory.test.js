@@ -79,7 +79,7 @@ describe("internal agent log history", () => {
     ]);
   });
 
-  test("nickname and scoped nickname messages stay isolated per agent", () => {
+  test("nickname and subscriber ID messages stay isolated per agent", () => {
     const { projectRoot, paths } = createProject({
       "codex:1": { nickname: "builder", scoped_nickname: "ufoo-builder" },
       "codex:2": { nickname: "reviewer", scoped_nickname: "ufoo-reviewer" },
@@ -97,8 +97,8 @@ describe("internal agent log history", () => {
         seq: 2,
         event: "message",
         publisher: "ufoo-agent",
-        target: "ufoo-reviewer",
-        data: { message: "for reviewer scoped nickname" },
+        target: "codex:2",
+        data: { message: "for reviewer subscriber ID" },
       },
     ]);
 
@@ -106,7 +106,7 @@ describe("internal agent log history", () => {
       { id: "history-1", kind: "user", sender_kind: "user", text: "for builder nickname" },
     ]);
     expect(loadInternalAgentTranscript(projectRoot, "codex:2")).toEqual([
-      { id: "history-2", kind: "user", sender_kind: "user", text: "for reviewer scoped nickname" },
+      { id: "history-2", kind: "user", sender_kind: "user", text: "for reviewer subscriber ID" },
     ]);
   });
 

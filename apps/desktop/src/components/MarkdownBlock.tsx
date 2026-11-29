@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useState } from "react";
 
 interface MarkdownBlockProps {
@@ -75,7 +76,7 @@ function renderInlineSegments(
             type="button"
             onClick={() => onOpenFile(trimmed)}
             className="inline rounded bg-zinc-800/90 border border-white/[0.08] px-1.5 py-0.5 text-left font-mono text-[12px] text-zinc-200 [overflow-wrap:anywhere] hover:border-white/[0.22] hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer"
-            title="Open in Files Inspector"
+            title={t("Open in Files Inspector")}
           >
             {codeSpan}
           </button>
@@ -309,17 +310,17 @@ function CodeFence({ lang, code }: { lang: string; code: string }) {
   };
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-white/[0.08] bg-[#09090b] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <div className="my-2.5 overflow-hidden rounded-xl border border-white/[0.08] bg-ui-canvas shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-[11px] text-zinc-400">
         <span className="font-mono lowercase tracking-wide">{lang || "code"}</span>
         <button
           type="button"
           onClick={handleCopy}
           className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
-            copied ? "text-emerald-400" : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+            copied ? "text-ui-emerald-400" : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
           }`}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? t("Copied") : t("Copy")}
         </button>
       </div>
       <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-[1.55] text-zinc-200 selectable-text">

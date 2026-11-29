@@ -1,3 +1,4 @@
+import { t, setAppearance, useAppearance, type Theme, type Language } from "../appearance";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -16,9 +17,10 @@ import {
 } from "@phosphor-icons/react";
 import { useWorkspace } from "../store/workspaceStore";
 import { ufooBridge } from "../bridge/ufooClient";
-import { WORKER_AGENTS, type WorkerAgent } from "../workerAgents";
 import type {
+  AvailableProviderItem,
   DaemonServiceStatus,
+  ModelCapabilityDetail,
   OnboardingProbeState,
   PermissionMode,
   RemotePairedDevice,
@@ -26,28 +28,85 @@ import type {
   RemoteStatusSnapshot,
   SettingsTabId,
   WindowMode,
+  WorkerDefaultsConfig,
 } from "../types";
 import { BrandIcon } from "./BrandIcon";
 
 const MANUAL_MODEL = "<manual>";
 const PROVIDERS = [
-  { value: "codex-cli", label: "Codex (OpenAI)" },
-  { value: "claude-cli", label: "Claude (Anthropic)" },
-  { value: "agy-cli", label: "Antigravity (agy)" },
-  { value: "kimi-cli", label: "Kimi Code" },
-  { value: "grok-cli", label: "Grok" },
-  { value: "custom", label: "Custom OpenAI-Compatible Gateway" },
+  { value: "codex-cli", label: "Codex (OpenAI)", shortLabel: "Codex" },
+  { value: "claude-cli", label: "Claude (Anthropic)", shortLabel: "Claude" },
+  { value: "agy-cli", label: "Antigravity (agy)", shortLabel: "AGY" },
+  { value: "kimi-cli", label: "Kimi Code", shortLabel: "Kimi" },
+  { value: "grok-cli", label: "Grok", shortLabel: "Grok" },
+  { value: "custom", label: "Custom OpenAI-Compatible Gateway", shortLabel: "Custom" },
 ];
 const WINDOW_LAYOUTS: ReadonlyArray<{ id: WindowMode; label: string }> = [
   { id: "main", label: "Main" },
   { id: "side", label: "Side" },
   { id: "multi", label: "Multi" },
 ];
-const REASONING_EFFORTS = [
-  { id: "low", label: "Low" },
-  { id: "medium", label: "Medium" },
-  { id: "high", label: "High" },
+const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORT_LABELS: Record<string, string> = {
+  off: "Off",
+  minimal: "Min",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  ultra: "Ultra",
+};
+const MODEL_AGENT_TABS: ReadonlyArray<{
+  key: "main" | "ucode" | "codex" | "claude";
+  label: string;
+  brand: string;
+  nativeProvider: string;
+}> = [
+  { key: "main", label: "Ufoo", brand: "ufoo", nativeProvider: "" },
+  { key: "ucode", label: "ucode", brand: "ucode", nativeProvider: "" },
+  { key: "codex", label: "Codex", brand: "codex", nativeProvider: "codex-cli" },
+  { key: "claude", label: "Claude", brand: "claude", nativeProvider: "claude-cli" },
 ];
+
+function clampEffortValue(levels: string[], current: string, fallback = ""): string {
+  if (!levels.length) return "";
+  const norm = String(current || "").trim().toLowerCase();
+  if (norm && levels.includes(norm)) return norm;
+  const reqIdx = EFFORT_ORDER.indexOf(norm);
+  if (reqIdx === -1) return fallback && levels.includes(fallback) ? fallback : levels[0];
+  let best = levels[0];
+  let bestDist = Infinity;
+  for (const lvl of levels) {
+    const idx = EFFORT_ORDER.indexOf(lvl);
+    const dist = idx === -1 ? 99 : Math.abs(idx - reqIdx);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = lvl;
+    }
+  }
+  return best;
+}
+
+function normalizeWorkerDefaultsState(raw?: WorkerDefaultsConfig): WorkerDefaultsConfig {
+  return {
+    ucode: {
+      provider: raw?.ucode?.provider || "",
+      model: raw?.ucode?.model || "",
+      thinking: raw?.ucode?.thinking || "",
+    },
+    codex: {
+      provider: raw?.codex?.provider || "codex-cli",
+      model: raw?.codex?.model || "",
+      thinking: raw?.codex?.thinking || "",
+    },
+    claude: {
+      provider: raw?.claude?.provider || "claude-cli",
+      model: raw?.claude?.model || "",
+      thinking: raw?.claude?.thinking || "",
+    },
+  };
+}
 const PERMISSION_MODES: ReadonlyArray<{ id: PermissionMode; label: string }> = [
   { id: "supervised", label: "Supervised" },
   { id: "auto_edit", label: "Auto-Edit" },
@@ -64,7 +123,7 @@ const NAV_TABS: ReadonlyArray<{
     id: "general",
     label: "General",
     title: "General & Layout",
-    subtitle: "Default window layout, worker agent, and keyboard shortcuts.",
+    subtitle: "Appearance, language, window layout, and keyboard shortcuts.",
   },
   {
     id: "models",
@@ -103,25 +162,34 @@ function formatShortTimestamp(iso?: string | null): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return String(iso);
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "just now";
+  if (diffSec < 60) return t("just now");
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   try {
-    return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return new Date(ts).toLocaleDateString(document.documentElement.lang, { month: "short", day: "numeric" });
   } catch {
     return iso.slice(0, 10);
   }
 }
 
 function formatCountdown(msRemaining: number): string {
-  if (msRemaining <= 0) return "Expired";
+  if (msRemaining <= 0) return t("Expired");
   const totalSec = Math.ceil(msRemaining / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-type ModelCatalog = { ok: boolean; models: string[]; default_model?: string };
+type ModelCatalog = {
+  ok: boolean;
+  provider?: string;
+  models: string[];
+  model_details?: ModelCapabilityDetail[];
+  default_model?: string;
+  thinking_levels?: string[];
+  available_providers?: AvailableProviderItem[];
+  allow_custom?: boolean;
+};
 type CustomAcpEntry = { id: string; label?: string; command: string; args?: string[] };
 
 function SegmentedSetting<Value extends string>({
@@ -151,7 +219,7 @@ function SegmentedSetting<Value extends string>({
             onClick={() => onChange(id)}
             className="rounded-lg py-1.5 text-[12px] text-zinc-400 hover:text-zinc-200 aria-pressed:bg-white/[0.13] aria-pressed:text-white disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
           >
-            {optLabel}
+            {t(optLabel)}
           </button>
         ))}
       </div>
@@ -185,13 +253,13 @@ function SettingsModelSelect({
 
   const defaultLabel =
     provider === "custom"
-      ? "Select a model"
+      ? t("Select a model")
       : defaultModel
       ? `Provider default (${defaultModel})`
-      : "Provider default";
+      : t("Provider default");
 
   const displayLabel = manualModel
-    ? "Enter model ID…"
+    ? t("Enter model ID…")
     : value
     ? value
     : defaultLabel;
@@ -297,7 +365,7 @@ function SettingsModelSelect({
             role="listbox"
             aria-labelledby="agent-model"
             style={menuStyle}
-            className="fixed z-[70] overflow-hidden rounded-xl border border-white/[0.12] bg-[#16161a] p-1.5 shadow-[0_18px_42px_rgba(0,0,0,0.62)]"
+            className="fixed z-[70] overflow-hidden rounded-xl border border-white/[0.12] bg-ui-raised p-1.5 shadow-[0_18px_42px_rgba(0,0,0,0.62)]"
           >
             {modelOptions.length > 8 && (
               <div className="mb-1.5 px-0.5">
@@ -306,7 +374,7 @@ function SettingsModelSelect({
                   autoFocus
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter models…"
+                  placeholder={t("Filter models…")}
                   className="w-full rounded-lg border border-white/[0.09] bg-zinc-950 px-2.5 py-1.5 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/50 focus:outline-none"
                 />
               </div>
@@ -328,7 +396,7 @@ function SettingsModelSelect({
                 >
                   <span className="truncate">{defaultLabel}</span>
                   {!manualModel && value === "" && (
-                    <Check size={13} weight="bold" className="shrink-0 text-blue-400" />
+                    <Check size={13} weight="bold" className="shrink-0 text-ui-blue-400" />
                   )}
                 </button>
               )}
@@ -351,7 +419,7 @@ function SettingsModelSelect({
                   >
                     <span className="truncate">{id}</span>
                     {selected && (
-                      <Check size={13} weight="bold" className="shrink-0 text-blue-400" />
+                      <Check size={13} weight="bold" className="shrink-0 text-ui-blue-400" />
                     )}
                   </button>
                 );
@@ -359,7 +427,7 @@ function SettingsModelSelect({
 
               {filteredModels.length === 0 && query && (
                 <div className="px-3 py-2.5 text-[12px] text-zinc-500">
-                  No models matching “{filter}”
+                  {t("No models matching “")}{filter}”
                 </div>
               )}
 
@@ -375,9 +443,9 @@ function SettingsModelSelect({
                     : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                 }`}
               >
-                <span>Enter model ID…</span>
+                <span>{t("Enter model ID…")}</span>
                 {manualModel && (
-                  <Check size={13} weight="bold" className="shrink-0 text-blue-400" />
+                  <Check size={13} weight="bold" className="shrink-0 text-ui-blue-400" />
                 )}
               </button>
             </div>
@@ -389,7 +457,8 @@ function SettingsModelSelect({
 }
 
 export function SettingsModal() {
-  const { state, dispatch, notifyToast, setDefaultWorkerAgent, setWindowMode } = useWorkspace();
+  const appearance = useAppearance();
+  const { state, dispatch, notifyToast, setWindowMode } = useWorkspace();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
 
   const savedProvider = state.settings.agent_provider || "codex-cli";
@@ -398,16 +467,20 @@ export function SettingsModal() {
   const savedAcpAgents: CustomAcpEntry[] = Array.isArray(state.settings.acp_agents)
     ? state.settings.acp_agents
     : [];
+  const savedWorkerDefaults = normalizeWorkerDefaultsState(state.settings.worker_defaults);
 
   const [provider, setProvider] = useState(savedProvider);
   const [model, setModel] = useState(savedModel);
   const [manualModel, setManualModel] = useState(false);
+  const [modelAgentTab, setModelAgentTab] = useState<"main" | "ucode" | "codex" | "claude">("main");
   const [catalog, setCatalog] = useState<(ModelCatalog & { key: string }) | null>(null);
+  const [providerCatalogs, setProviderCatalogs] = useState<Record<string, ModelCatalog>>({});
+  const [availableProviders, setAvailableProviders] = useState<AvailableProviderItem[]>([]);
   const [thinking, setThinking] = useState(state.settings.agent_thinking || "medium");
+  const [workerDefaults, setWorkerDefaults] = useState<WorkerDefaultsConfig>(savedWorkerDefaults);
   const [baseUrl, setBaseUrl] = useState(savedBaseUrl);
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
-  const [defaultWorker, setDefaultWorker] = useState(state.defaultWorkerAgent);
   const [windowMode, setLayout] = useState<WindowMode>(state.windowMode);
   const [permissionMode, setPermissionModeState] = useState<PermissionMode>(state.settings.permission_mode || "auto_edit");
   const [customAcp, setCustomAcp] = useState<CustomAcpEntry[]>(savedAcpAgents);
@@ -472,7 +545,7 @@ export function SettingsModal() {
         const res = await ufooBridge.sendCommand<RemoteStatusSnapshot>("remote.disable", {});
         setRemoteStatus(res);
         setPairTicket(null);
-        notifyToast(res?.ok ? "Remote access disabled" : res?.error || "Failed to disable remote access");
+        notifyToast(res?.ok ? t("Remote access disabled") : res?.error || t("Failed to disable remote access"));
       } else {
         const res = await ufooBridge.sendCommand<RemoteStatusSnapshot>("remote.enable", {
           relay_url: remoteRelayUrl.trim() || "wss://online.ufoo.dev/ufoo/online",
@@ -688,10 +761,10 @@ export function SettingsModal() {
     setModel(savedModel);
     setManualModel(false);
     setThinking(state.settings.agent_thinking || "medium");
+    setWorkerDefaults(normalizeWorkerDefaultsState(state.settings.worker_defaults));
     setBaseUrl(savedBaseUrl);
     setPermissionModeState(state.settings.permission_mode || "auto_edit");
     setCustomAcp(savedAcpAgents);
-    setDefaultWorker(state.defaultWorkerAgent);
     setLayout(state.windowMode);
     setApiKey("");
   }, [
@@ -701,8 +774,8 @@ export function SettingsModal() {
     savedModel,
     savedBaseUrl,
     state.settings.agent_thinking,
+    state.settings.worker_defaults,
     state.settings.permission_mode,
-    state.defaultWorkerAgent,
     state.windowMode,
   ]);
 
@@ -729,7 +802,14 @@ export function SettingsModal() {
     let stale = false;
     void ufooBridge.sendCommand<ModelCatalog>("settings.models", { agent_provider: provider })
       .then((result) => {
-        if (!stale) setCatalog({ key: catalogKey, ...result, models: result.models || [] });
+        if (!stale) {
+          const normalized: ModelCatalog = { ...result, models: result.models || [] };
+          setCatalog({ key: catalogKey, ...normalized });
+          setProviderCatalogs((prev) => ({ ...prev, [provider]: normalized }));
+          if (Array.isArray(result.available_providers) && result.available_providers.length > 0) {
+            setAvailableProviders(result.available_providers);
+          }
+        }
       })
       .catch(() => {
         if (!stale) setCatalog({ key: catalogKey, ok: false, models: [] });
@@ -737,11 +817,50 @@ export function SettingsModal() {
     return () => { stale = true; };
   }, [catalogKey, canListModels, provider, state.activeRoot, state.settingsModalOpen]);
 
+  const workerProvidersKey = [
+    workerDefaults.ucode.provider || provider,
+    workerDefaults.codex.provider || "codex-cli",
+    workerDefaults.claude.provider || "claude-cli",
+  ].join(",");
+
+  useEffect(() => {
+    if (!state.settingsModalOpen || activeTab !== "models" || !state.activeRoot) return;
+    const needed = Array.from(new Set(workerProvidersKey.split(",").filter(Boolean)))
+      .filter((p) => !providerCatalogs[p] && (p !== "custom" || Boolean(savedBaseUrl)));
+    if (needed.length === 0) return;
+    let cancelled = false;
+    for (const p of needed) {
+      void ufooBridge
+        .sendCommand<ModelCatalog>("settings.models", { agent_provider: p })
+        .then((res) => {
+          if (cancelled) return;
+          const normalized: ModelCatalog = { ...res, models: res.models || [] };
+          setProviderCatalogs((prev) => ({ ...prev, [p]: normalized }));
+          if (Array.isArray(res.available_providers) && res.available_providers.length > 0) {
+            setAvailableProviders(res.available_providers);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [state.settingsModalOpen, activeTab, state.activeRoot, workerProvidersKey, savedBaseUrl, providerCatalogs]);
+
   if (!state.settingsModalOpen) return null;
 
   const currentTab = NAV_TABS.find((t) => t.id === activeTab) || NAV_TABS[0];
   const currentCatalog = canListModels && catalog?.key === catalogKey ? catalog : null;
   const modelOptions = Array.from(new Set([model, ...(currentCatalog?.models || [])].filter(Boolean)));
+  const activeMainModelId = model.trim() || currentCatalog?.default_model || modelOptions[0] || "";
+  const activeMainModelDetail = (currentCatalog?.model_details || []).find((d) => d.id === activeMainModelId);
+  const mainSupportsEffort = activeMainModelDetail ? activeMainModelDetail.supports_effort : true;
+  const mainEffortLevels = activeMainModelDetail
+    ? activeMainModelDetail.effort_levels
+    : (currentCatalog?.thinking_levels?.length ? currentCatalog.thinking_levels : ["off", "low", "medium", "high"]);
+  const displayedMainThinking = mainSupportsEffort
+    ? (clampEffortValue(mainEffortLevels, thinking, activeMainModelDetail?.default_effort || "medium") || thinking)
+    : "";
+  const readyProviderIds = new Set(availableProviders.filter((p) => p.ready).map((p) => p.id));
+
   let catalogStatus = "";
   if (!canListModels) catalogStatus = "Save the gateway settings to load its model list.";
   else if (!state.activeRoot) catalogStatus = "Connect to Ufoo to load models.";
@@ -749,15 +868,21 @@ export function SettingsModal() {
   else if (!currentCatalog.models.length) catalogStatus = "No models available. You can enter a model ID manually.";
 
   const acpChanged = JSON.stringify(customAcp) !== JSON.stringify(savedAcpAgents);
+  const workerDefaultsChanged = JSON.stringify(workerDefaults) !== JSON.stringify(savedWorkerDefaults);
+  const anyCustomActive =
+    provider === "custom" ||
+    workerDefaults.ucode.provider === "custom" ||
+    workerDefaults.codex.provider === "custom" ||
+    workerDefaults.claude.provider === "custom";
   const hasUnsavedChanges =
     provider !== savedProvider ||
     model.trim() !== savedModel ||
     thinking !== (state.settings.agent_thinking || "medium") ||
     permissionMode !== (state.settings.permission_mode || "auto_edit") ||
-    defaultWorker !== state.defaultWorkerAgent ||
     (state.scope === "project" && windowMode !== state.windowMode) ||
-    (provider === "custom" && (baseUrl.trim() !== savedBaseUrl || Boolean(apiKey.trim()))) ||
-    acpChanged;
+    (anyCustomActive && (baseUrl.trim() !== savedBaseUrl || Boolean(apiKey.trim()))) ||
+    acpChanged ||
+    workerDefaultsChanged;
 
   const handleAddCustomAcp = () => {
     const id = newAcpId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
@@ -782,13 +907,21 @@ export function SettingsModal() {
       const patch: Record<string, any> = {};
       const providerChanged = provider !== savedProvider;
       const modelId = model.trim();
-      if (manualModel && !modelId) throw new Error("Enter a model ID");
+      const activeScopeModelId = modelAgentTab === "main"
+        ? modelId
+        : workerDefaults[modelAgentTab].model.trim();
+      if (manualModel && !activeScopeModelId) throw new Error("Enter a model ID");
       if (providerChanged) patch.agent_provider = provider;
       if (modelId !== (providerChanged ? "" : savedModel)) patch.agent_model = modelId;
-      if (thinking !== (state.settings.agent_thinking || "medium")) patch.agent_thinking = thinking;
+      if (displayedMainThinking && displayedMainThinking !== (state.settings.agent_thinking || "medium")) {
+        patch.agent_thinking = displayedMainThinking;
+      } else if (thinking !== (state.settings.agent_thinking || "medium")) {
+        patch.agent_thinking = thinking;
+      }
       if (permissionMode !== (state.settings.permission_mode || "auto_edit")) patch.permission_mode = permissionMode;
       if (acpChanged) patch.acp_agents = customAcp;
-      if (provider === "custom") {
+      if (workerDefaultsChanged) patch.worker_defaults = workerDefaults;
+      if (anyCustomActive) {
         if (baseUrl.trim() !== savedBaseUrl) patch.agent_base_url = baseUrl.trim();
         if (apiKey.trim()) patch.agent_api_key = apiKey.trim();
       }
@@ -796,14 +929,13 @@ export function SettingsModal() {
         const result = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>("settings.set", patch);
         if (!result.ok) throw new Error(result.error || "Could not save settings");
       }
-      if (defaultWorker !== state.defaultWorkerAgent) setDefaultWorkerAgent(defaultWorker);
       if (state.scope === "project" && windowMode !== state.windowMode) {
         const project = state.projects.find(({ root }) => root === state.activeRoot);
         const workers = project?.workers.filter(({ internal }) => internal) || [];
         const sideWorker = workers.find(({ id }) => id === state.sideAgentId) || workers[0];
         await setWindowMode(windowMode, windowMode === "side" ? sideWorker?.id : undefined);
       }
-      notifyToast("Settings saved");
+      notifyToast(t("Settings saved"));
       dispatch({ type: "SET_SETTINGS_MODAL", open: false });
     } catch (error) {
       notifyToast(error instanceof Error ? error.message : String(error));
@@ -839,12 +971,12 @@ export function SettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[88dvh] md:h-[540px] max-h-[90dvh] md:max-h-[85vh] w-full max-w-[740px] overflow-hidden rounded-2xl border border-white/[0.11] bg-[#111114] shadow-2xl"
+        className="flex h-[88dvh] md:h-[540px] max-h-[90dvh] md:max-h-[85vh] w-full max-w-[740px] overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-panel shadow-2xl"
       >
         {/* Clean Typography-First Left Nav */}
         <aside className="hidden md:flex w-[188px] shrink-0 flex-col border-r border-white/[0.07] bg-zinc-950/75 p-3">
           <div className="px-2.5 pb-3 pt-1">
-            <div className="text-[13px] font-semibold text-zinc-100">Settings</div>
+            <div className="text-[13px] font-semibold text-zinc-100">{t("Settings")}</div>
             <div className="text-[11px] text-zinc-500 font-mono">
               ufoo {state.packageVersion ? `v${state.packageVersion}` : "v5"}
             </div>
@@ -864,7 +996,7 @@ export function SettingsModal() {
                       : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                   }`}
                 >
-                  <span className="truncate">{label}</span>
+                  <span className="truncate">{t(label)}</span>
                 </button>
               );
             })}
@@ -879,24 +1011,24 @@ export function SettingsModal() {
               }}
               className="flex w-full items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             >
-              <span>Setup Wizard</span>
+              <span>{t("Setup Wizard")}</span>
               <span className="text-zinc-500">→</span>
             </button>
-            <div className="px-2 text-[10.5px] text-zinc-500">Shared with CLI daemon</div>
+            <div className="px-2 text-[10.5px] text-zinc-500">{t("Shared with CLI daemon")}</div>
           </div>
         </aside>
 
         {/* Right Detail Pane */}
-        <section className="flex flex-1 min-w-0 flex-col bg-[#0e0e11]">
+        <section className="flex flex-1 min-w-0 flex-col bg-ui-panel">
           <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/[0.06] px-4 md:px-6 py-3.5 md:py-4">
             <div className="min-w-0">
-              <h2 className="text-[14.5px] font-semibold text-zinc-100">{currentTab.title}</h2>
-              <p className="mt-0.5 text-[11.5px] text-zinc-500">{currentTab.subtitle}</p>
+              <h2 className="text-[14.5px] font-semibold text-zinc-100">{t(currentTab.title)}</h2>
+              <p className="mt-0.5 text-[11.5px] text-zinc-500">{t(currentTab.subtitle)}</p>
             </div>
             <button
               type="button"
               onClick={() => dispatch({ type: "SET_SETTINGS_MODAL", open: false })}
-              aria-label="Close settings"
+              aria-label={t("Close settings")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             >
               <X size={15} />
@@ -918,7 +1050,7 @@ export function SettingsModal() {
                       : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                   }`}
                 >
-                  {label}
+                  {t(label)}
                 </button>
               );
             })}
@@ -927,47 +1059,30 @@ export function SettingsModal() {
           <div className="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-5 space-y-5">
             {activeTab === "general" && (
               <>
+                <SegmentedSetting<Theme>
+                  label={t("Theme")}
+                  value={appearance.theme}
+                  options={[{ id: "system", label: t("System") }, { id: "light", label: t("Light") }, { id: "dark", label: t("Dark") }]}
+                  onChange={theme => setAppearance({ theme })}
+                />
+                <SegmentedSetting<Language>
+                  label={t("Language")}
+                  value={appearance.language}
+                  options={[{ id: "en", label: "English" }, { id: "zh-Hans", label: "简体中文" }, { id: "zh-Hant", label: "繁體中文" }]}
+                  onChange={language => setAppearance({ language })}
+                />
                 <SegmentedSetting
-                  label="Window Layout"
-                  description="Choose how ufoo and worker agents share the center stage when a project root is selected."
+                  label={t("Window Layout")}
+                  description={t("Choose how ufoo and worker agents share the center stage when a project root is selected.")}
                   value={windowMode}
                   options={WINDOW_LAYOUTS}
                   onChange={setLayout}
                   disabled={state.scope !== "project"}
                 />
 
-                <fieldset className="space-y-1.5">
-                  <legend className="text-[12px] font-medium text-zinc-200">
-                    Default Quick-Launch Worker
-                  </legend>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {WORKER_AGENTS.map(({ id, label }) => {
-                      const active = defaultWorker === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setDefaultWorker(id as WorkerAgent)}
-                          className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-medium transition-colors cursor-pointer ${
-                            active
-                              ? "border-blue-400/40 bg-blue-500/12 text-white"
-                              : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-                          }`}
-                        >
-                          <BrandIcon brand={id} size={14} />
-                          <span className="truncate">{label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[11.5px] text-zinc-500">
-                    Used when clicking the + button next to a project in the sidebar.
-                  </p>
-                </fieldset>
 
                 <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-2">
-                  <div className="text-[12px] font-medium text-zinc-200">Keyboard Shortcuts</div>
+                  <div className="text-[12px] font-medium text-zinc-200">{t("Keyboard Shortcuts")}</div>
                   <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px]">
                     {[
                       ["Command Palette", "⌘K"],
@@ -976,8 +1091,8 @@ export function SettingsModal() {
                       ["Toggle Inspector", "⌘⌥B"],
                       ["Open Settings", "⌘,"],
                     ].map(([desc, keys]) => (
-                      <div key={desc} className="flex items-center justify-between text-zinc-400">
-                        <span>{desc}</span>
+                      <div key={t(desc)} className="flex items-center justify-between text-zinc-400">
+                        <span>{t(desc)}</span>
                         <kbd className="rounded border border-white/[0.1] bg-zinc-900 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-300">
                           {keys}
                         </kbd>
@@ -988,115 +1103,291 @@ export function SettingsModal() {
               </>
             )}
 
-            {activeTab === "models" && (
-              <>
-                <fieldset className="space-y-1.5">
-                  <legend className="text-[12px] font-medium text-zinc-200">
-                    Ufoo Provider
-                  </legend>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PROVIDERS.map(({ value, label }) => {
-                      const active = provider === value;
+            {activeTab === "models" && (() => {
+              const isMainScope = modelAgentTab === "main";
+              const activeWorkerKey = isMainScope ? null : modelAgentTab;
+              const activeWorkerEntry = activeWorkerKey ? workerDefaults[activeWorkerKey] : null;
+              const activeTabMeta = MODEL_AGENT_TABS.find((item) => item.key === modelAgentTab) || MODEL_AGENT_TABS[0];
+
+              const activeProvRaw = isMainScope ? provider : (activeWorkerEntry?.provider || "");
+              const effectiveProv = activeProvRaw || provider;
+              const activeCat = isMainScope
+                ? currentCatalog
+                : (providerCatalogs[effectiveProv] || (effectiveProv === provider ? currentCatalog : null));
+              const activeModelValue = isMainScope ? model : (activeWorkerEntry?.model || "");
+              const activeModelList = Array.from(new Set([activeModelValue, ...(activeCat?.models || [])].filter(Boolean)));
+              const resolvedModelId = activeModelValue.trim() || activeCat?.default_model || activeModelList[0] || "";
+              const resolvedModelDetail = (activeCat?.model_details || []).find((d) => d.id === resolvedModelId);
+              const resolvedSupportsEffort = resolvedModelDetail ? resolvedModelDetail.supports_effort : true;
+              const resolvedEffortLevels = resolvedModelDetail
+                ? resolvedModelDetail.effort_levels
+                : (activeCat?.thinking_levels?.length ? activeCat.thinking_levels : ["off", "low", "medium", "high"]);
+              const rawScopeThinking = isMainScope ? thinking : (activeWorkerEntry?.thinking || "");
+              const displayedScopeThinking = resolvedSupportsEffort
+                ? (clampEffortValue(
+                    resolvedEffortLevels,
+                    rawScopeThinking || (isMainScope ? "medium" : (resolvedModelDetail?.default_effort || "medium")),
+                    resolvedModelDetail?.default_effort || "medium"
+                  ) || rawScopeThinking)
+                : "";
+              const isBridgedScope = Boolean(
+                activeTabMeta.nativeProvider && effectiveProv && effectiveProv !== activeTabMeta.nativeProvider
+              );
+
+              const updateWorkerEntry = (patch: Partial<{ provider: string; model: string; thinking: string }>) => {
+                if (!activeWorkerKey) return;
+                setWorkerDefaults((prev) => ({
+                  ...prev,
+                  [activeWorkerKey]: { ...prev[activeWorkerKey], ...patch },
+                }));
+              };
+
+              const handleProviderPick = (nextProv: string) => {
+                setManualModel(false);
+                if (isMainScope) {
+                  setProvider(nextProv);
+                  setModel(nextProv === savedProvider ? savedModel : "");
+                } else {
+                  updateWorkerEntry({ provider: nextProv, model: "", thinking: "" });
+                }
+              };
+
+              const handleModelPick = (selected: string) => {
+                const isManual = selected === MANUAL_MODEL;
+                setManualModel(isManual);
+                if (isManual) return;
+                const targetId = selected || activeCat?.default_model || "";
+                const detail = (activeCat?.model_details || []).find((d) => d.id === targetId);
+                if (isMainScope) {
+                  setModel(selected);
+                  if (detail && detail.supports_effort && detail.effort_levels.length) {
+                    const clamped = clampEffortValue(detail.effort_levels, thinking, detail.default_effort);
+                    if (clamped) setThinking(clamped);
+                  }
+                } else {
+                  const nextEff = activeWorkerEntry?.thinking && detail?.supports_effort && detail.effort_levels.length
+                    ? clampEffortValue(detail.effort_levels, activeWorkerEntry.thinking, detail.default_effort)
+                    : (activeWorkerEntry?.thinking || "");
+                  updateWorkerEntry({ model: selected, thinking: nextEff });
+                }
+              };
+
+              const handleEffortPick = (lvl: string) => {
+                if (isMainScope) {
+                  setThinking(lvl);
+                } else {
+                  updateWorkerEntry({ thinking: lvl });
+                }
+              };
+
+              const scopeCatalogStatus = isMainScope
+                ? catalogStatus
+                : (!activeCat ? "Loading models…" : (!activeCat.models.length ? "No models available. You can enter a model ID manually." : ""));
+
+              return (
+                <>
+                  {/* Unified Agent Scope Selector */}
+                  <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-zinc-900 p-1">
+                    {MODEL_AGENT_TABS.map((tab) => {
+                      const selected = modelAgentTab === tab.key;
+                      const tabProv = tab.key === "main"
+                        ? provider
+                        : (workerDefaults[tab.key].provider || provider);
+                      const tabBridged = Boolean(tab.nativeProvider && tabProv && tabProv !== tab.nativeProvider);
                       return (
                         <button
-                          key={value}
+                          key={tab.key}
                           type="button"
-                          aria-pressed={active}
+                          aria-pressed={selected}
                           onClick={() => {
-                            setProvider(value);
-                            setModel(value === savedProvider ? savedModel : "");
+                            setModelAgentTab(tab.key);
                             setManualModel(false);
                           }}
-                          className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12px] font-medium transition-colors cursor-pointer ${
-                            active
-                              ? "border-blue-400/40 bg-blue-500/12 text-white"
-                              : "border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05] hover:text-white"
-                          }`}
+                          className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-zinc-400 hover:text-zinc-200 aria-pressed:bg-white/[0.13] aria-pressed:text-white transition-colors cursor-pointer"
                         >
-                          <BrandIcon brand={value} size={15} />
-                          <span className="truncate">{label}</span>
+                          <BrandIcon brand={tab.brand} size={13} />
+                          <span className="truncate">{tab.label}</span>
+                          {tabBridged && (
+                            <span className="shrink-0 opacity-85" title={PROVIDERS.find((p) => p.value === tabProv)?.shortLabel || tabProv}>
+                              <BrandIcon brand={tabProv} size={11} />
+                            </span>
+                          )}
                         </button>
                       );
                     })}
                   </div>
-                </fieldset>
 
-                <div className="space-y-1.5">
-                  <label htmlFor="agent-model" className="block text-[12px] font-medium text-zinc-200">
-                    Model
-                  </label>
-                  <SettingsModelSelect
-                    value={model}
-                    manualModel={manualModel}
-                    provider={provider}
-                    defaultModel={currentCatalog?.default_model}
-                    modelOptions={modelOptions}
-                    onSelect={(selected) => {
-                      setManualModel(selected === MANUAL_MODEL);
-                      if (selected !== MANUAL_MODEL) setModel(selected);
-                    }}
-                  />
-                  {manualModel && (
-                    <input
-                      type="text"
-                      aria-label="Custom model ID"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder="Model ID"
-                      className="mt-2 w-full rounded-xl border border-white/[0.09] bg-zinc-900 px-3 py-2 font-mono text-[12.5px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
-                    />
-                  )}
-                  {catalogStatus && (
-                    <p role="status" className="text-[11.5px] text-zinc-500">
-                      {catalogStatus}
-                    </p>
-                  )}
-                </div>
-
-                <SegmentedSetting
-                  label="Reasoning Effort"
-                  description="Controls thinking budget for supported reasoning models."
-                  value={thinking}
-                  options={REASONING_EFFORTS}
-                  onChange={setThinking}
-                />
-
-                {provider === "custom" && (
-                  <div className="space-y-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
-                    <div className="space-y-1">
-                      <label className="block text-[11.5px] font-medium text-zinc-300">
-                        Custom Base URL
-                      </label>
-                      <input
-                        type="text"
-                        value={baseUrl}
-                        onChange={(e) => setBaseUrl(e.target.value)}
-                        placeholder="https://api.example.com/v1"
-                        className="w-full rounded-lg border border-white/[0.09] bg-zinc-900 px-3 py-1.5 font-mono text-[12px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
-                      />
+                  {/* Provider Grid (identical visual flow for every agent) */}
+                  <fieldset className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <legend className="text-[12px] font-medium text-zinc-200">
+                        {t("Provider")}
+                      </legend>
+                      {isBridgedScope && (
+                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] text-ui-blue-300">
+                          {t("Bridged")}
+                        </span>
+                      )}
                     </div>
-                    <div className="space-y-1">
-                      <label className="block text-[11.5px] font-medium text-zinc-300">
-                        API Key (stored locally, never returned in snapshots)
-                      </label>
-                      <input
-                        type="password"
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder="sk-..."
-                        className="w-full rounded-lg border border-white/[0.09] bg-zinc-900 px-3 py-1.5 font-mono text-[12px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {activeWorkerKey === "ucode" && (
+                        <button
+                          type="button"
+                          aria-pressed={activeProvRaw === ""}
+                          onClick={() => handleProviderPick("")}
+                          className={`col-span-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-[12px] font-medium transition-colors cursor-pointer ${
+                            activeProvRaw === ""
+                              ? "border-blue-400/40 bg-blue-500/12 text-white"
+                              : "border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05] hover:text-white"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <BrandIcon brand={provider} size={15} />
+                            <span className="truncate">{t("Same as Ufoo")}</span>
+                          </span>
+                          <span className="font-mono text-[11px] text-zinc-400">
+                            {PROVIDERS.find((p) => p.value === provider)?.shortLabel || provider}
+                          </span>
+                        </button>
+                      )}
+                      {PROVIDERS.map(({ value, label }) => {
+                        const active = activeProvRaw === value;
+                        const isReady = readyProviderIds.has(value);
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleProviderPick(value)}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-[12px] font-medium transition-colors cursor-pointer ${
+                              active
+                                ? "border-blue-400/40 bg-blue-500/12 text-white"
+                                : "border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05] hover:text-white"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <BrandIcon brand={value} size={15} />
+                              <span className="truncate">{t(label)}</span>
+                            </span>
+                            {isReady && (
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                                title={t("Signed in")}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  {/* Merged Linked Model & Thinking Effort Card */}
+                  <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label htmlFor="agent-model" className="block text-[12px] font-medium text-zinc-200">
+                          {t("Model")}
+                        </label>
+                        {resolvedModelId && (
+                          <span className="font-mono text-[10.5px] text-zinc-500">
+                            {resolvedModelId}
+                          </span>
+                        )}
+                      </div>
+                      <SettingsModelSelect
+                        value={activeModelValue}
+                        manualModel={manualModel}
+                        provider={effectiveProv}
+                        defaultModel={activeCat?.default_model}
+                        modelOptions={activeModelList}
+                        onSelect={handleModelPick}
                       />
+                      {manualModel && (
+                        <input
+                          type="text"
+                          aria-label={t("Custom model ID")}
+                          value={activeModelValue}
+                          onChange={(e) => {
+                            if (isMainScope) setModel(e.target.value);
+                            else updateWorkerEntry({ model: e.target.value });
+                          }}
+                          placeholder={t("Model ID")}
+                          className="mt-2 w-full rounded-xl border border-white/[0.09] bg-zinc-900 px-3 py-2 font-mono text-[12.5px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
+                        />
+                      )}
+                      {scopeCatalogStatus && (
+                        <p role="status" className="text-[11.5px] text-zinc-500">
+                          {t(scopeCatalogStatus)}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="border-t border-white/[0.06] pt-3 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-zinc-300">{t("Thinking Effort")}</span>
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          {resolvedSupportsEffort ? (EFFORT_LABELS[displayedScopeThinking] || displayedScopeThinking) : t("Fixed")}
+                        </span>
+                      </div>
+                      {resolvedSupportsEffort && resolvedEffortLevels.length > 0 ? (
+                        <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-zinc-900 p-1">
+                          {resolvedEffortLevels.map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              aria-pressed={displayedScopeThinking === lvl}
+                              onClick={() => handleEffortPick(lvl)}
+                              className="flex-1 rounded-lg py-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-200 aria-pressed:bg-white/[0.13] aria-pressed:text-white transition-colors cursor-pointer"
+                            >
+                              {t(EFFORT_LABELS[lvl] || lvl)}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-white/[0.06] bg-zinc-900/60 px-3 py-2 text-[11.5px] text-zinc-500">
+                          {t("Fixed")}
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
-              </>
-            )}
+
+                  {effectiveProv === "custom" && (
+                    <div className="space-y-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+                      <div className="space-y-1">
+                        <label className="block text-[11.5px] font-medium text-zinc-300">
+                          {t("Custom Base URL")}
+                        </label>
+                        <input
+                          type="text"
+                          value={baseUrl}
+                          onChange={(e) => setBaseUrl(e.target.value)}
+                          placeholder="https://api.example.com/v1"
+                          className="w-full rounded-lg border border-white/[0.09] bg-zinc-900 px-3 py-1.5 font-mono text-[12px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11.5px] font-medium text-zinc-300">
+                          {t("API Key (stored locally, never returned in snapshots)")}
+                        </label>
+                        <input
+                          type="password"
+                          value={apiKey}
+                          onChange={(e) => setApiKey(e.target.value)}
+                          placeholder="sk-..."
+                          className="w-full rounded-lg border border-white/[0.09] bg-zinc-900 px-3 py-1.5 font-mono text-[12px] text-zinc-100 focus:border-blue-500/50 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {activeTab === "engines" && (
               <>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <div className="text-[12px] font-medium text-zinc-200">Primary Engines & Auth</div>
+                    <div className="text-[12px] font-medium text-zinc-200">{t("Primary Engines & Auth")}</div>
                     <button
                       type="button"
                       disabled={probingAuth}
@@ -1104,7 +1395,7 @@ export function SettingsModal() {
                       className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.08] cursor-pointer"
                     >
                       <ArrowsClockwise size={11} className={probingAuth ? "animate-spin" : ""} />
-                      <span>Re-check</span>
+                      <span>{t("Re-check")}</span>
                     </button>
                   </div>
                   <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
@@ -1125,21 +1416,21 @@ export function SettingsModal() {
                                   onClick={() =>
                                     void ufooBridge.sendCommand("onboarding.open_login", { engine: eng.id })
                                   }
-                                  className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 text-[10.5px] text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                                  className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 text-[10.5px] text-ui-amber-200 hover:bg-amber-500/30 cursor-pointer"
                                 >
-                                  Sign in
+                                  {t("Sign in")}
                                 </button>
                               )}
                               <span
                                 className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10.5px] ${
                                   eng.status === "ready"
-                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    ? "bg-emerald-500/15 text-ui-emerald-300"
                                     : eng.status === "needs_auth"
-                                    ? "bg-amber-500/15 text-amber-300"
+                                    ? "bg-amber-500/15 text-ui-amber-300"
                                     : "bg-white/[0.04] text-zinc-500"
                                 }`}
                               >
-                                {eng.status === "ready" ? "Ready" : eng.status === "needs_auth" ? "Needs Login" : "Missing"}
+                                {eng.status === "ready" ? t("Ready") : eng.status === "needs_auth" ? t("Needs Login") : t("Missing")}
                               </span>
                             </div>
                           </div>
@@ -1155,16 +1446,15 @@ export function SettingsModal() {
                                   <div className="text-[11px] text-zinc-500">{eng.description}</div>
                                 </div>
                               </div>
-                              <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] text-emerald-300">
-                                {eng.kind.toUpperCase()} · Ready
-                              </span>
+                              <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] text-ui-emerald-300">
+                                {eng.kind.toUpperCase()} {t("· Ready")} </span>
                             </div>
                           ))}
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <div className="text-[12px] font-medium text-zinc-200">Detected ACP Extensions</div>
+                  <div className="text-[12px] font-medium text-zinc-200">{t("Detected ACP Extensions")}</div>
                   <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
                     {state.engineCatalog
                       .filter((e) => e.kind === "acp")
@@ -1182,11 +1472,11 @@ export function SettingsModal() {
                           <span
                             className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10.5px] ${
                               eng.available
-                                ? "bg-emerald-500/15 text-emerald-300"
+                                ? "bg-emerald-500/15 text-ui-emerald-300"
                                 : "bg-white/[0.04] text-zinc-500"
                             }`}
                           >
-                            {eng.available ? "Ready" : "Not installed"}
+                            {eng.available ? t("Ready") : t("Not installed")}
                           </span>
                         </div>
                       ))}
@@ -1194,7 +1484,7 @@ export function SettingsModal() {
                 </div>
 
                 <div className="space-y-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
-                  <div className="text-[12px] font-medium text-zinc-200">Custom ACP Agents</div>
+                  <div className="text-[12px] font-medium text-zinc-200">{t("Custom ACP Agents")}</div>
                   {customAcp.length > 0 && (
                     <div className="space-y-1.5">
                       {customAcp.map((item) => (
@@ -1203,14 +1493,14 @@ export function SettingsModal() {
                           className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-zinc-900/70 px-2.5 py-1.5 text-[11.5px]"
                         >
                           <div className="font-mono text-zinc-200 truncate">
-                            <span className="text-blue-300">acp:{item.id}</span> → {item.command}{" "}
+                            <span className="text-ui-blue-300">acp:{item.id}</span> → {item.command}{" "}
                             {(item.args || []).join(" ")}
                           </div>
                           <button
                             type="button"
                             onClick={() => setCustomAcp((prev) => prev.filter((x) => x.id !== item.id))}
-                            title="Remove custom ACP agent"
-                            className="text-zinc-500 hover:text-rose-300 cursor-pointer"
+                            title={t("Remove custom ACP agent")}
+                            className="text-zinc-500 hover:text-ui-rose-300 cursor-pointer"
                           >
                             <Trash size={13} />
                           </button>
@@ -1223,28 +1513,28 @@ export function SettingsModal() {
                       type="text"
                       value={newAcpId}
                       onChange={(e) => setNewAcpId(e.target.value)}
-                      placeholder="id (e.g. mybot)"
+                      placeholder={t("id (e.g. mybot)")}
                       className="col-span-3 rounded-lg border border-white/[0.08] bg-zinc-900 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/50 focus:outline-none"
                     />
                     <input
                       type="text"
                       value={newAcpCmd}
                       onChange={(e) => setNewAcpCmd(e.target.value)}
-                      placeholder="binary path or command"
+                      placeholder={t("binary path or command")}
                       className="col-span-5 rounded-lg border border-white/[0.08] bg-zinc-900 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/50 focus:outline-none"
                     />
                     <input
                       type="text"
                       value={newAcpArgs}
                       onChange={(e) => setNewAcpArgs(e.target.value)}
-                      placeholder="args"
+                      placeholder={t("args")}
                       className="col-span-3 rounded-lg border border-white/[0.08] bg-zinc-900 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/50 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomAcp}
-                      title="Add ACP agent"
-                      className="col-span-1 flex items-center justify-center rounded-lg bg-white/[0.08] text-zinc-200 hover:bg-blue-600 hover:text-white transition-colors cursor-pointer"
+                      title={t("Add ACP agent")}
+                      className="col-span-1 flex items-center justify-center rounded-lg bg-white/[0.08] text-zinc-200 hover:bg-blue-600 hover:text-[#fff] transition-colors cursor-pointer"
                     >
                       <Plus size={14} weight="bold" />
                     </button>
@@ -1256,15 +1546,15 @@ export function SettingsModal() {
             {activeTab === "safety" && (
               <>
                 <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-1 text-[11.5px] text-zinc-400">
-                  <div className="font-medium text-zinc-200">Shared Workspace & Model-Managed Worktrees</div>
+                  <div className="font-medium text-zinc-200">{t("Shared Workspace & Model-Managed Worktrees")}</div>
                   <p className="leading-relaxed">
-                    All agents and groups share the live project repository directly without framework-level worktree isolation or agent binding. Models may freely create, inspect, and collaborate across any linked git worktrees of this repository on demand.
+                    {t("All agents and groups share the live project repository directly without framework-level worktree isolation or agent binding. Models may freely create, inspect, and collaborate across any linked git worktrees of this repository on demand.")}
                   </p>
                 </div>
 
                 <SegmentedSetting
-                  label="Default Permission Policy"
-                  description="Applied to Claude SDK, Codex SDK, ACP agents, and native workers. Toggle per-session anytime from the header."
+                  label={t("Default Permission Policy")}
+                  description={t("Applied to Claude SDK, Codex SDK, ACP agents, and native workers. Toggle per-session anytime from the header.")}
                   value={permissionMode}
                   options={PERMISSION_MODES}
                   onChange={setPermissionModeState}
@@ -1272,16 +1562,16 @@ export function SettingsModal() {
 
                 <div className="grid grid-cols-3 gap-2 text-[11px]">
                   <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-amber-300">Supervised</div>
-                    <div className="mt-0.5 text-zinc-400">Ask approval before edits & shell commands.</div>
+                    <div className="font-medium text-ui-amber-300">{t("Supervised")}</div>
+                    <div className="mt-0.5 text-zinc-400">{t("Ask approval before edits & shell commands.")}</div>
                   </div>
                   <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-emerald-300">Auto-Edit</div>
-                    <div className="mt-0.5 text-zinc-400">Allow file edits; prompt on risky commands.</div>
+                    <div className="font-medium text-ui-emerald-300">{t("Auto-Edit")}</div>
+                    <div className="mt-0.5 text-zinc-400">{t("Allow file edits; prompt on risky commands.")}</div>
                   </div>
                   <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-rose-300">Full Access</div>
-                    <div className="mt-0.5 text-zinc-400">Unattended execution without prompts.</div>
+                    <div className="font-medium text-ui-rose-300">{t("Full Access")}</div>
+                    <div className="mt-0.5 text-zinc-400">{t("Unattended execution without prompts.")}</div>
                   </div>
                 </div>
               </>
@@ -1296,7 +1586,7 @@ export function SettingsModal() {
                     <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 space-y-3.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 text-emerald-300">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 text-ui-emerald-300">
                             <ShieldCheck size={18} weight="duotone" />
                           </div>
                           <div className="min-w-0">
@@ -1307,19 +1597,19 @@ export function SettingsModal() {
                               <span
                                 className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
                                   isP2p
-                                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"
-                                    : "bg-sky-500/15 text-sky-300 border border-sky-400/25"
+                                    ? "bg-emerald-500/15 text-ui-emerald-300 border border-emerald-400/25"
+                                    : "bg-sky-500/15 text-ui-sky-300 border border-sky-400/25"
                                 }`}
                               >
-                                {isP2p ? "P2P E2EE" : "Relay E2EE"}
+                                {isP2p ? "P2P E2EE" : t("Relay E2EE")}
                               </span>
                             </div>
                             <div className="mt-0.5 text-[11.5px] text-zinc-500">
                               {state.connectionState === "connected"
-                                ? "End-to-end encrypted session active"
+                                ? t("End-to-end encrypted session active")
                                 : state.connectionState === "reconnecting"
-                                ? "Reconnecting to host…"
-                                : "Disconnected"}
+                                ? t("Reconnecting to host…")
+                                : t("Disconnected")}
                             </div>
                           </div>
                         </div>
@@ -1327,7 +1617,7 @@ export function SettingsModal() {
 
                       <div className="space-y-2 rounded-lg border border-white/[0.06] bg-zinc-950/90 p-3 text-[11.5px]">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-zinc-500">Host Fingerprint</span>
+                          <span className="text-zinc-500">{t("Host Fingerprint")}</span>
                           <button
                             type="button"
                             onClick={() =>
@@ -1342,27 +1632,27 @@ export function SettingsModal() {
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-zinc-500">Host Device ID</span>
+                          <span className="text-zinc-500">{t("Host Device ID")}</span>
                           <span className="truncate font-mono text-[11px] text-zinc-400">
                             {state.remoteDeviceId || sessionInfo?.deviceId || "—"}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-zinc-500">Relay Endpoint</span>
+                          <span className="text-zinc-500">{t("Relay Endpoint")}</span>
                           <span className="truncate font-mono text-[11px] text-zinc-400 max-w-[260px]">
                             {state.remoteRelayUrl || sessionInfo?.relayUrl || "—"}
                           </span>
                         </div>
                         {sessionInfo?.clientLabel && (
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-zinc-500">This Device</span>
+                            <span className="text-zinc-500">{t("This Device")}</span>
                             <span className="truncate text-zinc-300">{sessionInfo.clientLabel}</span>
                           </div>
                         )}
                       </div>
 
                       <p className="text-[11px] leading-relaxed text-zinc-500">
-                        Protected by ECDH P-256 + HKDF-SHA256 + AES-256-GCM. Relay servers only forward opaque ciphertext and cannot inspect transcripts or approvals.
+                        {t("Protected by ECDH P-256 + HKDF-SHA256 + AES-256-GCM. Relay servers only forward opaque ciphertext and cannot inspect transcripts or approvals.")}
                       </p>
 
                       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -1377,16 +1667,16 @@ export function SettingsModal() {
                             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.12] transition-colors cursor-pointer"
                           >
                             <ArrowsClockwise size={13} />
-                            <span>Reconnect</span>
+                            <span>{t("Reconnect")}</span>
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={handleUnpairRemoteClient}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-[12px] font-medium text-rose-200 hover:bg-rose-500/25 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3.5 py-1.5 text-[12px] font-medium text-ui-rose-200 hover:bg-rose-500/25 transition-colors cursor-pointer"
                         >
                           <SignOut size={13} />
-                          <span>Disconnect / Unpair</span>
+                          <span>{t("Disconnect / Unpair")}</span>
                         </button>
                       </div>
                     </div>
@@ -1397,13 +1687,13 @@ export function SettingsModal() {
               const statusBadge = (() => {
                 const st = remoteStatus?.state || "disabled";
                 if (st === "connected") {
-                  return { label: "Connected", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/25" };
+                  return { label: "Connected", cls: "bg-emerald-500/15 text-ui-emerald-300 border-emerald-400/25" };
                 }
                 if (st === "connecting" || st === "reconnecting") {
-                  return { label: st === "connecting" ? "Connecting…" : "Reconnecting…", cls: "bg-amber-500/15 text-amber-300 border-amber-400/25" };
+                  return { label: st === "connecting" ? t("Connecting…") : t("Reconnecting…"), cls: "bg-amber-500/15 text-ui-amber-300 border-amber-400/25" };
                 }
                 if (st === "error") {
-                  return { label: "Error", cls: "bg-rose-500/15 text-rose-300 border-rose-400/25" };
+                  return { label: "Error", cls: "bg-rose-500/15 text-ui-rose-300 border-rose-400/25" };
                 }
                 return { label: "Disabled", cls: "bg-white/[0.06] text-zinc-400 border-white/[0.08]" };
               })();
@@ -1425,7 +1715,7 @@ export function SettingsModal() {
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13px] font-semibold text-zinc-100">
-                            {remoteStatus?.device_name || "This Mac"}
+                            {remoteStatus?.device_name || t("This Mac")}
                           </span>
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusBadge.cls}`}
@@ -1441,7 +1731,7 @@ export function SettingsModal() {
                                   : "bg-zinc-500"
                               }`}
                             />
-                            {statusBadge.label}
+                            {t(statusBadge.label)}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
@@ -1452,12 +1742,12 @@ export function SettingsModal() {
                             <button
                               type="button"
                               onClick={() => void handleCopySnippet(remoteStatus.fingerprint)}
-                              title="Copy host key fingerprint"
+                              title={t("Copy host key fingerprint")}
                               className="inline-flex items-center gap-1 font-mono text-zinc-300 hover:text-white cursor-pointer"
                             >
-                              <span>FP: {remoteStatus.fingerprint}</span>
+                              <span>{t("FP:")} {remoteStatus.fingerprint}</span>
                               {copiedCmd === remoteStatus.fingerprint ? (
-                                <Check size={11} className="text-emerald-400" />
+                                <Check size={11} className="text-ui-emerald-400" />
                               ) : (
                                 <Copy size={11} className="text-zinc-500" />
                               )}
@@ -1471,7 +1761,7 @@ export function SettingsModal() {
                           type="button"
                           disabled={remoteLoading || remoteBusy}
                           onClick={() => void refreshRemoteData(false)}
-                          title="Refresh remote status"
+                          title={t("Refresh remote status")}
                           className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.09] hover:text-zinc-100 disabled:opacity-50 transition-colors cursor-pointer"
                         >
                           <ArrowsClockwise size={13} className={remoteLoading ? "animate-spin" : ""} />
@@ -1482,15 +1772,15 @@ export function SettingsModal() {
                           onClick={() => void handleToggleRemoteAccess()}
                           className={`rounded-lg border px-3 py-1 text-[11.5px] font-medium transition-colors disabled:opacity-50 cursor-pointer ${
                             remoteStatus?.enabled
-                              ? "border-white/[0.12] bg-white/[0.07] text-zinc-200 hover:bg-rose-500/20 hover:border-rose-500/35 hover:text-rose-200"
-                              : "border-blue-500/40 bg-blue-600 text-white hover:bg-blue-500"
+                              ? "border-white/[0.12] bg-white/[0.07] text-zinc-200 hover:bg-rose-500/20 hover:border-rose-500/35 hover:text-ui-rose-200"
+                              : "border-blue-500/40 bg-blue-600 text-[#fff] hover:bg-blue-500"
                           }`}
                         >
                           {remoteBusy
-                            ? "Working…"
+                            ? t("Working…")
                             : remoteStatus?.enabled
-                            ? "Disable"
-                            : "Enable Remote Access"}
+                            ? t("Disable")
+                            : t("Enable Remote Access")}
                         </button>
                       </div>
                     </div>
@@ -1498,8 +1788,8 @@ export function SettingsModal() {
                     {remoteStatus?.remote_url && (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-400/20 bg-blue-500/[0.06] px-3 py-2">
                         <div className="min-w-0">
-                          <div className="text-[10px] font-medium uppercase tracking-wider text-blue-300/80">
-                            Personal Remote Web URL
+                          <div className="text-[10px] font-medium uppercase tracking-wider text-ui-blue-300/80">
+                            {t("Personal Remote Web URL")}
                           </div>
                           <div className="truncate font-mono text-[11.5px] text-zinc-100">
                             {remoteStatus.remote_url}
@@ -1511,17 +1801,17 @@ export function SettingsModal() {
                           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1] transition-colors cursor-pointer"
                         >
                           {copiedCmd === remoteStatus.remote_url ? (
-                            <Check size={12} className="text-emerald-400" />
+                            <Check size={12} className="text-ui-emerald-400" />
                           ) : (
                             <Copy size={12} />
                           )}
-                          <span>{copiedCmd === remoteStatus.remote_url ? "Copied" : "Copy URL"}</span>
+                          <span>{copiedCmd === remoteStatus.remote_url ? t("Copied") : t("Copy URL")}</span>
                         </button>
                       </div>
                     )}
 
                     {remoteStatus?.last_error && (
-                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-ui-rose-200">
                         {remoteStatus.last_error}
                       </div>
                     )}
@@ -1530,7 +1820,7 @@ export function SettingsModal() {
                     <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
                       <div className="space-y-1">
                         <label className="block text-[11.5px] font-medium text-zinc-300">
-                          Relay URL
+                          {t("Relay URL")}
                         </label>
                         <input
                           type="text"
@@ -1547,7 +1837,7 @@ export function SettingsModal() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="space-y-1">
                           <label className="block text-[11.5px] font-medium text-zinc-300">
-                            Web Client Base URL <span className="text-zinc-500 font-normal">(optional)</span>
+                            {t("Web Client Base URL")} <span className="text-zinc-500 font-normal">{t("(optional)")}</span>
                           </label>
                           <input
                             type="text"
@@ -1562,7 +1852,7 @@ export function SettingsModal() {
                         </div>
                         <div className="space-y-1">
                           <label className="block text-[11.5px] font-medium text-zinc-300">
-                            Relay Auth Token <span className="text-zinc-500 font-normal">(optional)</span>
+                            {t("Relay Auth Token")} <span className="text-zinc-500 font-normal">{t("(optional)")}</span>
                           </label>
                           <input
                             type="password"
@@ -1571,7 +1861,7 @@ export function SettingsModal() {
                               setRemoteAuthToken(e.target.value);
                               setRemoteConfigDirty(true);
                             }}
-                            placeholder={remoteStatus?.has_auth_token ? "•••••••• (configured)" : "Bearer token if required"}
+                            placeholder={remoteStatus?.has_auth_token ? t("•••••••• (configured)") : t("Bearer token if required")}
                             className="w-full rounded-lg border border-white/[0.09] bg-zinc-900 px-3 py-1.5 font-mono text-[11.5px] text-zinc-100 placeholder:text-zinc-600 focus:border-blue-500/50 focus:outline-none"
                           />
                         </div>
@@ -1588,7 +1878,7 @@ export function SettingsModal() {
                             }}
                             className="h-3.5 w-3.5 rounded border-white/20 bg-zinc-900 accent-blue-500"
                           />
-                          <span>Allow insecure <code className="font-mono text-zinc-300">ws://</code> (self-hosted LAN relay)</span>
+                          <span>{t("Allow insecure")} <code className="font-mono text-zinc-300">ws://</code> {t("(self-hosted LAN relay)")}</span>
                         </label>
 
                         {remoteConfigDirty && (
@@ -1596,9 +1886,9 @@ export function SettingsModal() {
                             type="button"
                             disabled={remoteBusy}
                             onClick={() => void handleApplyRemoteConfig()}
-                            className="rounded-lg bg-blue-600 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
+                            className="rounded-lg bg-blue-600 px-3 py-1 text-[11.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
                           >
-                            {remoteBusy ? "Applying…" : "Apply & Connect"}
+                            {remoteBusy ? t("Applying…") : t("Apply & Connect")}
                           </button>
                         )}
                       </div>
@@ -1610,31 +1900,31 @@ export function SettingsModal() {
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 text-[12.5px] font-semibold text-zinc-100">
-                          <QrCode size={15} className="text-blue-400" />
-                          <span>Pair New Device</span>
+                          <QrCode size={15} className="text-zinc-400" />
+                          <span>{t("Pair New Device")}</span>
                         </div>
                         <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                          Generate a short-lived one-time QR & pairing code for your phone or remote browser.
+                          {t("Generate a short-lived one-time QR & pairing code for your phone or remote browser.")}
                         </p>
                       </div>
                       <button
                         type="button"
                         disabled={pairCreating || remoteBusy}
                         onClick={() => void handleCreatePairTicket()}
-                        className="shrink-0 rounded-lg border border-blue-500/40 bg-blue-600/90 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-blue-500/40 bg-blue-600/90 px-3 py-1.5 text-[12px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         {pairCreating
-                          ? "Generating…"
+                          ? t("Generating…")
                           : pairTicket
-                          ? "Regenerate QR"
-                          : "Generate Pairing QR & Code"}
+                          ? t("Regenerate QR")
+                          : t("Generate Pairing QR & Code")}
                       </button>
                     </div>
 
                     {pairTicket && (
                       <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 rounded-xl border border-white/[0.08] bg-zinc-950/90 p-3.5">
                         {ticketQrSrc && (
-                          <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-md">
+                          <div className="shrink-0 rounded-xl bg-[#fff] p-2.5 shadow-md">
                             <img
                               src={ticketQrSrc}
                               alt="Device Pairing QR Code"
@@ -1645,16 +1935,16 @@ export function SettingsModal() {
                         <div className="min-w-0 flex-1 w-full space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                              One-Time Pairing Code
+                              {t("One-Time Pairing Code")}
                             </span>
                             <span
                               className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] ${
                                 ticketExpired
-                                  ? "bg-rose-500/15 text-rose-300"
-                                  : "bg-amber-500/15 text-amber-300"
+                                  ? "bg-rose-500/15 text-ui-rose-300"
+                                  : "bg-amber-500/15 text-ui-amber-300"
                               }`}
                             >
-                              {ticketExpired ? "Expired" : `Expires in ${formatCountdown(ticketExpiryMs)}`}
+                              {ticketExpired ? t("Expired") : `Expires in ${formatCountdown(ticketExpiryMs)}`}
                             </span>
                           </div>
 
@@ -1669,20 +1959,20 @@ export function SettingsModal() {
                             >
                               {copiedCmd === pairTicket.pair_code ? (
                                 <>
-                                  <Check size={12} className="text-emerald-400" />
-                                  <span>Copied</span>
+                                  <Check size={12} className="text-ui-emerald-400" />
+                                  <span>{t("Copied")}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy size={12} />
-                                  <span>Copy</span>
+                                  <span>{t("Copy")}</span>
                                 </>
                               )}
                             </button>
                           </div>
 
                           <div className="space-y-1">
-                            <div className="text-[11px] text-zinc-500">Direct Pair Link</div>
+                            <div className="text-[11px] text-zinc-500">{t("Direct Pair Link")}</div>
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="text"
@@ -1697,7 +1987,7 @@ export function SettingsModal() {
                                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
                               >
                                 <Link size={12} />
-                                <span>{copiedCmd === pairTicket.deep_url ? "Copied" : "Copy Link"}</span>
+                                <span>{copiedCmd === pairTicket.deep_url ? t("Copied") : t("Copy Link")}</span>
                               </button>
                             </div>
                           </div>
@@ -1711,7 +2001,7 @@ export function SettingsModal() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-200">
                         <DeviceMobile size={14} className="text-zinc-400" />
-                        <span>Paired Devices</span>
+                        <span>{t("Paired Devices")}</span>
                         <span className="rounded-full bg-white/[0.07] px-1.5 py-0.2 font-mono text-[10px] text-zinc-400">
                           {remoteDevices.length}
                         </span>
@@ -1720,7 +2010,7 @@ export function SettingsModal() {
 
                     {remoteDevices.length === 0 ? (
                       <div className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-4 py-6 text-center text-[12px] text-zinc-500">
-                        No paired devices yet. Generate a QR code above to connect your phone or browser.
+                        {t("No paired devices yet. Generate a QR code above to connect your phone or browser.")}
                       </div>
                     ) : (
                       <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
@@ -1736,15 +2026,15 @@ export function SettingsModal() {
                                   <span
                                     className={`shrink-0 rounded-full px-2 py-0.2 font-mono text-[10px] ${
                                       dev.transport === "p2p"
-                                        ? "bg-emerald-500/15 text-emerald-300"
-                                        : "bg-sky-500/15 text-sky-300"
+                                        ? "bg-emerald-500/15 text-ui-emerald-300"
+                                        : "bg-sky-500/15 text-ui-sky-300"
                                     }`}
                                   >
-                                    Online · {dev.transport === "p2p" ? "P2P" : "Relay"}
+                                    {t("Online ·")} {dev.transport === "p2p" ? "P2P" : t("Relay")}
                                   </span>
                                 ) : (
                                   <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.2 font-mono text-[10px] text-zinc-500">
-                                    Offline
+                                    {t("Offline")}
                                   </span>
                                 )}
                               </div>
@@ -1754,7 +2044,7 @@ export function SettingsModal() {
                                 <span className="truncate max-w-[140px]">{dev.client_id}</span>
                                 <span>·</span>
                                 <span className="font-sans">
-                                  Paired {formatShortTimestamp(dev.paired_at)} · Seen {formatShortTimestamp(dev.last_seen)}
+                                  {t("Paired")} {formatShortTimestamp(dev.paired_at)} {t("· Seen")} {formatShortTimestamp(dev.last_seen)}
                                 </span>
                               </div>
                             </div>
@@ -1762,9 +2052,9 @@ export function SettingsModal() {
                               type="button"
                               disabled={revokingId === dev.client_id}
                               onClick={() => void handleRevokeDevice(dev.client_id, dev.label)}
-                              className="shrink-0 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 transition-colors cursor-pointer"
+                              className="shrink-0 rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-ui-rose-300 hover:bg-rose-500/20 disabled:opacity-40 transition-colors cursor-pointer"
                             >
-                              {revokingId === dev.client_id ? "Revoking…" : "Revoke"}
+                              {revokingId === dev.client_id ? t("Revoking…") : t("Revoke")}
                             </button>
                           </div>
                         ))}
@@ -1781,28 +2071,27 @@ export function SettingsModal() {
                   <div className="flex items-start justify-between gap-4">
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2 text-[12.5px] font-medium text-zinc-100">
-                        <span>GlobalDaemon Supervisor</span>
+                        <span>{t("GlobalDaemon Supervisor")}</span>
                         {daemonStatus && (
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
                               daemonStatus.launchd.loaded
-                                ? "bg-emerald-500/15 text-emerald-300"
+                                ? "bg-emerald-500/15 text-ui-emerald-300"
                                 : "bg-white/[0.07] text-zinc-400"
                             }`}
                           >
-                            {daemonStatus.launchd.loaded ? "launchd active" : "Unmanaged"}
+                            {daemonStatus.launchd.loaded ? t("launchd active") : t("Unmanaged")}
                           </span>
                         )}
                       </div>
                       <div className="text-[11.5px] text-zinc-500 leading-relaxed">
-                        Keeps <span className="font-mono text-zinc-300">~/.ufoo/run/ufoo.sock</span> supervised via macOS LaunchAgent (<span className="font-mono text-zinc-300">dev.ufoo.daemon</span>) so crashes and restarts heal automatically.
-                      </div>
+                        {t("Keeps")} <span className="font-mono text-zinc-300">~/.ufoo/run/ufoo.sock</span> {t("supervised via macOS LaunchAgent (")}<span className="font-mono text-zinc-300">dev.ufoo.daemon</span>{t(") so crashes and restarts heal automatically.")} </div>
                     </div>
                     <button
                       type="button"
                       disabled={daemonBusy}
                       onClick={() => void refreshDaemonStatus()}
-                      title="Refresh daemon status"
+                      title={t("Refresh daemon status")}
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.09] hover:text-zinc-100 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       <ArrowsClockwise size={13} className={daemonBusy ? "animate-spin" : ""} />
@@ -1822,8 +2111,8 @@ export function SettingsModal() {
                         {daemonStatus
                           ? daemonStatus.daemon_running
                             ? `Running${daemonStatus.daemon_pid ? ` · PID ${daemonStatus.daemon_pid}` : ""}`
-                            : "Stopped"
-                          : "Checking daemon…"}
+                            : t("Stopped")
+                          : t("Checking daemon…")}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1835,10 +2124,10 @@ export function SettingsModal() {
                           className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 cursor-pointer ${
                             daemonStatus.launchd.loaded
                               ? "border-white/[0.1] bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1]"
-                              : "border-blue-500/40 bg-blue-600/90 text-white hover:bg-blue-500"
+                              : "border-blue-500/40 bg-blue-600/90 text-[#fff] hover:bg-blue-500"
                           }`}
                         >
-                          {daemonStatus.launchd.loaded ? "Disable LaunchAgent" : "Enable LaunchAgent"}
+                          {daemonStatus.launchd.loaded ? t("Disable LaunchAgent") : t("Enable LaunchAgent")}
                         </button>
                       )}
                       <button
@@ -1847,7 +2136,7 @@ export function SettingsModal() {
                         onClick={() => void handleRestartDaemon()}
                         className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-50 transition-colors cursor-pointer"
                       >
-                        Restart Daemon
+                        {t("Restart Daemon")}
                       </button>
                     </div>
                   </div>
@@ -1856,29 +2145,28 @@ export function SettingsModal() {
                 <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 flex items-center justify-between gap-4">
                   <div className="space-y-0.5">
                     <div className="text-[12.5px] font-medium text-zinc-100">
-                      CLI Integration (<span className="font-mono text-zinc-300">~/.ufoo/bin</span>)
+                      {t("CLI Integration (")}<span className="font-mono text-zinc-300">~/.ufoo/bin</span>)
                     </div>
                     <div className="text-[11.5px] text-zinc-500">
-                      Link <span className="font-mono text-zinc-300">ufoo</span> and{" "}
-                      <span className="font-mono text-zinc-300">ucode</span> to the bundled Node runtime.
-                    </div>
+                      {t("Link")} <span className="font-mono text-zinc-300">ufoo</span> {t("and")}{" "}
+                      <span className="font-mono text-zinc-300">ucode</span> {t("to the bundled Node runtime.")} </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleInstallCli()}
                     className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.07] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-blue-600 hover:border-blue-500 transition-colors cursor-pointer"
                   >
-                    Install Shims
+                    {t("Install Shims")}
                   </button>
                 </div>
 
                 <div className="space-y-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4">
                   <div>
                     <div className="text-[12.5px] font-medium text-zinc-100">
-                      Expose ufoo as an ACP Server
+                      {t("Expose ufoo as an ACP Server")}
                     </div>
                     <div className="text-[11.5px] text-zinc-500 mt-0.5">
-                      Connect Zed, JetBrains, Neovim, or any ACP host to ufoo:
+                      {t("Connect Zed, JetBrains, Neovim, or any ACP host to ufoo:")}
                     </div>
                   </div>
                   {[
@@ -1898,7 +2186,7 @@ export function SettingsModal() {
                         onClick={() => void handleCopySnippet(cmd)}
                         className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.1] cursor-pointer"
                       >
-                        {copiedCmd === cmd ? "Copied" : "Copy"}
+                        {copiedCmd === cmd ? t("Copied") : t("Copy")}
                       </button>
                     </div>
                   ))}
@@ -1912,10 +2200,10 @@ export function SettingsModal() {
               {hasUnsavedChanges ? (
                 <>
                   <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                  <span className="text-zinc-300">Unsaved changes</span>
+                  <span className="text-zinc-300">{t("Unsaved changes")}</span>
                 </>
               ) : (
-                <span>All settings up to date</span>
+                <span>{t("All settings up to date")}</span>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -1924,15 +2212,15 @@ export function SettingsModal() {
                 onClick={() => dispatch({ type: "SET_SETTINGS_MODAL", open: false })}
                 className="rounded-lg px-3.5 py-1.5 text-[12.5px] text-zinc-400 hover:bg-white/[0.05] hover:text-white transition-colors cursor-pointer"
               >
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSave()}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {saving ? "Saving…" : "Save Changes"}
+                {saving ? t("Saving…") : t("Save Changes")}
               </button>
             </div>
           </footer>

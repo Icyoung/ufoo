@@ -1,11 +1,10 @@
 "use strict";
 
 /**
- * Ucode thinking-intensity levels.
+ * Shared thinking/reasoning effort levels across all providers and harnesses.
  *
- * Used as the secondary `/model <id> <level>` menu after picking a model.
- * Maps to Anthropic effort and OpenAI-compatible reasoning_effort where
- * the transport supports it.
+ * Individual models advertise the exact subset they support via
+ * `modelCapabilities.js` (`effort_levels` / `default_effort`).
  */
 
 const THINKING_LEVELS = Object.freeze([
@@ -13,6 +12,11 @@ const THINKING_LEVELS = Object.freeze([
     id: "off",
     desc: "disable extended thinking",
     reasoningEffort: "",
+  },
+  {
+    id: "minimal",
+    desc: "minimal thinking",
+    reasoningEffort: "minimal",
   },
   {
     id: "low",
@@ -39,29 +43,42 @@ const THINKING_LEVELS = Object.freeze([
     desc: "maximum thinking",
     reasoningEffort: "max",
   },
+  {
+    id: "ultra",
+    desc: "ultra thinking",
+    reasoningEffort: "ultra",
+  },
 ]);
 
 const DEFAULT_THINKING_LEVEL = "medium";
 const THINKING_LEVEL_IDS = new Set(THINKING_LEVELS.map((item) => item.id));
+const THINKING_LEVEL_ORDER = Object.freeze(THINKING_LEVELS.map((item) => item.id));
 
 function normalizeThinkingLevel(value = "") {
   const raw = String(value || "").trim().toLowerCase();
   if (!raw) return "";
   if (raw === "none" || raw === "disable" || raw === "disabled" || raw === "0") return "off";
+  if (raw === "min") return "minimal";
   if (raw === "med" || raw === "default") return "medium";
-  if (raw === "maximum" || raw === "ultra") return "max";
+  if (raw === "maximum") return "max";
   if (THINKING_LEVEL_IDS.has(raw)) return raw;
   return "";
 }
 
 function getThinkingLevel(id = "") {
   const normalized = normalizeThinkingLevel(id) || DEFAULT_THINKING_LEVEL;
-  return THINKING_LEVELS.find((item) => item.id === normalized) || THINKING_LEVELS[2];
+  return THINKING_LEVELS.find((item) => item.id === normalized) || THINKING_LEVELS[3];
 }
 
 function suggestThinkingLevels(options = {}) {
+  const allowed = Array.isArray(options.levels) && options.levels.length > 0
+    ? options.levels.map((lvl) => normalizeThinkingLevel(lvl)).filter(Boolean)
+    : null;
+  const list = allowed
+    ? THINKING_LEVELS.filter((item) => allowed.includes(item.id))
+    : THINKING_LEVELS;
   const current = normalizeThinkingLevel(options.current || "") || DEFAULT_THINKING_LEVEL;
-  return THINKING_LEVELS.map((item) => ({
+  return list.map((item) => ({
     id: item.id,
     desc: item.id === current ? `${item.desc} · current` : item.desc,
   }));
@@ -97,6 +114,7 @@ function applyThinkingLevelToEnv(level = "", env = process.env) {
 module.exports = {
   THINKING_LEVELS,
   THINKING_LEVEL_IDS,
+  THINKING_LEVEL_ORDER,
   DEFAULT_THINKING_LEVEL,
   normalizeThinkingLevel,
   getThinkingLevel,

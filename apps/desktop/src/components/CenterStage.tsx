@@ -1,12 +1,15 @@
+import { t, useAppearance } from "../appearance";
+import { WorkerLaunchMenu } from "./WorkerLaunchMenu";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  CaretLeft,
+  CaretRight,
   ArrowsLeftRight,
   ArrowUp,
   ArrowsOutSimple,
   BellSimple,
   Paperclip,
-  Plus,
 } from "@phosphor-icons/react";
 import { useWorkspace } from "../store/workspaceStore";
 import { isTauriEnvironment, ufooBridge } from "../bridge/ufooClient";
@@ -65,11 +68,11 @@ function ComposerActionButton({
       type="button"
       disabled={disabled}
       onClick={showStop ? onStop : onSend}
-      title={showStop ? "Stop current turn" : busy ? "Queue follow-up (Enter) · ⌥⏎ to send now" : "Send"}
-      aria-label={showStop ? "Stop current turn" : busy ? "Queue follow-up" : "Send"}
+      title={showStop ? t("Stop current turn") : busy ? t("Queue follow-up (Enter) · ⌥⏎ to send now") : t("Send")}
+      aria-label={showStop ? t("Stop current turn") : busy ? t("Queue follow-up") : t("Send")}
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border backdrop-blur-md transition-all ${
         showStop
-          ? "border-rose-400/28 bg-gradient-to-b from-rose-500/28 to-rose-800/35 text-rose-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),inset_0_-1px_0_rgba(0,0,0,0.28),0_2px_8px_rgba(0,0,0,0.35)] hover:border-rose-400/45 hover:from-rose-500/38 hover:to-rose-800/45 hover:text-rose-100 active:scale-95 cursor-pointer"
+          ? "border-rose-400/28 bg-gradient-to-b from-rose-500/28 to-rose-800/35 text-ui-rose-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),inset_0_-1px_0_rgba(0,0,0,0.28),0_2px_8px_rgba(0,0,0,0.35)] hover:border-rose-400/45 hover:from-rose-500/38 hover:to-rose-800/45 hover:text-ui-rose-100 active:scale-95 cursor-pointer"
           : hasContent
           ? "border-blue-300/35 bg-gradient-to-b from-blue-500/90 to-blue-600/95 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),inset_0_-1px_0_rgba(0,0,0,0.22),0_2px_8px_rgba(37,99,235,0.28)] hover:from-blue-400/95 hover:to-blue-600 active:scale-95 cursor-pointer"
           : "border-white/[0.09] bg-white/[0.045] text-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] cursor-default"
@@ -145,10 +148,62 @@ function LayoutModeCycleButton({
   );
 }
 
+function ConversationScroller({ children, selectedId }: { children: React.ReactNode; selectedId: string }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    const content = track.current;
+    if (!el || !content) return;
+    const measure = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+      setEdges(prev => prev.left === left && prev.right === right ? prev : { left, right });
+    };
+    const selected = content.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (selected) {
+      const bounds = el.getBoundingClientRect();
+      const button = selected.getBoundingClientRect();
+      if (button.left < bounds.left + 25) el.scrollLeft += button.left - bounds.left - 25;
+      else if (button.right > bounds.right - 25) el.scrollLeft += button.right - bounds.right + 25;
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(content);
+    el.addEventListener("scroll", measure);
+    return () => { observer.disconnect(); el.removeEventListener("scroll", measure); };
+  }, [selectedId]);
+  const arrow = (left: boolean) => (
+    <button type="button" aria-label={left ? t("Scroll agents left") : t("Scroll agents right")}
+      onClick={() => {
+        const el = viewport.current;
+        if (el) el.scrollBy({ left: (left ? -1 : 1) * Math.max(60, el.clientWidth - 52), behavior: "smooth" });
+      }}
+      className={`absolute inset-y-0 flex w-9 items-center text-zinc-400 hover:text-white cursor-pointer ${left
+        ? "left-0 justify-start bg-gradient-to-r from-ui-canvas via-ui-canvas to-transparent"
+        : "right-0 justify-end bg-gradient-to-l from-ui-canvas via-ui-canvas to-transparent"}`}>
+      {left ? <CaretLeft size={16} /> : <CaretRight size={16} />}
+    </button>
+  );
+  return (
+    <div role="group" aria-label={t("Switch conversation")} className="relative mx-auto w-full max-w-3xl">
+      <div ref={viewport} className="agent-scroll-viewport overflow-x-auto">
+        <div ref={track} className="flex w-max items-center gap-1 pb-0.5">{children}</div>
+      </div>
+      {edges.left && arrow(true)}
+      {edges.right && arrow(false)}
+    </div>
+  );
+}
+
 function WorkerComposer({
+  conversationStrip,
   agentId,
   agentType = "worker",
   label,
+  modelProvider = "",
   model = "",
   thinkingLevel = "medium",
   permissionMode = "auto_edit",
@@ -158,9 +213,11 @@ function WorkerComposer({
   pendingInteraction = null,
   onOpenFile,
 }: {
+  conversationStrip: React.ReactNode;
   agentId: string;
   agentType?: string;
   label: string;
+  modelProvider?: string;
   model?: string;
   thinkingLevel?: string;
   permissionMode?: PermissionMode | string;
@@ -302,6 +359,7 @@ function WorkerComposer({
         onRemove={(id) => void removeQueuedMessage("worker", id, agentId)}
         onClearAll={() => void clearQueuedMessages("worker", agentId)}
       />
+      {conversationStrip}
       <div
         onDragOver={(e) => {
           if (e.dataTransfer?.types?.includes("Files")) {
@@ -363,15 +421,15 @@ function WorkerComposer({
           placeholder={
             pendingInteraction
               ? hasChoiceOptions
-                ? `Or type a custom reply for ${label}…`
+                ? t('Or type a custom reply for {name}…', label)
                 : interactionKind === "approval"
-                ? `Optional note or instructions for ${label}…`
-                : `Reply to ${label}'s question…`
+                ? t('Optional note or instructions for {name}…', label)
+                : t("Reply to {name}'s question…", label)
               : external
-              ? `Send bus message to @${label}…`
+              ? t('Send bus message to @{name}…', label)
               : busy
-              ? `Queue a follow-up for ${label}… (Enter to queue, ⌥⏎ to send now)`
-              : `Message ${label} directly, or drop images & files…`
+              ? t('Queue a follow-up for {name}… (Enter to queue, ⌥⏎ to send now)', label)
+              : t('Message {name} directly, or drop images & files…', label)
           }
           className="chat-composer-input w-full resize-none bg-transparent px-2 py-1 text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
         />
@@ -380,20 +438,20 @@ function WorkerComposer({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach images or files"
-              aria-label="Attach images or files"
+              title={t("Attach images or files")}
+              aria-label={t("Attach images or files")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
             >
               <Paperclip size={14} />
             </button>
             {external ? (
               <span className="font-mono text-[11px] text-zinc-500 truncate">
-                @{label} · bus delivery
-              </span>
+                @{label} {t("· bus delivery")} </span>
             ) : (
               <ModelEffortPicker
                 agentId={agentId}
                 agentType={agentType}
+                currentProvider={modelProvider}
                 currentModel={model}
                 currentThinking={thinkingLevel}
                 compact={compact}
@@ -422,9 +480,11 @@ function WorkerComposer({
 }
 
 function MainComposer({
+  conversationStrip,
   workers,
   workerColorMap,
 }: {
+  conversationStrip: React.ReactNode;
   workers: WorkerSummary[];
   workerColorMap: Record<string, string>;
 }) {
@@ -511,6 +571,7 @@ function MainComposer({
     }
   }, [state.targetAgent, targetedWorker, dispatch]);
 
+  const { language } = useAppearance();
   const menu = useMemo(
     () =>
       resolveComposerMenu({
@@ -523,7 +584,7 @@ function MainComposer({
         dismissed: menuDismissed,
         scope: state.scope,
       }),
-    [input, cursorPos, workers, workerColorMap, state.completions, state.completionsText, menuDismissed, state.scope]
+    [language, input, cursorPos, workers, workerColorMap, state.completions, state.completionsText, menuDismissed, state.scope]
   );
 
   // Keep activeMenuIndex clamped whenever menu items change
@@ -855,10 +916,9 @@ function MainComposer({
     : 0;
 
   return (
-    <div className="bg-[#0c0c0e] px-3 pb-2.5 md:px-5 md:pb-4 pt-1">
+    <div className="bg-ui-canvas px-3 pb-2.5 md:px-5 md:pb-4 pt-1">
       <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
         {/* Friendly Desktop Command & @Mention Palette */}
-        {state.scope === "project" && !targetedWorker && <BackgroundTaskStrip key={state.activeRoot} tasks={state.backgroundTasks} />}
         <ComposerCommandMenu
           menu={menu}
           activeIndex={clampedMenuIndex}
@@ -898,6 +958,7 @@ function MainComposer({
           onClearAll={() => void clearQueuedMessages(activeQueueScope, activeQueueAgentId)}
         />
 
+        {conversationStrip}
         <div
           onDragOver={(e) => {
             if (e.dataTransfer?.types?.includes("Files")) {
@@ -1000,24 +1061,24 @@ function MainComposer({
               activePendingInteraction
                 ? activeInteractionIsChoice
                   ? isTargetedSideInternal && targetedWorker
-                    ? `Or type a custom reply for ${targetedWorker.label}…`
-                    : "Or type a custom reply…"
+                    ? t('Or type a custom reply for {name}…', targetedWorker.label)
+                    : t("Or type a custom reply…")
                   : activeInteractionKind === "approval"
-                  ? "Optional note or instructions…"
+                  ? t("Optional note or instructions…")
                   : isTargetedSideInternal && targetedWorker
-                  ? `Reply to ${targetedWorker.label}'s question…`
-                  : "Reply to question…"
+                  ? t("Reply to {name}'s question…", targetedWorker.label)
+                  : t("Reply to question…")
                 : state.scope === "controller"
-                ? "Ask UFOO to route across projects, or type / for commands…"
+                ? t("Ask UFOO to route across projects, or type / for commands…")
                 : targetedWorker
                 ? targetedWorker.external
-                  ? `Send bus message to @${targetedWorker.label}…`
+                  ? t('Send bus message to @{name}…', targetedWorker.label)
                   : targetBusy
-                  ? `Queue a follow-up for ${targetedWorker.label}… (Enter to queue, ⌥⏎ to send now)`
-                  : `Message ${targetedWorker.label} directly, or type / for commands…`
+                  ? t('Queue a follow-up for {name}… (Enter to queue, ⌥⏎ to send now)', targetedWorker.label)
+                  : t('Message {name} directly, or type / for commands…', targetedWorker.label)
                 : targetBusy
-                ? "Queue a follow-up for ufoo… (Enter to queue, ⌥⏎ to send now)"
-                : "Ask ufoo, type / for commands, or @ to mention an agent…"
+                ? t("Queue a follow-up for ufoo… (Enter to queue, ⌥⏎ to send now)")
+                : t("Ask ufoo, type / for commands, or @ to mention an agent…")
             }
             className="chat-composer-input w-full resize-none bg-transparent px-2 py-1 text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
@@ -1031,8 +1092,8 @@ function MainComposer({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  title="Attach images or files (or drag & drop / paste)"
-                  aria-label="Attach images or files"
+                  title={t("Attach images or files (or drag & drop / paste)")}
+                  aria-label={t("Attach images or files")}
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
                 >
                   <Paperclip size={14} />
@@ -1041,12 +1102,12 @@ function MainComposer({
                 {/* Unified Model + Thinking Effort Picker (follows active target) */}
                 {targetedWorker?.external ? (
                   <span className="truncate font-mono text-[11px] text-zinc-500">
-                    @{targetedWorker.label} · bus delivery
-                  </span>
+                    @{targetedWorker.label} {t("· bus delivery")} </span>
                 ) : (
                   <ModelEffortPicker
                     agentId={targetedWorker ? targetedWorker.id : ""}
                     agentType={targetedWorker ? targetedWorker.type : "main"}
+                    currentProvider={targetedWorker ? targetedWorker.model_provider : state.settings.agent_provider}
                     currentModel={targetedWorker ? targetedWorker.model : state.settings.agent_model}
                     currentThinking={targetedWorker ? targetedWorker.thinking_level : state.settings.agent_thinking}
                   />
@@ -1063,10 +1124,10 @@ function MainComposer({
                       ? "bg-white/[0.1] text-zinc-100"
                       : "text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-300"
                   }`}
-                  title="Browse workspace commands (/)"
+                  title={t("Browse workspace commands (/)")}
                 >
                   <span className="font-mono text-[11px] opacity-80">/</span>
-                  <span>Commands</span>
+                  <span>{t("Commands")}</span>
                 </button>
               )}
 
@@ -1076,9 +1137,9 @@ function MainComposer({
                   type="button"
                   onClick={() => void handleNewConversation()}
                   className="shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-300 transition-colors cursor-pointer"
-                  title="Start a fresh main conversation (/session new)"
+                  title={t("Start a fresh main conversation (/session new)")}
                 >
-                  New Session
+                  {t("New Session")}
                 </button>
               )}
             </div>
@@ -1176,17 +1237,6 @@ export function CenterStage() {
   const stripWorkers = isWorkerSingle && (groupMembers || selectedWorkerMeta?.group_id)
     ? [...workers.filter(belongsToSelectedGroup), ...workers.filter(worker => !belongsToSelectedGroup(worker))]
     : workers;
-  const stripRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const strip = stripRef.current;
-    const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!strip || !selected) return;
-    const bounds = strip.getBoundingClientRect();
-    const button = selected.getBoundingClientRect();
-    if (button.left < bounds.left) strip.scrollLeft += button.left - bounds.left;
-    else if (button.right > bounds.right) strip.scrollLeft += button.right - bounds.right;
-  }, [state.activeRoot, state.stageTarget.agentId, workers.length, groupMembers, selectedWorkerMeta?.group_id]);
-
   const activeSideWorker = useMemo(() => {
     if (state.sideAgentId) {
       const exact = internalWorkers.find((w) => w.id === state.sideAgentId);
@@ -1422,7 +1472,7 @@ export function CenterStage() {
       aria-valuemax={maxSecondaryWidth}
       aria-valuenow={resolvedSecondaryWidth}
       tabIndex={0}
-      title="Drag to resize · Double-click to reset width"
+      title={t("Drag to resize · Double-click to reset width")}
       onPointerDown={startSplitResize}
       onPointerMove={moveSplitResize}
       onPointerUp={finishSplitResize}
@@ -1448,56 +1498,60 @@ export function CenterStage() {
     return queueCount + waitingOthers;
   }, [state.pendingInteractions, state.pendingInteraction, state.projects, state.activeRoot]);
 
-  const conversationStrip = state.scope === "project" && workers.length > 0 && (
-    <div className="shrink-0 px-3 pt-1 md:px-5">
-      <div ref={stripRef} role="group" aria-label="Switch conversation" className="mx-auto flex w-full max-w-3xl items-center gap-1 overflow-x-auto pb-0.5">
-        <button
-          type="button"
-          aria-pressed={!isWorkerSingle && !state.targetAgent}
-          onClick={() => void selectProjectMain(state.activeRoot)}
-          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
-            !isWorkerSingle && !state.targetAgent
-              ? "border-white/[0.12] bg-white/[0.1] text-white"
-              : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-          }`}
-        >
-          <BrandIcon brand="ufoo" size={13} />
-          <span>ufoo</span>
-          {state.busy && (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300 animate-pulse" />
-          )}
-        </button>
+  const isProjectMainSelected = !isWorkerSingle && !state.targetAgent;
+  const conversationStrip = state.scope === "project" && (
+    <div className="mx-auto w-full max-w-3xl">
+      {isProjectMainSelected && (
+        <BackgroundTaskStrip key={state.activeRoot} tasks={state.backgroundTasks} cronTasks={state.cronTasks} />
+      )}
+      {workers.length > 0 && <ConversationScroller selectedId={isWorkerSingle ? state.stageTarget.agentId : state.targetAgent}>
+      <button
+        type="button"
+        aria-pressed={isProjectMainSelected}
+        onClick={() => void selectProjectMain(state.activeRoot)}
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
+          isProjectMainSelected
+            ? "border-white/[0.12] bg-white/[0.1] text-white"
+            : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+        }`}
+      >
+        <BrandIcon brand="ufoo" size={13} />
+        <span>ufoo</span>
+        {state.busy && (
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300 animate-pulse" />
+        )}
+      </button>
 
-        {stripWorkers.map((w) => {
-          const selected = isWorkerSingle ? state.stageTarget.agentId === w.id : state.targetAgent === w.id;
-          const working = Boolean(state.paneFrames[w.id]?.busy || w.activity_state === "working");
-          return (
-            <button
-              key={w.id}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => void selectWorkerView(state.activeRoot, w.id)}
-              title={w.label}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
-                selected
-                  ? "border-white/[0.12] bg-white/[0.1] text-white"
-                  : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-              }`}
-            >
-              <BrandIcon brand={w.type} color={workerColorMap[w.id]} size={13} />
-              <span className="font-mono truncate max-w-[132px]">{w.label}</span>
-              {w.external && (
-                <span className="rounded bg-white/[0.06] px-1 font-mono text-[9px] text-zinc-400">
-                  MCP
-                </span>
-              )}
-              {working && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {stripWorkers.map((w) => {
+        const selected = isWorkerSingle ? state.stageTarget.agentId === w.id : state.targetAgent === w.id;
+        const working = Boolean(state.paneFrames[w.id]?.busy || w.activity_state === "working");
+        return (
+          <button
+            key={w.id}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => void selectWorkerView(state.activeRoot, w.id)}
+            title={w.label}
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
+              selected
+                ? "border-white/[0.12] bg-white/[0.1] text-white"
+                : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+            }`}
+          >
+            <BrandIcon brand={w.type} color={workerColorMap[w.id]} size={13} />
+            <span className="font-mono truncate max-w-[132px]">{w.label}</span>
+            {w.external && (
+              <span className="rounded bg-teal-500/15 px-1 font-mono text-[9px] text-ui-mcp">
+                MCP
+              </span>
+            )}
+            {working && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+        );
+      })}
+      </ConversationScroller>}
     </div>
   );
 
@@ -1505,8 +1559,8 @@ export function CenterStage() {
     <button
       type="button"
       onClick={() => dispatch({ type: "TOGGLE_RIGHT_INSPECTOR" })}
-      title="Show Workspace Inspector (⌘⌥B)"
-      aria-label="Show Workspace Inspector"
+      title={t("Show Workspace Inspector (⌘⌥B)")}
+      aria-label={t("Show Workspace Inspector")}
       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
     >
       <RightSidebarIcon active={false} />
@@ -1514,17 +1568,17 @@ export function CenterStage() {
   );
 
   return (
-    <main ref={mainRef} className="flex h-full min-w-0 flex-1 bg-[#0c0c0e]">
+    <main ref={mainRef} className="flex h-full min-w-0 flex-1 bg-ui-canvas">
       {/* Primary Column: Full-width in Main/Single/Global, Left Column in Side/Multi */}
       <div
-        className={`flex h-full min-h-0 flex-1 flex-col bg-[#0c0c0e] ${
+        className={`flex h-full min-h-0 flex-1 flex-col bg-ui-canvas ${
           isSplitLayout ? "min-w-0 md:min-w-[300px]" : "min-w-0"
         }`}
       >
         {/* Top Stage Bar (Desktop >= md; Mobile uses Mobile Top Bar in App.tsx) */}
         <header
           data-tauri-drag-region
-          className={`hidden md:flex h-[44px] shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0c0c0e] pr-2.5 ${
+          className={`hidden md:flex h-[44px] shrink-0 items-center justify-between border-b border-white/[0.06] bg-ui-canvas pr-2.5 ${
             !state.leftSidebarOpen
               ? isTauriEnvironment()
                 ? "pl-[82px]"
@@ -1539,8 +1593,8 @@ export function CenterStage() {
                   type="button"
                   disabled={!canGoBack}
                   onClick={() => void goBack()}
-                  title="Back (⌘[)"
-                  aria-label="Go Back"
+                  title={t("Back (⌘[)")}
+                  aria-label={t("Go Back")}
                   className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                     canGoBack
                       ? "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
@@ -1553,8 +1607,8 @@ export function CenterStage() {
                   type="button"
                   disabled={!canGoForward}
                   onClick={() => void goForward()}
-                  title="Forward (⌘])"
-                  aria-label="Go Forward"
+                  title={t("Forward (⌘])")}
+                  aria-label={t("Go Forward")}
                   className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                     canGoForward
                       ? "text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
@@ -1566,8 +1620,8 @@ export function CenterStage() {
                 <button
                   type="button"
                   onClick={() => dispatch({ type: "TOGGLE_LEFT_SIDEBAR" })}
-                  title="Show Sidebar (⌘B)"
-                  aria-label="Show Sidebar"
+                  title={t("Show Sidebar (⌘B)")}
+                  aria-label={t("Show Sidebar")}
                   className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
                 >
                   <LeftSidebarIcon active={false} />
@@ -1622,9 +1676,9 @@ export function CenterStage() {
               <button
                 type="button"
                 onClick={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: true })}
-                title="Open Approval Inbox"
+                title={t("Open Approval Inbox")}
                 aria-label={`${pendingAttentionCount} pending approval${pendingAttentionCount === 1 ? "" : "s"}`}
-                className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-ui-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
               >
                 <BellSimple size={11} weight="fill" />
                 <span className="font-mono">{pendingAttentionCount}</span>
@@ -1647,8 +1701,8 @@ export function CenterStage() {
                 <button
                   type="button"
                   onClick={() => setHandoffMenuOpen((v) => !v)}
-                  title="Hand off to another engine"
-                  aria-label="Hand off to another engine"
+                  title={t("Hand off to another engine")}
+                  aria-label={t("Hand off to another engine")}
                   aria-expanded={handoffMenuOpen}
                   className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     handoffMenuOpen
@@ -1661,7 +1715,7 @@ export function CenterStage() {
                 {handoffMenuOpen && (
                   <div className="absolute right-0 top-full mt-1.5 z-40 w-48 rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-2xl">
                     <div className="px-2.5 py-1 text-[10px] font-medium text-zinc-500">
-                      Continue thread on…
+                      {t("Continue thread on…")}
                     </div>
                     {quickEngines.map((eng) => (
                       <button
@@ -1722,11 +1776,12 @@ export function CenterStage() {
               emptyHint="What do you want to do now?"
             />
 
-            {conversationStrip}
             <WorkerComposer
+              conversationStrip={conversationStrip}
               agentId={state.stageTarget.agentId}
               agentType={state.workerSingleFrame?.type || selectedWorkerMeta?.type || "worker"}
               label={state.workerSingleFrame?.label || selectedWorkerMeta?.label || state.stageTarget.agentId}
+              modelProvider={state.workerSingleFrame?.model_provider || selectedWorkerMeta?.model_provider || ""}
               model={state.workerSingleFrame?.model || selectedWorkerMeta?.model || ""}
               thinkingLevel={state.workerSingleFrame?.thinking_level || selectedWorkerMeta?.thinking_level || "medium"}
               permissionMode={state.workerSingleFrame?.permission_mode || selectedWorkerMeta?.permission_mode || state.settings.permission_mode || "auto_edit"}
@@ -1760,8 +1815,7 @@ export function CenterStage() {
               onClearConversation={() => void handleClearMain()}
               compact={isSplitLayout}
             />
-            {conversationStrip}
-            <MainComposer workers={workers} workerColorMap={workerColorMap} />
+            <MainComposer conversationStrip={conversationStrip} workers={workers} workerColorMap={workerColorMap} />
           </div>
         )}
       </div>
@@ -1770,7 +1824,7 @@ export function CenterStage() {
       {isSplitLayout && state.windowMode === "side" && (
         <div
           style={resolvedSecondaryWidth > 0 ? { width: resolvedSecondaryWidth } : undefined}
-          className={`relative hidden md:flex h-full min-h-0 min-w-0 flex-col bg-[#0c0c0e] ${
+          className={`relative hidden md:flex h-full min-h-0 min-w-0 flex-col bg-ui-canvas ${
             resolvedSecondaryWidth > 0 ? "shrink-0" : "flex-1"
           }`}
         >
@@ -1778,7 +1832,7 @@ export function CenterStage() {
           {/* Side Mode Top Bar: Clean active worker identity (switching lives above MainComposer) */}
           <div
             data-tauri-drag-region
-            className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0c0c0e] pl-3.5 pr-2.5"
+            className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-ui-canvas pl-3.5 pr-2.5"
           >
             <div className="flex items-center gap-2 min-w-0">
               {activeSideWorker ? (
@@ -1795,7 +1849,7 @@ export function CenterStage() {
                       label: activeSideWorker.label,
                     });
                   }}
-                  title="Target this worker in the composer"
+                  title={t("Target this worker in the composer")}
                   className="inline-flex items-center gap-2 min-w-0 rounded-lg px-1.5 py-1 text-left hover:bg-white/[0.05] transition-colors cursor-pointer"
                 >
                   <BrandIcon brand={activeSideWorker.type} color={workerColorMap[activeSideWorker.id]} size={14} />
@@ -1804,7 +1858,7 @@ export function CenterStage() {
                   </span>
                 </button>
               ) : (
-                <span className="text-[12px] text-zinc-500">No active workers</span>
+                <span className="text-[12px] text-zinc-500">{t("No active workers")}</span>
               )}
             </div>
 
@@ -1814,21 +1868,13 @@ export function CenterStage() {
                   {activeSideFrame.usage}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => void handleLaunchInternalQuick(state.defaultWorkerAgent || "ucode")}
-                title={`Launch ${state.defaultWorkerAgent || "ucode"} worker`}
-                aria-label="Launch worker"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
-              >
-                <Plus size={14} />
-              </button>
+              <WorkerLaunchMenu root={state.activeRoot} />
               {activeSideWorker && currentProject && (
                 <button
                   type="button"
                   onClick={() => void selectWorkerView(currentProject.root, activeSideWorker.id)}
-                  title="Expand to Single-Worker View"
-                  aria-label="Expand to Single-Worker View"
+                  title={t("Expand to Single-Worker View")}
+                  aria-label={t("Expand to Single-Worker View")}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
                 >
                   <ArrowsOutSimple size={14} />
@@ -1894,10 +1940,10 @@ export function CenterStage() {
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <div className="text-[13px] font-medium text-zinc-300">
-                Side pane ready for workers
+                {t("Side pane ready for workers")}
               </div>
               <div className="mt-1 max-w-xs text-[12px] text-zinc-500">
-                Launch an internal worker (`ucode`, `codex`, or `claude`) to inspect and steer it alongside ufoo.
+                {t("Launch an internal worker (`ucode`, `codex`, or `claude`) to inspect and steer it alongside ufoo.")}
               </div>
               <div className="mt-3 flex flex-wrap justify-center items-center gap-2">
                 {quickEngines.map((eng) => (
@@ -1920,7 +1966,7 @@ export function CenterStage() {
       {isSplitLayout && state.windowMode === "multi" && (
         <div
           style={resolvedSecondaryWidth > 0 ? { width: resolvedSecondaryWidth } : undefined}
-          className={`relative hidden md:flex h-full min-h-0 min-w-0 flex-col bg-[#0c0c0e] ${
+          className={`relative hidden md:flex h-full min-h-0 min-w-0 flex-col bg-ui-canvas ${
             resolvedSecondaryWidth > 0 ? "shrink-0" : "flex-1"
           }`}
         >
@@ -1928,10 +1974,10 @@ export function CenterStage() {
           {/* Multi Mode Top Bar */}
           <div
             data-tauri-drag-region
-            className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0c0c0e] pl-3.5 pr-2.5"
+            className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-ui-canvas pl-3.5 pr-2.5"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[12.5px] font-medium text-zinc-200">Agent Group</span>
+              <span className="text-[12.5px] font-medium text-zinc-200">{t("Agent Group")}</span>
               <span className="font-mono text-[11px] text-zinc-500">{workers.length}</span>
               {state.workflowSnapshot.groups
                 .filter((g) => g.member_ids.some((id) => workers.some((w) => w.id === id)))
@@ -1967,7 +2013,7 @@ export function CenterStage() {
                         setEditingTopGroupId("");
                       }
                     }}
-                    className="w-[140px] rounded-md border border-emerald-400/45 bg-[#15151a] px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-200 focus:outline-none"
+                    className="w-[140px] rounded-md border border-emerald-400/45 bg-ui-raised px-1.5 py-0.5 text-[10.5px] font-medium text-ui-emerald-200 focus:outline-none"
                   />
                 ) : (
                   <span
@@ -1981,7 +2027,7 @@ export function CenterStage() {
                     title={g.origin === "adhoc" ? "Double-click to rename temporary group" : g.name}
                     className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium truncate max-w-[160px] ${
                       g.origin === "adhoc"
-                        ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300 cursor-text hover:border-emerald-400/45"
+                        ? "border-emerald-400/25 bg-emerald-400/10 text-ui-emerald-300 cursor-text hover:border-emerald-400/45"
                         : "border-white/[0.09] bg-white/[0.04] text-zinc-300"
                     }`}
                   >
@@ -1994,15 +2040,7 @@ export function CenterStage() {
               )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleLaunchInternalQuick(state.defaultWorkerAgent || "ucode")}
-                title={`Launch ${state.defaultWorkerAgent || "ucode"} worker`}
-                aria-label="Launch worker"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
-              >
-                <Plus size={14} />
-              </button>
+              <WorkerLaunchMenu root={state.activeRoot} />
               {showRightToggleInCenter && renderRightSidebarToggle()}
             </div>
           </div>
@@ -2010,10 +2048,10 @@ export function CenterStage() {
           {workers.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <div className="text-[13px] font-medium text-zinc-300">
-                Agent Group canvas ready
+                {t("Agent Group canvas ready")}
               </div>
               <div className="mt-1 max-w-xs text-[12px] text-zinc-500">
-                Launch 2+ workers and drag wires between ports to form a temporary group, or run `/group run`.
+                {t("Launch 2+ workers and drag wires between ports to form a temporary group, or run `/group run`.")}
               </div>
               <div className="mt-3 flex flex-wrap justify-center items-center gap-2">
                 {quickEngines.map((eng) => (

@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowsOutSimple,
@@ -712,9 +713,9 @@ export function MultiWorkflowCanvas({
       ref={viewportRef}
       onWheel={handleCanvasWheel}
       onPointerDown={handleCanvasPointerDown}
-      className="relative flex-1 min-h-0 overflow-hidden bg-[#0b0b0d] select-none cursor-grab active:cursor-grabbing"
+      className="relative flex-1 min-h-0 overflow-hidden bg-ui-canvas select-none cursor-grab active:cursor-grabbing"
       style={{
-        backgroundImage: "radial-gradient(rgba(255,255,255,0.085) 1px, transparent 1px)",
+        backgroundImage: "radial-gradient(color-mix(in srgb, var(--color-white) 9%, transparent) 1px, transparent 1px)",
         backgroundSize: `${dotSpacing}px ${dotSpacing}px`,
         backgroundPosition: `${pan.x % dotSpacing}px ${pan.y % dotSpacing}px`,
       }}
@@ -772,7 +773,7 @@ export function MultiWorkflowCanvas({
                           cancelGroupRename();
                         }
                       }}
-                      className="min-w-[110px] max-w-[240px] rounded-md border border-emerald-400/45 bg-[#15151a] px-1.5 py-0.5 text-[11.5px] font-medium text-zinc-100 focus:outline-none select-text"
+                      className="min-w-[110px] max-w-[240px] rounded-md border border-emerald-400/45 bg-ui-raised px-1.5 py-0.5 text-[11.5px] font-medium text-zinc-100 focus:outline-none select-text"
                     />
                   ) : (
                     <span
@@ -792,18 +793,17 @@ export function MultiWorkflowCanvas({
                     </span>
                   )}
                   <span className="font-mono text-[10px] text-zinc-500 shrink-0">
-                    {group.member_ids.length} agents
-                  </span>
+                    {group.member_ids.length} {t("agents")} </span>
                 </div>
                 {!isTemplate && (
                   <button
                     type="button"
                     onClick={() => void onDisbandGroup()}
-                    title="Dissolve temporary group and remove all links"
+                    title={t("Dissolve temporary group and remove all links")}
                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
                   >
                     <LinkBreak size={11} />
-                    <span>Ungroup</span>
+                    <span>{t("Ungroup")}</span>
                   </button>
                 )}
               </div>
@@ -942,9 +942,9 @@ export function MultiWorkflowCanvas({
                         e.stopPropagation();
                         void onDisconnectEdge(edge);
                       }}
-                      title="Disconnect link"
-                      aria-label="Disconnect link"
-                      className="flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.16] bg-[#18181c] text-zinc-200 hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200 shadow-lg transition-colors cursor-pointer"
+                      title={t("Disconnect link")}
+                      aria-label={t("Disconnect link")}
+                      className="flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.16] bg-ui-raised text-zinc-200 hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-ui-rose-200 shadow-lg transition-colors cursor-pointer"
                     >
                       <X size={11} weight="bold" />
                     </button>
@@ -960,7 +960,7 @@ export function MultiWorkflowCanvas({
                       className="pointer-events-none overflow-visible"
                     >
                       <div className="flex justify-center">
-                        <span className="rounded-full border border-white/[0.08] bg-[#121216]/95 px-2 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                        <span className="rounded-full border border-white/[0.08] bg-ui-panel/95 px-2 py-0.5 font-mono text-[9.5px] text-zinc-400">
                           {edge.kind}
                         </span>
                       </div>
@@ -1027,12 +1027,12 @@ export function MultiWorkflowCanvas({
               }}
               className={`group/node absolute flex flex-col rounded-2xl border transition-[background-color,border-color,opacity,box-shadow] duration-150 ${
                 isHoveredTarget
-                  ? "bg-[#111114] border-emerald-400/70 ring-1 ring-emerald-400/35 shadow-[0_12px_32px_rgba(0,0,0,0.42)]"
+                  ? "bg-ui-panel border-emerald-400/70 ring-1 ring-emerald-400/35 shadow-[0_12px_32px_rgba(0,0,0,0.42)]"
                   : isSelected
-                  ? "bg-[#111114]/95 border-white/[0.24] shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
+                  ? "bg-ui-panel/95 border-white/[0.24] shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
                   : isConnected
-                  ? "bg-[#111114] border-white/[0.12] hover:border-white/[0.18] shadow-[0_12px_32px_rgba(0,0,0,0.38)]"
-                  : "bg-[#111114]/65 border-white/[0.06] hover:bg-[#111114]/92 hover:border-white/[0.14] shadow-[0_8px_24px_rgba(0,0,0,0.22)]"
+                  ? "bg-ui-panel border-white/[0.12] hover:border-white/[0.18] shadow-[0_12px_32px_rgba(0,0,0,0.38)]"
+                  : "bg-ui-panel/65 border-white/[0.06] hover:bg-ui-panel/92 hover:border-white/[0.14] shadow-[0_8px_24px_rgba(0,0,0,0.22)]"
               } ${wireDrag && !isValidDropTarget && wireDrag.anchorId !== worker.id ? "opacity-50" : ""}`}
             >
               {/* Left Input Port (IN) — vertically centered on card edge */}
@@ -1065,10 +1065,10 @@ export function MultiWorkflowCanvas({
                         ? "opacity-100 border-zinc-300/80 bg-zinc-400"
                         : "opacity-100 border-emerald-300 bg-emerald-400"
                       : isDragInTarget
-                      ? "opacity-75 border-emerald-300/80 bg-[#111114]"
+                      ? "opacity-75 border-emerald-300/80 bg-ui-panel"
                       : isTemplate
-                      ? "opacity-20 border-zinc-500 bg-[#111114]/60"
-                      : "opacity-20 border-white/45 bg-[#111114]/70 group-hover/node:opacity-65 group-hover/port:!opacity-100 group-hover/port:scale-125 group-hover/port:border-zinc-100"
+                      ? "opacity-20 border-zinc-500 bg-ui-panel/60"
+                      : "opacity-20 border-white/45 bg-ui-panel/70 group-hover/node:opacity-65 group-hover/port:!opacity-100 group-hover/port:scale-125 group-hover/port:border-zinc-100"
                   }`}
                 />
               </button>
@@ -1103,10 +1103,10 @@ export function MultiWorkflowCanvas({
                         ? "opacity-100 border-zinc-300/80 bg-zinc-400"
                         : "opacity-100 border-emerald-300 bg-emerald-400"
                       : isDragOutTarget
-                      ? "opacity-75 border-emerald-300/80 bg-[#111114]"
+                      ? "opacity-75 border-emerald-300/80 bg-ui-panel"
                       : isTemplate
-                      ? "opacity-20 border-zinc-500 bg-[#111114]/60"
-                      : "opacity-20 border-white/45 bg-[#111114]/70 group-hover/node:opacity-65 group-hover/port:!opacity-100 group-hover/port:scale-125 group-hover/port:border-zinc-100"
+                      ? "opacity-20 border-zinc-500 bg-ui-panel/60"
+                      : "opacity-20 border-white/45 bg-ui-panel/70 group-hover/node:opacity-65 group-hover/port:!opacity-100 group-hover/port:scale-125 group-hover/port:border-zinc-100"
                   }`}
                 />
               </button>
@@ -1145,7 +1145,7 @@ export function MultiWorkflowCanvas({
                       e.stopPropagation();
                       onMaximizeWorker(worker);
                     }}
-                    title="Open in Single-Worker View"
+                    title={t("Open in Single-Worker View")}
                     className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
                   >
                     <ArrowsOutSimple size={12} />
@@ -1205,7 +1205,7 @@ export function MultiWorkflowCanvas({
                   e.stopPropagation();
                   resetNodeSize(worker.id, rect);
                 }}
-                title="Drag to resize · Double-click to reset size"
+                title={t("Drag to resize · Double-click to reset size")}
                 className="group/resize absolute -bottom-1 -right-1 z-20 flex h-5 w-5 items-end justify-end p-1.5 cursor-nwse-resize"
               >
                 <svg
@@ -1232,22 +1232,22 @@ export function MultiWorkflowCanvas({
       {standaloneCount >= 2 && visibleEdges.length === 0 && (
         <div
           data-workflow-ui="true"
-          className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/[0.08] bg-[#141418]/90 px-3 py-1 text-[11px] text-zinc-400 backdrop-blur-md"
+          className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/[0.08] bg-ui-raised/90 px-3 py-1 text-[11px] text-zinc-400 backdrop-blur-md"
         >
-          Drag from a node’s right port to connect agents into a temp group
+          {t("Drag from a node’s right port to connect agents into a temp group")}
         </div>
       )}
 
       {/* Floating Bottom-Left Canvas Controls */}
       <div
         data-workflow-ui="true"
-        className="absolute bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-xl border border-white/[0.09] bg-[#141418]/90 p-1 text-zinc-400 shadow-lg backdrop-blur-md"
+        className="absolute bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-xl border border-white/[0.09] bg-ui-raised/90 p-1 text-zinc-400 shadow-lg backdrop-blur-md"
       >
         <button
           type="button"
           onClick={() => setScale((s) => Math.max(0.42, Number((s - 0.1).toFixed(2))))}
-          title="Zoom out"
-          aria-label="Zoom out"
+          title={t("Zoom out")}
+          aria-label={t("Zoom out")}
           className="flex h-6 w-6 items-center justify-center rounded-lg hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <MagnifyingGlassMinus size={13} />
@@ -1255,7 +1255,7 @@ export function MultiWorkflowCanvas({
         <button
           type="button"
           onClick={() => setScale(1)}
-          title="Reset zoom (100%)"
+          title={t("Reset zoom (100%)")}
           className="min-w-[40px] rounded-lg px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-300 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
         >
           {Math.round(scale * 100)}%
@@ -1263,8 +1263,8 @@ export function MultiWorkflowCanvas({
         <button
           type="button"
           onClick={() => setScale((s) => Math.min(1.45, Number((s + 0.1).toFixed(2))))}
-          title="Zoom in"
-          aria-label="Zoom in"
+          title={t("Zoom in")}
+          aria-label={t("Zoom in")}
           className="flex h-6 w-6 items-center justify-center rounded-lg hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <MagnifyingGlassPlus size={13} />
@@ -1273,8 +1273,8 @@ export function MultiWorkflowCanvas({
         <button
           type="button"
           onClick={() => fitView()}
-          title="Fit nodes to view"
-          aria-label="Fit nodes to view"
+          title={t("Fit nodes to view")}
+          aria-label={t("Fit nodes to view")}
           className="flex h-6 w-6 items-center justify-center rounded-lg hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <CornersOut size={13} />
@@ -1282,8 +1282,8 @@ export function MultiWorkflowCanvas({
         <button
           type="button"
           onClick={handleAutoArrange}
-          title="Auto arrange workflow"
-          aria-label="Auto arrange workflow"
+          title={t("Auto arrange workflow")}
+          aria-label={t("Auto arrange workflow")}
           className="flex h-6 w-6 items-center justify-center rounded-lg hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
         >
           <FlowArrow size={13} />

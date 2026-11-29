@@ -40,6 +40,8 @@ const ALLOWLISTED_LOGIN_COMMANDS = Object.freeze({
   "acp:gemini": "gemini",
   opencode: "opencode",
   "acp:opencode": "opencode",
+  "acp:cursor": "cursor-agent login",
+  "acp:workbuddy": "codebuddy",
 });
 
 function onboardingFilePath(controllerRoot) {

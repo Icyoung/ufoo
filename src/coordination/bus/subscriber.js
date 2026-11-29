@@ -1,3 +1,4 @@
+const { buildProjectId } = require("../../runtime/projects/projectId");
 const fs = require("fs");
 const path = require("path");
 const { getTimestamp, isAgentPidAlive, isMetaActive, isValidTty, getTtyProcessInfo, normalizeAgentTypeAlias } = require("./utils");
@@ -116,6 +117,7 @@ function isRecentMcpHeartbeat(meta, nowMs = Date.now()) {
  */
 class SubscriberManager {
   constructor(busData, queueManager, options = {}) {
+    this.projectId = options.projectRoot ? buildProjectId(options.projectRoot) : null;
     this.busData = busData;
     this.queueManager = queueManager;
     this.agentsFile = options.agentsFile || "";
@@ -250,14 +252,10 @@ class SubscriberManager {
       && isMismatchedAutoNickname(existingMeta.nickname, agentType)
     );
     let finalNickname = nickname;
-    let finalScopedNickname = typeof options.scopedNickname === "string"
-      ? options.scopedNickname.trim()
-      : (typeof process.env.UFOO_SCOPED_NICKNAME === "string" ? process.env.UFOO_SCOPED_NICKNAME.trim() : "");
 
     if (nickname) {
       // 新昵称，检查冲突
-      const conflictTarget = finalScopedNickname || nickname;
-      if (nicknameManager.nicknameExists(conflictTarget, subscriber)) {
+      if (nicknameManager.nicknameExists(nickname, subscriber)) {
         throw new Error(`Nickname "${nickname}" already exists`);
       }
       finalNickname = nickname;
@@ -268,18 +266,12 @@ class SubscriberManager {
     ) {
       // 重新加入，保留原昵称
       finalNickname = existingMeta.nickname;
-      finalScopedNickname = existingMeta.scoped_nickname || finalScopedNickname || finalNickname;
     } else {
       // 自动生成昵称（并标记占用，避免并发重复）
       finalNickname = nicknameManager.generateAutoNickname(agentType);
-      nicknameManager.setNickname(subscriber, finalNickname, finalScopedNickname);
+      nicknameManager.setNickname(subscriber, finalNickname);
     }
 
-    if (!finalScopedNickname) {
-      finalScopedNickname = existingNicknameMismatched
-        ? finalNickname
-        : (existingMeta?.scoped_nickname || finalNickname);
-    }
 
     const wakeJoin = options.wake && typeof options.wake === "object";
     const explicitLaunchMode = wakeJoin
@@ -312,7 +304,6 @@ class SubscriberManager {
     const inheritedNickname = wakeJoin ? null : await this.cleanupDuplicateTty(subscriber, finalTty, { agentType });
     if (inheritedNickname && !nickname && !existingMeta) {
       finalNickname = inheritedNickname;
-      if (!finalScopedNickname) finalScopedNickname = inheritedNickname;
     }
 
     // 更新订阅者信息（保留已有字段，如 provider_session_*）
@@ -344,7 +335,8 @@ class SubscriberManager {
       ...preserved,
       agent_type: agentType,
       nickname: finalNickname,
-      scoped_nickname: finalScopedNickname || finalNickname,
+      project_id: this.projectId,
+      subscriber_id: subscriber,
       status: "active",
       activity_state: "starting",
       activity_since: getTimestamp(),
@@ -418,7 +410,6 @@ class SubscriberManager {
     return {
       subscriber,
       nickname: finalNickname,
-      scopedNickname: this.busData.agents[subscriber].scoped_nickname || finalNickname,
     };
   }
 
@@ -448,21 +439,16 @@ class SubscriberManager {
     }
 
     const nicknameManager = new NicknameManager(this.busData);
-    const scopedNickname = typeof options.scopedNickname === "string" && options.scopedNickname.trim()
-      ? options.scopedNickname.trim()
-      : newNickname;
 
     // 检查昵称冲突
-    if (nicknameManager.nicknameExists(scopedNickname, subscriber)) {
+    if (nicknameManager.nicknameExists(newNickname, subscriber)) {
       throw new Error(`Nickname "${newNickname}" already exists`);
     }
 
     const oldNickname = this.busData.agents[subscriber].nickname;
-    const oldScopedNickname = this.busData.agents[subscriber].scoped_nickname || oldNickname;
     this.busData.agents[subscriber].nickname = newNickname;
-    this.busData.agents[subscriber].scoped_nickname = scopedNickname;
 
-    return { subscriber, oldNickname, newNickname, oldScopedNickname, newScopedNickname: scopedNickname };
+    return { subscriber, oldNickname, newNickname };
   }
 
   /**

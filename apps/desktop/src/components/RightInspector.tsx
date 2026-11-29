@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -162,7 +163,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
   if (!diff.trim() || parsed.length === 0) {
     return (
       <div className="px-4 py-10 text-center text-[12px] text-zinc-500">
-        Select a changed file above to review its diff.
+        {t("Select a changed file above to review its diff.")}
       </div>
     );
   }
@@ -186,7 +187,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
               <div
                 className={`flex min-w-0 px-2 whitespace-pre overflow-hidden ${
                   row.left?.kind === "del"
-                    ? "bg-rose-500/[0.11] text-rose-200/95"
+                    ? "bg-rose-500/[0.11] text-ui-rose-200/95"
                     : row.left?.kind === "empty"
                     ? "bg-white/[0.012] text-zinc-700"
                     : "text-zinc-300"
@@ -200,7 +201,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
               <div
                 className={`flex min-w-0 px-2 whitespace-pre overflow-hidden ${
                   row.right?.kind === "add"
-                    ? "bg-emerald-500/[0.11] text-emerald-200/95"
+                    ? "bg-emerald-500/[0.11] text-ui-emerald-200/95"
                     : row.right?.kind === "empty"
                     ? "bg-white/[0.012] text-zinc-700"
                     : "text-zinc-300"
@@ -233,16 +234,16 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
         }
         const cls =
           row.kind === "add"
-            ? "bg-emerald-500/[0.1] text-emerald-200/95"
+            ? "bg-emerald-500/[0.1] text-ui-emerald-200/95"
             : row.kind === "del"
-            ? "bg-rose-500/[0.1] text-rose-200/95"
+            ? "bg-rose-500/[0.1] text-ui-rose-200/95"
             : "text-zinc-300/90";
         const marker = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " ";
         const markerCls =
           row.kind === "add"
-            ? "text-emerald-400/80"
+            ? "text-ui-emerald-400/80"
             : row.kind === "del"
-            ? "text-rose-400/80"
+            ? "text-ui-rose-400/80"
             : "text-transparent";
         return (
           <div key={idx} className={`flex px-2 whitespace-pre ${cls}`}>
@@ -358,8 +359,8 @@ function ChangesPane() {
               {(snap.totals.additions > 0 || snap.totals.deletions > 0) && (
                 <>
                   {" · "}
-                  <span className="text-emerald-400">+{snap.totals.additions}</span>{" "}
-                  <span className="text-rose-400">-{snap.totals.deletions}</span>
+                  <span className="text-ui-emerald-400">+{snap.totals.additions}</span>{" "}
+                  <span className="text-ui-rose-400">-{snap.totals.deletions}</span>
                 </>
               )}
             </span>
@@ -385,7 +386,7 @@ function ChangesPane() {
           <button
             type="button"
             onClick={() => void refresh(snap?.selectedFile, snap?.worktreeRoot)}
-            title="Refresh"
+            title={t("Refresh")}
             className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
           >
             <ArrowsClockwise size={13} />
@@ -396,7 +397,7 @@ function ChangesPane() {
       {/* Contextual Isolated Worktree Strip */}
       {isIsolatedWorktree && activeWorktree && (
         <div className="flex items-center justify-between gap-2 border-b border-blue-500/20 bg-blue-500/[0.05] px-3 py-1.5 text-[11px]">
-          <span className="truncate font-mono text-blue-300">
+          <span className="truncate font-mono text-ui-blue-300">
             {activeWorktree.branch}
           </span>
           <div className="flex items-center gap-1 shrink-0">
@@ -410,9 +411,9 @@ function ChangesPane() {
                   `Merged ${activeWorktree.branch}`
                 )
               }
-              className="rounded-md bg-blue-600/85 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+              className="rounded-md bg-blue-600/85 px-2 py-0.5 text-[10.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
             >
-              Merge
+              {t("Merge")}
             </button>
             {confirmRemoveWorktree ? (
               <>
@@ -439,9 +440,9 @@ function ChangesPane() {
                       ? "Discard uncommitted changes and remove worktree"
                       : "Confirm removing clean worktree"
                   }
-                  className="rounded-md bg-rose-600/85 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-rose-500 disabled:opacity-40 cursor-pointer"
+                  className="rounded-md bg-rose-600/85 px-2 py-0.5 text-[10.5px] font-medium text-[#fff] hover:bg-rose-500 disabled:opacity-40 cursor-pointer"
                 >
-                  {confirmRemoveWorktree === "force" ? "Force delete" : "Remove"}
+                  {confirmRemoveWorktree === "force" ? "Force delete" : t("Remove")}
                 </button>
                 <button
                   type="button"
@@ -449,7 +450,7 @@ function ChangesPane() {
                   onClick={() => setConfirmRemoveWorktree("")}
                   className="rounded-md px-1.5 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200 cursor-pointer"
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
               </>
             ) : (
@@ -458,7 +459,7 @@ function ChangesPane() {
                 disabled={gitBusy}
                 onClick={() => setConfirmRemoveWorktree(hasChanges ? "force" : "confirm")}
                 title={hasChanges ? "Remove worktree (has uncommitted changes)" : "Remove worktree"}
-                className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-40 cursor-pointer"
+                className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-rose-500/20 hover:text-ui-rose-300 disabled:opacity-40 cursor-pointer"
               >
                 <Trash size={11} />
               </button>
@@ -469,9 +470,9 @@ function ChangesPane() {
 
       {!hasChanges ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <div className="text-[12.5px] font-medium text-zinc-300">Working tree clean</div>
+          <div className="text-[12.5px] font-medium text-zinc-300">{t("Working tree clean")}</div>
           <div className="mt-1 text-[11.5px] text-zinc-500">
-            File edits from ufoo or workers will appear here for review.
+            {t("File edits from ufoo or workers will appear here for review.")}
           </div>
           {snap?.isGitRepo && (
             <div className="mt-4 flex items-center gap-3 text-[11.5px]">
@@ -481,7 +482,7 @@ function ChangesPane() {
                 onClick={() => void runGitAction("workspace.git.push", {}, "Pushed branch")}
                 className="text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
               >
-                Push branch
+                {t("Push branch")}
               </button>
               <span className="text-zinc-700">·</span>
               <button
@@ -490,7 +491,7 @@ function ChangesPane() {
                 onClick={() => void runGitAction("workspace.git.create_pr", {}, "PR created")}
                 className="text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
               >
-                Create PR
+                {t("Create PR")}
               </button>
             </div>
           )}
@@ -516,10 +517,10 @@ function ChangesPane() {
                     <span
                       className={`w-3 shrink-0 text-center font-mono text-[10px] font-semibold ${
                         file.kind === "added" || file.kind === "untracked"
-                          ? "text-emerald-400"
+                          ? "text-ui-emerald-400"
                           : file.kind === "deleted"
-                          ? "text-rose-400"
-                          : "text-amber-400"
+                          ? "text-ui-rose-400"
+                          : "text-ui-amber-400"
                       }`}
                     >
                       {file.code}
@@ -534,11 +535,11 @@ function ChangesPane() {
 
                   <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10.5px]">
                     {file.staged && (
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/90" title="Staged" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400/90" title={t("Staged")} />
                     )}
                     <div className="flex items-center gap-1 group-hover:hidden">
-                      {file.additions > 0 && <span className="text-emerald-400">+{file.additions}</span>}
-                      {file.deletions > 0 && <span className="text-rose-400">-{file.deletions}</span>}
+                      {file.additions > 0 && <span className="text-ui-emerald-400">+{file.additions}</span>}
+                      {file.deletions > 0 && <span className="text-ui-rose-400">-{file.deletions}</span>}
                     </div>
                     <div className="hidden group-hover:flex items-center gap-0.5">
                       {file.staged ? (
@@ -549,7 +550,7 @@ function ChangesPane() {
                             e.stopPropagation();
                             void runGitAction("workspace.git.unstage", { filePath: file.path }, `Unstaged ${name}`);
                           }}
-                          title="Unstage"
+                          title={t("Unstage")}
                           className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-white/[0.1] hover:text-white cursor-pointer"
                         >
                           <Minus size={11} />
@@ -562,8 +563,8 @@ function ChangesPane() {
                             e.stopPropagation();
                             void runGitAction("workspace.git.stage", { filePath: file.path }, `Staged ${name}`);
                           }}
-                          title="Stage"
-                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-white/[0.1] hover:text-emerald-300 cursor-pointer"
+                          title={t("Stage")}
+                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-white/[0.1] hover:text-ui-emerald-300 cursor-pointer"
                         >
                           <Plus size={11} />
                         </button>
@@ -581,9 +582,9 @@ function ChangesPane() {
                               `Reverted ${name}`
                             );
                           }}
-                          className="rounded bg-rose-600 px-1.5 py-0.2 text-[9.5px] font-sans font-medium text-white hover:bg-rose-500 cursor-pointer"
+                          className="rounded bg-rose-600 px-1.5 py-0.2 text-[9.5px] font-sans font-medium text-[#fff] hover:bg-rose-500 cursor-pointer"
                         >
-                          Revert
+                          {t("Revert")}
                         </button>
                       ) : (
                         <button
@@ -593,8 +594,8 @@ function ChangesPane() {
                             e.stopPropagation();
                             setConfirmDiscard(file.path);
                           }}
-                          title="Discard changes"
-                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                          title={t("Discard changes")}
+                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-rose-500/20 hover:text-ui-rose-300 cursor-pointer"
                         >
                           <ArrowCounterClockwise size={11} />
                         </button>
@@ -608,20 +609,20 @@ function ChangesPane() {
 
           {/* Selected File Diff Header */}
           {selectedEntry && (
-            <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#0b0b0d] px-3 text-[11px]">
+            <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-ui-canvas px-3 text-[11px]">
               <span className="truncate font-mono text-zinc-400">{selectedEntry.path}</span>
               <button
                 type="button"
                 onClick={() => void openDocInInspector(selectedEntry.path)}
                 className="shrink-0 text-[11px] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
               >
-                Open
+                {t("Open")}
               </button>
             </div>
           )}
 
           {/* Clean Unified / Split Diff Canvas */}
-          <div className="flex-1 min-h-0 overflow-y-auto bg-[#0a0a0c]">
+          <div className="flex-1 min-h-0 overflow-y-auto bg-ui-canvas">
             <DiffViewer diff={snap?.diff || ""} mode={state.diffViewMode} />
           </div>
 
@@ -640,26 +641,26 @@ function ChangesPane() {
                         void handleCommit();
                       }
                     }}
-                    placeholder="Commit message (⌘⏎)…"
+                    placeholder={t("Commit message (⌘⏎)…")}
                     className="w-full rounded-lg border border-white/[0.08] bg-zinc-900 py-1.5 pl-2.5 pr-11 text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/45 focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={gitBusy}
                     onClick={() => void handleSuggestCommit()}
-                    title="Auto-fill commit message"
+                    title={t("Auto-fill commit message")}
                     className="absolute right-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
                   >
-                    Auto
+                    {t("Auto")}
                   </button>
                 </div>
                 <button
                   type="button"
                   disabled={gitBusy || !commitMsg.trim()}
                   onClick={() => void handleCommit()}
-                  className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-blue-500 disabled:opacity-35 cursor-pointer"
+                  className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-[11.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-35 cursor-pointer"
                 >
-                  Commit
+                  {t("Commit")}
                 </button>
               </div>
               <div className="flex items-center justify-end gap-3 text-[11px] text-zinc-500">
@@ -669,7 +670,7 @@ function ChangesPane() {
                   onClick={() => void runGitAction("workspace.git.push", {}, "Pushed branch")}
                   className="hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
                 >
-                  Push
+                  {t("Push")}
                 </button>
                 <span className="text-zinc-700">·</span>
                 <button
@@ -680,7 +681,7 @@ function ChangesPane() {
                   }
                   className="hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
                 >
-                  Create PR
+                  {t("Create PR")}
                 </button>
               </div>
             </div>
@@ -891,7 +892,7 @@ function DocsPane() {
             <button
               type="button"
               onClick={() => setBrowsingFiles(false)}
-              title="Back to document"
+              title={t("Back to document")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 cursor-pointer"
             >
               <ArrowLeft size={13} />
@@ -911,7 +912,7 @@ function DocsPane() {
                   setBrowsingFiles(false);
                 }
               }}
-              placeholder="Search files…"
+              placeholder={t("Search files…")}
               className="w-full rounded-lg border border-white/[0.07] bg-zinc-900/90 py-1.5 pl-7 pr-7 text-[12px] text-zinc-200 placeholder:text-zinc-500 focus:border-blue-500/45 focus:outline-none"
             />
             {query && (
@@ -933,7 +934,7 @@ function DocsPane() {
         <div className="flex-1 min-h-0 overflow-y-auto py-1.5">
           {!snap || snap.files.length === 0 ? (
             <div className="py-10 text-center text-[12px] text-zinc-500">
-              No matching files
+              {t("No matching files")}
             </div>
           ) : searching ? (
             <div className="space-y-0.5">
@@ -962,7 +963,7 @@ function DocsPane() {
               {pinnedFiles.length > 0 && (
                 <div>
                   <div className="px-3 pb-1 text-[10.5px] font-medium text-zinc-500">
-                    Key Files
+                    {t("Key Files")}
                   </div>
                   {pinnedFiles.map((f) => {
                     const { name, dir } = splitFilePath(f.path);
@@ -988,7 +989,7 @@ function DocsPane() {
 
               <div>
                 <div className="px-3 pb-1 text-[10.5px] font-medium text-zinc-500">
-                  Workspace Files
+                  {t("Workspace Files")}
                 </div>
                 <FileTreeRows
                   nodes={fileTree}
@@ -1018,7 +1019,7 @@ function DocsPane() {
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 transition-colors cursor-pointer"
           >
             <ArrowLeft size={12} />
-            <span>Files</span>
+            <span>{t("Files")}</span>
           </button>
           <span className="text-zinc-700">/</span>
           <button
@@ -1039,15 +1040,15 @@ function DocsPane() {
             onClick={() => void handleCopyPath(doc.path)}
             className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer"
           >
-            Copy
+            {t("Copy")}
           </button>
         </div>
       </div>
 
       {/* Full-Height Editorial Markdown or Crisp Code Canvas */}
-      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto bg-[#0a0a0c]">
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto bg-ui-canvas">
         {doc.error ? (
-          <div className="m-3 rounded-lg border border-rose-500/25 bg-rose-500/10 p-3 text-[12px] text-rose-300">
+          <div className="m-3 rounded-lg border border-rose-500/25 bg-rose-500/10 p-3 text-[12px] text-ui-rose-300">
             {doc.error}
           </div>
         ) : doc.preview && doc.absolutePath ? (
@@ -1068,7 +1069,7 @@ function DocsPane() {
                   ref={isAnchor ? anchorRef : undefined}
                   className={`flex px-2 ${
                     isAnchor
-                      ? "bg-blue-500/15 border-l-2 border-blue-400 text-white"
+                      ? "bg-blue-500/15 border-l-2 border-blue-400 text-[#fff]"
                       : "text-zinc-300"
                   }`}
                 >
@@ -1094,12 +1095,12 @@ const DECISION_STATUSES: ReadonlyArray<{
   {
     id: "open",
     label: "open",
-    pillClass: "bg-amber-500/15 text-amber-300 border-amber-400/25",
+    pillClass: "bg-amber-500/15 text-ui-amber-300 border-amber-400/25",
   },
   {
     id: "resolved",
     label: "resolved",
-    pillClass: "bg-emerald-500/15 text-emerald-300 border-emerald-400/25",
+    pillClass: "bg-emerald-500/15 text-ui-emerald-300 border-emerald-400/25",
   },
   {
     id: "archived",
@@ -1304,7 +1305,7 @@ function ContextPane() {
               section === "decisions" ? "bg-white/[0.12] text-white font-medium" : "text-zinc-400"
             }`}
           >
-            Decisions ({openCount})
+            {t("Decisions (")}{openCount})
           </button>
           <button
             type="button"
@@ -1313,7 +1314,7 @@ function ContextPane() {
               section === "memory" ? "bg-white/[0.12] text-white font-medium" : "text-zinc-400"
             }`}
           >
-            Memory ({snap?.memories.length ?? 0})
+            {t("Memory (")}{snap?.memories.length ?? 0})
           </button>
         </div>
 
@@ -1326,7 +1327,7 @@ function ContextPane() {
           }
           className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
         >
-          + New
+          {t("+ New")}
         </button>
       </div>
 
@@ -1353,7 +1354,7 @@ function ContextPane() {
                       : "text-zinc-500 hover:text-zinc-300"
                   }`}
                 >
-                  {tab.label}
+                  {t(tab.label)}
                 </button>
               );
             })}
@@ -1364,7 +1365,7 @@ function ContextPane() {
               type="button"
               disabled={openCount === 0 || tidying}
               onClick={() => void handleTidyDecisions()}
-              title="让 ufoo 逐条分析未关闭 Decision：需继续处理的保持 open，过时/临时/已解决的自动归档，并在有长期价值时弹窗询问是否存入 Memory"
+              title={t("Review open decisions and archive those that are resolved or obsolete.")}
               className="rounded-md border border-white/[0.09] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {tidying ? "Tidying…" : "Tidy"}
@@ -1375,8 +1376,8 @@ function ContextPane() {
               disabled={allDecisions.length === 0}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setMoreMenuOpen((v) => !v)}
-              title="More decision actions"
-              aria-label="More decision actions"
+              title={t("More decision actions")}
+              aria-label={t("More decision actions")}
               className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <DotsThree size={15} weight="bold" />
@@ -1396,7 +1397,7 @@ function ContextPane() {
                   }}
                   className="flex h-7 w-full items-center justify-between rounded-lg px-2.5 text-left text-[11.5px] text-zinc-200 hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <span>Clear Closed / Archived</span>
+                  <span>{t("Clear Closed / Archived")}</span>
                   <span className="font-mono text-[10px] text-zinc-500">{closedCount}</span>
                 </button>
                 <div role="separator" className="my-1 border-t border-white/[0.08]" />
@@ -1406,10 +1407,10 @@ function ContextPane() {
                     setMoreMenuOpen(false);
                     setConfirmAction({ kind: "clear_all", count: allDecisions.length });
                   }}
-                  className="flex h-7 w-full items-center justify-between rounded-lg px-2.5 text-left text-[11.5px] text-rose-400 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                  className="flex h-7 w-full items-center justify-between rounded-lg px-2.5 text-left text-[11.5px] text-ui-rose-400 hover:bg-rose-500/15 hover:text-ui-rose-300 cursor-pointer"
                 >
-                  <span>Clear All Decisions</span>
-                  <span className="font-mono text-[10px] text-rose-400/70">{allDecisions.length}</span>
+                  <span>{t("Clear All Decisions")}</span>
+                  <span className="font-mono text-[10px] text-ui-rose-400/70">{allDecisions.length}</span>
                 </button>
               </div>
             )}
@@ -1426,14 +1427,14 @@ function ContextPane() {
                   type="text"
                   value={decTitle}
                   onChange={(e) => setDecTitle(e.target.value)}
-                  placeholder="Decision title…"
+                  placeholder={t("Decision title…")}
                   className="w-full rounded-lg border border-white/[0.08] bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-100 focus:outline-none"
                 />
                 <textarea
                   rows={3}
                   value={decBody}
                   onChange={(e) => setDecBody(e.target.value)}
-                  placeholder="Decision rationale & implications…"
+                  placeholder={t("Decision rationale & implications…")}
                   className="w-full resize-none rounded-lg border border-white/[0.08] bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-100 focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
@@ -1442,14 +1443,14 @@ function ContextPane() {
                     onClick={() => setCreatingDecision(false)}
                     className="rounded-lg px-2.5 py-1 text-[11.5px] text-zinc-400 hover:text-white cursor-pointer"
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateDecision()}
                     className="rounded-lg bg-white/[0.14] px-3 py-1 text-[11.5px] font-medium text-white hover:bg-white/[0.2] cursor-pointer"
                   >
-                    Save Decision
+                    {t("Save Decision")}
                   </button>
                 </div>
               </div>
@@ -1496,7 +1497,7 @@ function ContextPane() {
                         <button
                           type="button"
                           onClick={() => setStatusMenuFile(statusOpen ? "" : dec.file)}
-                          title="Change decision status"
+                          title={t("Change decision status")}
                           className={`whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] transition-opacity hover:opacity-90 cursor-pointer ${decisionPillClass(
                             dec.status
                           )}`}
@@ -1513,9 +1514,9 @@ function ContextPane() {
                               title: dec.title,
                             })
                           }
-                          title="Delete decision"
+                          title={t("Delete decision")}
                           aria-label={`Delete decision ${dec.title}`}
-                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-rose-300 transition-all cursor-pointer"
+                          className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-ui-rose-300 transition-all cursor-pointer"
                         >
                           <Trash size={12} />
                         </button>
@@ -1535,7 +1536,7 @@ function ContextPane() {
                                       : "text-zinc-300 hover:bg-white/[0.06]"
                                   }`}
                                 >
-                                  <span>{opt.label}</span>
+                                  <span>{t(opt.label)}</span>
                                   {selected && <span className="text-[10px] text-zinc-300">✓</span>}
                                 </button>
                               );
@@ -1562,21 +1563,21 @@ function ContextPane() {
                   type="text"
                   value={memTitle}
                   onChange={(e) => setMemTitle(e.target.value)}
-                  placeholder="Memory title…"
+                  placeholder={t("Memory title…")}
                   className="w-full rounded-lg border border-white/[0.08] bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-100 focus:outline-none"
                 />
                 <textarea
                   rows={3}
                   value={memBody}
                   onChange={(e) => setMemBody(e.target.value)}
-                  placeholder="Durable workspace fact…"
+                  placeholder={t("Durable workspace fact…")}
                   className="w-full resize-none rounded-lg border border-white/[0.08] bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-100 focus:outline-none"
                 />
                 <input
                   type="text"
                   value={memTags}
                   onChange={(e) => setMemTags(e.target.value)}
-                  placeholder="Tags (comma-separated, e.g. runtime, auth)"
+                  placeholder={t("Tags (comma-separated, e.g. runtime, auth)")}
                   className="w-full rounded-lg border border-white/[0.08] bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-100 focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
@@ -1585,14 +1586,14 @@ function ContextPane() {
                     onClick={() => setCreatingMem(false)}
                     className="rounded-lg px-2.5 py-1 text-[11.5px] text-zinc-400 hover:text-white cursor-pointer"
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateMemory()}
                     className="rounded-lg bg-white/[0.14] px-3 py-1 text-[11.5px] font-medium text-white hover:bg-white/[0.2] cursor-pointer"
                   >
-                    Save Memory
+                    {t("Save Memory")}
                   </button>
                 </div>
               </div>
@@ -1600,7 +1601,7 @@ function ContextPane() {
 
             {!snap || snap.memories.length === 0 ? (
               <div className="py-8 text-center text-[12px] text-zinc-500">
-                No durable entries in `.ufoo/memory/`
+                {t("No durable entries in `.ufoo/memory/`")}
               </div>
             ) : (
               snap.memories.map((mem) => (
@@ -1645,9 +1646,9 @@ function ContextPane() {
             <div
               role="dialog"
               aria-modal="true"
-              aria-label="Confirm decision deletion"
+              aria-label={t("Confirm decision deletion")}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[380px] rounded-2xl border border-white/[0.1] bg-[#121216] p-5 shadow-2xl space-y-3"
+              className="w-full max-w-[380px] rounded-2xl border border-white/[0.1] bg-ui-panel p-5 shadow-2xl space-y-3"
             >
               <div className="space-y-1.5">
                 <h3 className="text-[14px] font-semibold text-zinc-100">
@@ -1672,19 +1673,19 @@ function ContextPane() {
                   onClick={() => setConfirmAction(null)}
                   className="rounded-lg px-3 py-1.5 text-[12px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleRunConfirmedAction()}
-                  className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-[#fff] hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {actionBusy
                     ? "Removing…"
                     : confirmAction.kind === "delete_one"
-                    ? "Delete"
-                    : "Clear"}
+                    ? t("Delete")
+                    : t("Clear")}
                 </button>
               </div>
             </div>
@@ -1728,17 +1729,17 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
 
   if (mobileFullWidth && state.scope !== "project") {
     return (
-      <div className="flex h-full w-full flex-1 flex-col items-center justify-center bg-[#111114] px-6 text-center">
-        <div className="text-[13.5px] font-medium text-zinc-200">No project selected</div>
+      <div className="flex h-full w-full flex-1 flex-col items-center justify-center bg-ui-panel px-6 text-center">
+        <div className="text-[13.5px] font-medium text-zinc-200">{t("No project selected")}</div>
         <p className="mt-1 max-w-xs text-[12px] text-zinc-500">
-          Open the project menu to pick a workspace and review its Git changes, docs, and context.
+          {t("Open the project menu to pick a workspace and review its Git changes, docs, and context.")}
         </p>
         <button
           type="button"
           onClick={() => dispatch({ type: "SET_MOBILE_DRAWER", open: true })}
           className="mt-3 rounded-xl border border-white/[0.1] bg-white/[0.05] px-4 py-2 text-[12.5px] font-medium text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
         >
-          Browse Projects
+          {t("Browse Projects")}
         </button>
       </div>
     );
@@ -1802,14 +1803,14 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
       style={mobileFullWidth ? undefined : { width }}
       className={
         mobileFullWidth
-          ? "relative flex h-full w-full min-w-0 flex-1 flex-col bg-[#111114] select-none"
-          : "relative hidden md:flex h-full min-w-0 shrink-0 flex-col bg-[#111114] select-none"
+          ? "relative flex h-full w-full min-w-0 flex-1 flex-col bg-ui-panel select-none"
+          : "relative hidden md:flex h-full min-w-0 shrink-0 flex-col bg-ui-panel select-none"
       }
     >
       {!mobileFullWidth && (
         <div
           role="separator"
-          aria-label="Resize workspace inspector"
+          aria-label={t("Resize workspace inspector")}
           aria-orientation="vertical"
           aria-controls="workspace-inspector"
           aria-valuemin={minWidth}
@@ -1848,9 +1849,9 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
                     : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
                 }`}
               >
-                <span>{label}</span>
+                <span>{t(label)}</span>
                 {typeof badge === "number" && badge > 0 && (
-                  <span className="rounded-full bg-blue-500/20 px-1.5 py-0.2 font-mono text-[10px] text-blue-300">
+                  <span className="rounded-full bg-blue-500/20 px-1.5 py-0.2 font-mono text-[10px] text-ui-blue-300">
                     {badge}
                   </span>
                 )}
@@ -1862,8 +1863,8 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
           <button
             type="button"
             onClick={() => dispatch({ type: "TOGGLE_RIGHT_INSPECTOR" })}
-            title="Hide Workspace Inspector (⌘⌥B)"
-            aria-label="Hide Workspace Inspector"
+            title={t("Hide Workspace Inspector (⌘⌥B)")}
+            aria-label={t("Hide Workspace Inspector")}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-200 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
           >
             <RightSidebarIcon active />

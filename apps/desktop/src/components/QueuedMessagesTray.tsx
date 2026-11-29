@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React from "react";
 import {
   ArrowUp,
@@ -44,12 +45,12 @@ export function QueuedMessagesTray({
               key={item.id}
               className="group flex items-center gap-2 px-3 py-1.5 text-[12px] hover:bg-white/[0.03] transition-colors"
             >
-              <DotGridLoader size="xs" queued label="Queued" colorClass="bg-zinc-400" />
+              <DotGridLoader size="xs" queued label={t("Queued")} colorClass="bg-zinc-400" />
 
               <button
                 type="button"
                 onClick={() => onEdit(item)}
-                title="Click to edit"
+                title={t("Click to edit")}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
               >
                 <span className="min-w-0 truncate text-zinc-300 group-hover:text-zinc-100 transition-colors">
@@ -65,7 +66,7 @@ export function QueuedMessagesTray({
 
               {paused && idx === 0 && (
                 <span className="shrink-0 text-[10.5px] text-zinc-500 select-none">
-                  Paused
+                  {t("Paused")}
                 </span>
               )}
 
@@ -73,8 +74,8 @@ export function QueuedMessagesTray({
                 <button
                   type="button"
                   onClick={() => onSendNow(item.id)}
-                  title={busy ? "Send now (interrupts current turn)" : "Send now"}
-                  aria-label="Send now"
+                  title={busy ? "Send now (interrupts current turn)" : t("Send now")}
+                  aria-label={t("Send now")}
                   className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
                 >
                   <ArrowUp size={12} weight="bold" />
@@ -82,8 +83,8 @@ export function QueuedMessagesTray({
                 <button
                   type="button"
                   onClick={() => onRemove(item.id)}
-                  title="Remove"
-                  aria-label="Remove"
+                  title={t("Remove")}
+                  aria-label={t("Remove")}
                   className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200 transition-colors cursor-pointer"
                 >
                   <X size={12} />

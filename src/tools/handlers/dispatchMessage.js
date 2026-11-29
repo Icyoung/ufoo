@@ -1,6 +1,12 @@
 const { buildToolError, requireSubscriber, getEventBus } = require("./common");
 
 function normalizeDispatchTarget(rawTarget = "") {
+  if (rawTarget && typeof rawTarget === "object") {
+    if (typeof rawTarget.project_id !== "string" || typeof rawTarget.subscriber_id !== "string") {
+      throw buildToolError("invalid_arguments", "Target address requires project_id and subscriber_id");
+    }
+    return rawTarget;
+  }
   const target = String(rawTarget || "").trim();
   if (!target) {
     throw buildToolError("invalid_arguments", "dispatch_message requires target");
@@ -66,7 +72,7 @@ async function dispatchMessageHandler(ctx = {}, args = {}) {
 
   return {
     ok: true,
-    target,
+    target: typeof target === "object" ? target.subscriber_id : target,
     source: subscriber,
     mode,
     // send/broadcast persist queue entries. The delivery scheduler or the

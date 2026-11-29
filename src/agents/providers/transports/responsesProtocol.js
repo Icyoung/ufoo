@@ -297,6 +297,7 @@ function buildResponsesPayload({
   systemBlocks = null,
   messages = [],
   tools = [],
+  toolChoice = "auto",
   maxOutputTokens = DEFAULT_RESPONSES_MAX_OUTPUT_TOKENS,
   reasoningEffort = "",
   provider = "",
@@ -317,7 +318,7 @@ function buildResponsesPayload({
   const responseTools = toolsToResponsesTools(tools);
   if (responseTools.length > 0) {
     payload.tools = responseTools;
-    payload.tool_choice = "auto";
+    payload.tool_choice = toolChoice?.name ? { type: "function", name: toolChoice.name } : toolChoice;
   }
 
   const normalizedProvider = String(provider || "").trim().toLowerCase();

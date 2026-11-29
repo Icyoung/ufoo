@@ -132,10 +132,9 @@ function buildIdentityIndex(projectRoot, rawEvents = []) {
 
   for (const [id, meta] of Object.entries(agents)) {
     if (!meta || typeof meta !== "object") continue;
-    const label = asTrimmed(meta.display_nickname || meta.nickname || meta.scoped_nickname || "");
+    const label = asTrimmed(meta.display_nickname || meta.nickname || "");
     registerId(id, label);
     if (meta.nickname && meta.nickname !== label) registerId(id, meta.nickname);
-    if (meta.scoped_nickname && meta.scoped_nickname !== label) registerId(id, meta.scoped_nickname);
     if (meta.group_id) {
       const gKey = String(meta.group_id).trim().toLowerCase();
       if (!idsByGroupRef.has(gKey)) idsByGroupRef.set(gKey, new Set());
@@ -157,7 +156,7 @@ function buildIdentityIndex(projectRoot, rawEvents = []) {
     const members = Array.isArray(group.members) ? group.members : [];
     for (const member of members) {
       const memberLabel = asTrimmed(
-        member.nickname || member.template_agent_id || member.member_id || member.scoped_nickname || ""
+        member.nickname || member.template_agent_id || member.member_id || ""
       );
       const ids = collectMemberIds(member);
       for (const id of ids) {

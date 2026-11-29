@@ -58,6 +58,36 @@ describe("ACP Client, Server, Registry, and AgentMode", () => {
     expect(resolveAcpAgentSpec("acp:myagent", process.cwd(), { config }).command).toBe("/usr/local/bin/myagent");
   });
 
+  test.each([
+    ["workbuddy", "codebuddy", "--acp"],
+    ["cursor", "cursor-agent", "acp"],
+  ])("detects the %s executable and resolves its launch arguments", (id, command, arg) => {
+    const config = {};
+    const engines = detectInstalledAcpAgents(process.cwd(), { config, isExecutable: bin => bin === command });
+    expect(engines.find(engine => engine.id === id)).toMatchObject({ available: true, agentType: `acp:${id}` });
+    expect(resolveAcpAgentSpec(`acp:${id}`, process.cwd(), { config })).toMatchObject({ command, args: [arg] });
+  });
+
+  test("authenticates Cursor before opening its ACP session", async () => {
+    const conn = {
+      onRequest: jest.fn(),
+      onNotification: jest.fn(),
+      sendRequest: jest.fn()
+        .mockResolvedValueOnce({ authMethods: [{ id: "cursor_login" }] })
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({ sessionId: "cursor-session" }),
+      close: jest.fn(),
+    };
+    const thread = createAcpThreadProvider({ agentId: "cursor", connectionFactory: () => conn }).startThread();
+    await thread._ensureConnection();
+    expect(conn.sendRequest.mock.calls.slice(0, 3).map(([method]) => method)).toEqual([
+      "initialize", "authenticate", "session/new",
+    ]);
+    expect(conn.sendRequest.mock.calls[1][1]).toEqual({ methodId: "cursor_login" });
+    expect(thread.id).toBe("cursor-session");
+    await thread.close();
+  });
+
   test("acpEventTranslator normalizes ACP session/update notifications", () => {
     expect(translateAcpSessionUpdate({
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello " } },

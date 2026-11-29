@@ -26,6 +26,7 @@ describe("daemon endpoint routing", () => {
       });
       expect(routeDaemonRequest(endpoint, { type: "status" })).toEqual({
         type: "status",
+        project_id: expect.any(String),
         project_root: fs.realpathSync(projectRoot),
       });
     } finally {

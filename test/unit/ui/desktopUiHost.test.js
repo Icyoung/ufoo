@@ -61,6 +61,8 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     for (const cmd of [
       "project.add",
       "project.archive",
+      "project.pin",
+      "project.delete",
       "session.archive",
       "session.unarchive",
       "session.rename",
@@ -865,12 +867,24 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(latestTree().projects.find((p) => p.root === root).workers.map((w) => w.id)).not.toContain("cursor:99887766");
       expect(latestTree().projects.find((p) => p.root === root).archived.map((a) => a.id)).not.toContain("cursor:99887766");
 
+      await archiveCommand("project.pin", { root, pinned: true });
+      expect(latestTree().projects.find(p => p.root === root).pinned).toBe(true);
+      await archiveCommand("project.pin", { root, pinned: false });
+      expect(latestTree().projects.find(p => p.root === root).pinned).toBe(false);
+      await archiveCommand("project.pin", { root, pinned: true });
       await archiveCommand("project.archive", { root });
       expect(latestTree().scope).toBe("controller");
       expect(latestTree().projects.some((p) => p.root === root)).toBe(false);
 
       await archiveCommand("project.add", { root });
       expect(latestTree().projects.some((p) => p.root === root)).toBe(true);
+
+      expect(latestTree().projects.find(p => p.root === root).pinned).toBe(true);
+      await archiveCommand("project.delete", { root });
+      expect(latestTree().projects.some(p => p.root === root)).toBe(false);
+      expect(fs.existsSync(agentsFile)).toBe(true);
+      await archiveCommand("project.add", { root });
+      expect(latestTree().projects.find(p => p.root === root).pinned).toBe(false);
 
       // Switching to another project with agent_id: "main" must land directly on project_main on first click
       const secondProjectDir = path.join(tmp, "second-proj");
@@ -944,13 +958,39 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       const codexThread = new CodexSdkThread({ model: "gpt-5-codex", permissionMode: "auto_edit" });
       codexThread.sdkThread = { fake: true };
       const codexRes = codexThread.configure({ model: "gpt-5.4", thinkingLevel: "xhigh", permissionMode: "supervised" });
-      expect(codexRes).toEqual({ model: "gpt-5.4", thinkingLevel: "xhigh", permissionMode: "supervised" });
+      expect(codexRes).toMatchObject({ modelProvider: "codex-cli", model: "gpt-5.4", thinkingLevel: "xhigh", permissionMode: "supervised" });
       expect(codexThread.sdkThread).toBeNull();
+
+      // Cross-provider live switch on Codex harness resets sdk client & session id
+      codexThread.codexClient = { fakeClient: true };
+      codexThread.id = "old-codex-thread";
+      const codexBridged = codexThread.configure({
+        modelProvider: "claude-cli",
+        model: "claude-opus-5-5",
+        thinkingLevel: "high",
+        codexOptions: { baseUrl: "http://127.0.0.1:41234/responses/claude-cli/v1", apiKey: "tok" },
+      });
+      expect(codexBridged).toMatchObject({ modelProvider: "claude-cli", model: "claude-opus-5-5", thinkingLevel: "high" });
+      expect(codexThread.codexClient).toBeNull();
+      expect(codexThread.id).toBe("");
+      expect(codexThread.codexOptions.baseUrl).toBe("http://127.0.0.1:41234/responses/claude-cli/v1");
 
       const claudeThread = new ClaudeApiThread({ model: "claude-sonnet-4-6", permissionMode: "auto_edit" });
       const claudeRes = claudeThread.configure({ model: "claude-opus-4-6", thinkingLevel: "high", permissionMode: "full_access" });
-      expect(claudeRes).toEqual({ model: "claude-opus-4-6", thinkingLevel: "high", permissionMode: "full_access" });
+      expect(claudeRes).toMatchObject({ modelProvider: "claude-cli", model: "claude-opus-4-6", thinkingLevel: "high", permissionMode: "full_access" });
       expect(claudeThread.agentOptions.effort).toBe("high");
+
+      // Cross-provider live switch on Claude harness injects proxy env & clears prior session id
+      claudeThread.id = "old-claude-session";
+      const claudeBridged = claudeThread.configure({
+        modelProvider: "agy-cli",
+        model: "gemini-4-carbon-high",
+        thinkingLevel: "xhigh",
+        env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:41234/anthropic/agy-cli", ANTHROPIC_AUTH_TOKEN: "tok" },
+      });
+      expect(claudeBridged).toMatchObject({ modelProvider: "agy-cli", model: "gemini-4-carbon-high", thinkingLevel: "xhigh" });
+      expect(claudeThread.id).toBe("");
+      expect(claudeThread.agentOptions.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:41234/anthropic/agy-cli");
     } finally {
       await server.close();
       fs.rmSync(tmp, { recursive: true, force: true });

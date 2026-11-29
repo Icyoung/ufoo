@@ -64,7 +64,7 @@ class EventBus {
     this.subscriberManager = new SubscriberManager(
       this.busData,
       this.queueManager,
-      { agentsFile: this.agentsFile }
+      { agentsFile: this.agentsFile, projectRoot: this.projectRoot }
     );
     this.messageManager = new MessageManager(
       this.busDir,
@@ -157,7 +157,7 @@ class EventBus {
     if (!sessionId && !agentType && currentSubscriber && currentActive) {
       this.subscriberManager.updateLastSeen(currentSubscriber);
       this.saveBusData();
-      const currentDisplayNickname = resolveDisplayNickname(this.projectRoot, currentMeta);
+      const currentDisplayNickname = resolveDisplayNickname(currentMeta);
       const currentNickname = currentDisplayNickname ? ` (${currentDisplayNickname})` : "";
       logInfo(`Already joined event bus: ${currentSubscriber}${currentNickname}`);
       return currentSubscriber;
@@ -354,7 +354,7 @@ class EventBus {
             seq: result.seq,
             timestamp: new Date().toISOString(),
             publisher,
-            target,
+            target: result.targets.length === 1 ? result.targets[0] : target,
             message,
           });
         } catch {

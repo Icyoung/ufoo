@@ -50,7 +50,7 @@ function buildAgentAliases(agentId = "", agents = {}, lineageIds = []) {
   }
   const meta = agents && agents[id] ? agents[id] : null;
   if (meta) {
-    for (const key of ["nickname", "scoped_nickname", "display_nickname", "previous_subscriber_id"]) {
+    for (const key of ["nickname", "display_nickname", "previous_subscriber_id"]) {
       if (meta[key]) aliases.add(String(meta[key]));
     }
     if (Array.isArray(meta.previous_subscriber_ids)) {
@@ -124,7 +124,6 @@ function loadGroupMemberIndex(groupsDir) {
         member.nickname
         || member.template_agent_id
         || member.member_id
-        || member.scoped_nickname
         || ""
       ).trim();
       if (!label) continue;

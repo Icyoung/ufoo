@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -132,10 +133,10 @@ export function AskInteractionDock({
     : "Question";
 
   const shellTone = isApproval
-    ? "border-amber-400/25 bg-[#161414]/95"
+    ? "border-amber-400/25 bg-ui-raised/95"
     : isChoice
-    ? "border-sky-400/25 bg-[#12141a]/95"
-    : "border-white/[0.13] bg-[#141418]/95";
+    ? "border-sky-400/25 bg-ui-panel/95"
+    : "border-white/[0.13] bg-ui-raised/95";
 
   const shortcutHint = isApproval
     ? canDismiss
@@ -162,13 +163,13 @@ export function AskInteractionDock({
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.025] px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
             {isApproval ? (
-              <ShieldWarning size={14} weight="fill" className="shrink-0 text-amber-400" />
+              <ShieldWarning size={14} weight="fill" className="shrink-0 text-ui-amber-400" />
             ) : isChoice ? (
-              <ListChecks size={14} weight="bold" className="shrink-0 text-sky-400" />
+              <ListChecks size={14} weight="bold" className="shrink-0 text-ui-sky-400" />
             ) : kind === "settings" ? (
               <SlidersHorizontal size={14} className="shrink-0 text-zinc-300" />
             ) : (
-              <ChatCircleDots size={14} weight="fill" className="shrink-0 text-sky-400" />
+              <ChatCircleDots size={14} weight="fill" className="shrink-0 text-ui-sky-400" />
             )}
             <span className="text-[12px] font-medium text-zinc-100 truncate">
               {heading}
@@ -179,7 +180,7 @@ export function AskInteractionDock({
               </span>
             )}
             {toolName && (
-              <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10.5px] text-amber-200/90 truncate max-w-[160px]">
+              <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10.5px] text-ui-amber-200/90 truncate max-w-[160px]">
                 {toolName}
               </span>
             )}
@@ -198,7 +199,7 @@ export function AskInteractionDock({
                 onClick={() => void submitAnswer("", true, true, "__dismiss_all__")}
                 className="text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
               >
-                Dismiss all ({queueCount})
+                {t("Dismiss all (")}{queueCount})
               </button>
             )}
             <span className="hidden sm:inline font-mono text-[10px] text-zinc-500 select-none">
@@ -209,8 +210,8 @@ export function AskInteractionDock({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => void submitAnswer("", true, false, "__dismiss__")}
-                title={isApproval ? "Decline" : "Dismiss"}
-                aria-label={isApproval ? "Decline" : "Dismiss"}
+                title={isApproval ? t("Decline") : t("Dismiss")}
+                aria-label={isApproval ? t("Decline") : t("Dismiss")}
                 className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.07] hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
               >
                 <X size={12} />
@@ -249,8 +250,8 @@ export function AskInteractionDock({
                     <span
                       className={`mt-0.5 flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1 font-mono text-[11px] transition-colors ${
                         selectedThis
-                          ? "border-sky-400/50 bg-sky-400/20 text-sky-200"
-                          : "border-white/[0.1] bg-white/[0.05] text-zinc-400 group-hover:border-sky-400/40 group-hover:bg-sky-400/15 group-hover:text-sky-200"
+                          ? "border-sky-400/50 bg-sky-400/20 text-ui-sky-200"
+                          : "border-white/[0.1] bg-white/[0.05] text-zinc-400 group-hover:border-sky-400/40 group-hover:bg-sky-400/15 group-hover:text-ui-sky-200"
                       }`}
                     >
                       {keyBadge}
@@ -267,7 +268,7 @@ export function AskInteractionDock({
                     </div>
                     <ArrowRight
                       size={13}
-                      className="mt-1 shrink-0 text-zinc-500 opacity-0 group-hover:opacity-100 group-hover:text-sky-300 transition-opacity"
+                      className="mt-1 shrink-0 text-zinc-500 opacity-0 group-hover:opacity-100 group-hover:text-ui-sky-300 transition-opacity"
                     />
                   </button>
                 );
@@ -280,7 +281,7 @@ export function AskInteractionDock({
                     onClick={() => onFocusInput?.()}
                     className="text-left hover:text-zinc-300 transition-colors cursor-pointer"
                   >
-                    Select an option above, or type a custom reply below
+                    {t("Select an option above, or type a custom reply below")}
                   </button>
                 </div>
               )}
@@ -330,7 +331,7 @@ export function AskInteractionDock({
                       }
                       className="rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 text-[12px] font-medium text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
                     >
-                      Decline
+                      {t("Decline")}
                     </button>
                     <button
                       type="button"
@@ -339,7 +340,7 @@ export function AskInteractionDock({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1.5 text-[12px] font-medium text-zinc-950 hover:bg-white disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       <Check size={12} weight="bold" />
-                      <span>Approve</span>
+                      <span>{t("Approve")}</span>
                     </button>
                   </>
                 )}
@@ -356,7 +357,7 @@ export function AskInteractionDock({
                 className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-sky-400/90 animate-pulse" />
-                <span>Type your reply below and press Enter</span>
+                <span>{t("Type your reply below and press Enter")}</span>
               </button>
               {canDismiss && (
                 <button
@@ -365,7 +366,7 @@ export function AskInteractionDock({
                   onClick={() => void submitAnswer("", true, false, "__dismiss__")}
                   className="rounded-md px-2 py-0.5 text-[11px] text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
                 >
-                  Dismiss
+                  {t("Dismiss")}
                 </button>
               )}
             </div>

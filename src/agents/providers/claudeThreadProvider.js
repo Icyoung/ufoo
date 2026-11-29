@@ -302,6 +302,7 @@ function shouldRetryClaudeStream(err, attempt) {
 class ClaudeApiThread {
   constructor({
     model = "",
+    modelProvider = "claude-cli",
     cwd = "",
     extraArgs = [],
     authProvider = defaultClaudeAuthProvider,
@@ -315,6 +316,7 @@ class ClaudeApiThread {
   } = {}) {
     this.id = "";
     this.model = model;
+    this.modelProvider = String(modelProvider || "claude-cli").trim();
     this.cwd = cwd;
     this.extraArgs = Array.isArray(extraArgs) ? extraArgs.slice() : [];
     this.authProvider = authProvider;
@@ -328,24 +330,40 @@ class ClaudeApiThread {
     this.messages = [];
   }
 
-  configure({ model, thinkingLevel, permissionMode } = {}) {
+  configure({ modelProvider, model, thinkingLevel, permissionMode, env } = {}) {
+    let providerChanged = false;
+    if (modelProvider !== undefined) {
+      const nextProvider = String(modelProvider || "claude-cli").trim() || "claude-cli";
+      if (nextProvider !== this.modelProvider) {
+        this.modelProvider = nextProvider;
+        providerChanged = true;
+      }
+    }
     if (model !== undefined) {
       this.model = String(model || "").trim();
     }
+    const nextOpts = { ...this.agentOptions };
+    if (env !== undefined) {
+      if (env && typeof env === "object") nextOpts.env = { ...env };
+      else delete nextOpts.env;
+    }
     if (thinkingLevel !== undefined) {
+      const { clampEffortForModel } = require("./modelCapabilities");
       const raw = String(thinkingLevel || "").trim().toLowerCase();
-      const mapped = raw === "xhigh" ? "max"
-        : ["low", "medium", "high", "max"].includes(raw) ? raw : "";
-      const nextOpts = { ...this.agentOptions };
-      if (raw === "off" || raw === "none" || !mapped) delete nextOpts.effort;
-      else nextOpts.effort = mapped;
-      this.agentOptions = nextOpts;
+      const clamped = clampEffortForModel({ provider: this.modelProvider || "claude-cli", model: this.model, effort: raw });
+      if (!clamped || clamped === "off") delete nextOpts.effort;
+      else nextOpts.effort = clamped;
+    }
+    this.agentOptions = nextOpts;
+    if (providerChanged) {
+      this.id = "";
     }
     if (permissionMode !== undefined) {
       const nextPerm = String(permissionMode || "").trim().toLowerCase();
       if (nextPerm) this.permissionMode = nextPerm;
     }
     return {
+      modelProvider: this.modelProvider,
       model: this.model,
       thinkingLevel: String(this.agentOptions.effort || ""),
       permissionMode: this.permissionMode,

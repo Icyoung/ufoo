@@ -1,4 +1,5 @@
 const { spawn, spawnSync } = require("child_process");
+const { buildProjectId } = require("../projects/projectId");
 const fs = require("fs");
 const path = require("path");
 const { loadConfig } = require("../../config");
@@ -8,7 +9,6 @@ const { isAgentPidAlive, getTtyProcessInfo } = require("../../coordination/bus/u
 const { isITerm2 } = require("../terminal/detect");
 const { createTerminalAdapterRouter } = require("../terminal/adapterRouter");
 const {
-  applyProjectNicknamePrefix,
   resolveDisplayNickname,
 } = require("./nicknameScope");
 const {
@@ -218,16 +218,9 @@ function resolveAgentId(projectRoot, agentId) {
     const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
     const entries = Object.entries(bus.agents || {});
     const match = entries.find(([, meta]) =>
-      meta?.nickname === agentId || meta?.scoped_nickname === agentId
+      meta?.nickname === agentId
     );
     if (match) return match[0];
-    const scopedNickname = applyProjectNicknamePrefix(projectRoot, agentId);
-    if (scopedNickname && scopedNickname !== agentId) {
-      const scopedMatch = entries.find(([, meta]) =>
-        meta?.nickname === scopedNickname || meta?.scoped_nickname === scopedNickname
-      );
-      if (scopedMatch) return scopedMatch[0];
-    }
     const normalized = normalizeLaunchAgent(agentId);
     const targetType = toBusAgentType(normalized) || agentId;
     const candidates = entries
@@ -750,7 +743,6 @@ async function spawnInternalAgent(
       launchMode,
       parentPid: originalPid,
       providerSessionId,
-      scopedNickname: String(extraEnv.UFOO_SCOPED_NICKNAME || "").trim(),
     }, { validateParentPid: true, notifyDaemon: false });
     const finalNickname = joinResult.nickname || requestedNickname || "";
 
@@ -760,6 +752,22 @@ async function spawnInternalAgent(
     const configForWt = loadConfig(projectRoot);
     const effectivePermissionMode = String(
       options.permissionMode || extraEnv.UFOO_PERMISSION_MODE || configForWt.permissionMode || "auto_edit"
+    ).trim();
+    const workerDefaultEntry = configForWt.workerDefaults && configForWt.workerDefaults[agentType]
+      ? configForWt.workerDefaults[agentType]
+      : null;
+    const effectiveModelProvider = String(
+      options.modelProvider
+      || extraEnv.UFOO_MODEL_PROVIDER
+      || workerDefaultEntry?.provider
+      || (agentType === "ucode" ? (configForWt.ucodeProvider || configForWt.agentProvider || "codex-cli") : "")
+      || (agentType === "codex" ? "codex-cli" : agentType === "claude" ? "claude-cli" : agentType === "agy" ? "agy-cli" : "")
+    ).trim();
+    const defaultWorkerModel = String(
+      options.model || extraEnv.UFOO_AGENT_MODEL || workerDefaultEntry?.model || ""
+    ).trim();
+    const defaultWorkerThinking = String(
+      options.thinkingLevel || extraEnv.UFOO_AGENT_THINKING || workerDefaultEntry?.thinking || ""
     ).trim();
 
     const managedBootstrap = applyDefaultManagedBootstrap(projectRoot, normalizedAgent, extraArgs, extraEnv);
@@ -779,6 +787,9 @@ async function spawnInternalAgent(
         UFOO_LAUNCH_MODE: "internal",
         UFOO_PARENT_PID: String(originalPid),
         UFOO_PERMISSION_MODE: effectivePermissionMode,
+        ...(effectiveModelProvider ? { UFOO_MODEL_PROVIDER: effectiveModelProvider } : {}),
+        ...(defaultWorkerModel && !extraEnv.UFOO_AGENT_MODEL ? { UFOO_AGENT_MODEL: defaultWorkerModel } : {}),
+        ...(defaultWorkerThinking && !extraEnv.UFOO_AGENT_THINKING ? { UFOO_AGENT_THINKING: defaultWorkerThinking } : {}),
         ...(providerSessionId ? { UFOO_PROVIDER_SESSION_ID: providerSessionId } : {}),
       },
     });
@@ -791,6 +802,15 @@ async function spawnInternalAgent(
         bus.busData.agents[subscriberId].worktree_root = "";
         bus.busData.agents[subscriberId].worktree_branch = "";
         bus.busData.agents[subscriberId].permission_mode = effectivePermissionMode;
+        if (effectiveModelProvider) {
+          bus.busData.agents[subscriberId].model_provider = effectiveModelProvider;
+        }
+        if (defaultWorkerModel) {
+          bus.busData.agents[subscriberId].model = defaultWorkerModel;
+        }
+        if (defaultWorkerThinking) {
+          bus.busData.agents[subscriberId].thinking_level = defaultWorkerThinking;
+        }
         if (replaceAgentId && replaceAgentId !== subscriberId) {
           bus.busData.agents[subscriberId].previous_subscriber_id = replaceAgentId;
         }
@@ -1009,10 +1029,7 @@ async function launchAgent(projectRoot, agent, count = 1, nickname = "", process
   const launchScope = normalizeLaunchScope(options.launchScope, "inplace");
   const terminalApp = normalizeTerminalAppPreference(options.terminalApp);
   const extraEnvObject = options.extraEnv && typeof options.extraEnv === "object" ? options.extraEnv : {};
-  const scopedNickname = typeof options.scopedNickname === "string" ? options.scopedNickname.trim() : "";
-  const launchEnvObject = scopedNickname
-    ? { ...extraEnvObject, UFOO_SCOPED_NICKNAME: scopedNickname }
-    : extraEnvObject;
+  const launchEnvObject = { ...extraEnvObject, UFOO_PROJECT_ID: buildProjectId(projectRoot) };
   const extraEnvPrefix = buildShellEnvPrefix(launchEnvObject);
   const extraArgs = Array.isArray(options.extraArgs) ? options.extraArgs : [];
   const normalizedAgent = normalizeLaunchAgent(agent);
@@ -1211,7 +1228,6 @@ function collectRecoverableAgents(projectRoot, target = "", options = {}) {
 
   let targets = entries;
   if (target) {
-    const scopedTarget = applyProjectNicknamePrefix(projectRoot, target);
     if (target.startsWith("group:")) {
       targets = entries.filter(([id]) => associations.get(id).group_id === target.slice(6));
       const group = groups.find((item) => item.group_id === target.slice(6));
@@ -1221,8 +1237,7 @@ function collectRecoverableAgents(projectRoot, target = "", options = {}) {
     } else {
       targets = entries.filter(([id, meta]) =>
         id === target
-        || (meta && (meta.nickname === target || meta.scoped_nickname === target))
-        || (scopedTarget && scopedTarget !== target && meta && (meta.nickname === scopedTarget || meta.scoped_nickname === scopedTarget))
+        || (meta && (meta.nickname === target))
       );
     }
   }
@@ -1285,8 +1300,8 @@ function getRecoverableAgents(projectRoot, target = "", options = {}) {
   const { mode, recoverableEntries, skipped } = collectRecoverableAgents(projectRoot, target, options);
   const recoverable = recoverableEntries.map((item) => ({
     id: item.id,
-    nickname: resolveDisplayNickname(projectRoot, item.meta),
-    display_nickname: resolveDisplayNickname(projectRoot, item.meta),
+    nickname: resolveDisplayNickname(item.meta),
+    display_nickname: resolveDisplayNickname(item.meta),
     agent: item.agent,
     sessionId: item.meta.provider_session_id || "",
     launchMode: item.meta.launch_mode || "",
@@ -1311,7 +1326,7 @@ async function resumeAgents(projectRoot, target = "", processManager = null, opt
 
   const resumed = [];
   for (const item of recoverableEntries) {
-    const nickname = resolveDisplayNickname(projectRoot, item.meta);
+    const nickname = resolveDisplayNickname(item.meta);
     const sessionId = item.meta.provider_session_id;
     const args = [...buildGroupModelArgs(item.agent, item.modelSettings), ...buildResumeArgs(item.agent, sessionId)];
     let reused = false;
@@ -1322,6 +1337,7 @@ async function resumeAgents(projectRoot, target = "", processManager = null, opt
       // The provider session is still reused via the normal provider args.
       // eslint-disable-next-line no-await-in-loop
       const priorPermissionMode = String(item.meta.permission_mode || "").trim();
+      const priorModelProvider = String(item.meta.model_provider || "").trim();
       const priorModel = String(item.meta.model || "").trim();
       const priorThinking = String(item.meta.thinking_level || "").trim();
       const groupModelEnv = buildGroupModelEnv(item.agent, item.modelSettings);
@@ -1333,8 +1349,8 @@ async function resumeAgents(projectRoot, target = "", processManager = null, opt
         processManager,
         {
           UFOO_SKIP_SESSION_RESOLVE: "1",
-          UFOO_SCOPED_NICKNAME: item.meta.scoped_nickname || "",
           ...groupModelEnv,
+          ...(priorModelProvider ? { UFOO_MODEL_PROVIDER: priorModelProvider } : {}),
           ...(!groupModelEnv.UFOO_AGENT_MODEL && priorModel ? { UFOO_AGENT_MODEL: priorModel } : {}),
           ...(priorThinking ? { UFOO_AGENT_THINKING: priorThinking } : {}),
           ...(priorPermissionMode ? { UFOO_PERMISSION_MODE: priorPermissionMode } : {}),
@@ -1343,6 +1359,7 @@ async function resumeAgents(projectRoot, target = "", processManager = null, opt
         {
           replaceAgentId: item.id,
           providerSessionId: sessionId,
+          modelProvider: priorModelProvider,
           permissionMode: priorPermissionMode,
           groupId: item.association.group_id || item.meta.group_id || "",
         }

@@ -44,7 +44,6 @@ function buildAgentAliases(agentId, getMeta = () => ({})) {
   return new Set([
     agentId,
     meta.nickname,
-    meta.scoped_nickname,
     meta.display_nickname,
     meta.fullId,
     meta.id,

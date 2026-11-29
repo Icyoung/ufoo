@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useRef, useState } from "react";
 import { FileText, Image as ImageIcon, Paperclip, X } from "@phosphor-icons/react";
 import type { ComposerAttachment } from "../types";
@@ -127,7 +128,7 @@ export function AttachmentStrip({
               <button
                 type="button"
                 onClick={() => onRemove(att.id)}
-                title="Remove attachment"
+                title={t("Remove attachment")}
                 aria-label={`Remove ${att.name}`}
                 className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/[0.12] hover:text-zinc-100 transition-colors cursor-pointer"
               >
@@ -157,7 +158,7 @@ export function AttachmentStrip({
             <button
               type="button"
               onClick={() => onRemove(att.id)}
-              title="Remove attachment"
+              title={t("Remove attachment")}
               aria-label={`Remove ${att.name}`}
               className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/[0.12] hover:text-zinc-100 transition-colors cursor-pointer"
             >
@@ -169,8 +170,8 @@ export function AttachmentStrip({
 
       {staging && (
         <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-400">
-          <DotGridLoader size="xs" colorClass="bg-zinc-300" label="Attaching" />
-          <span>Attaching…</span>
+          <DotGridLoader size="xs" colorClass="bg-zinc-300" label={t("Attaching")} />
+          <span>{t("Attaching…")}</span>
         </div>
       )}
     </div>
@@ -180,10 +181,10 @@ export function AttachmentStrip({
 export function DropFilesOverlay({ visible }: { visible: boolean }) {
   if (!visible) return null;
   return (
-    <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center rounded-2xl border border-dashed border-white/[0.28] bg-[#121216]/88 backdrop-blur-sm">
+    <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center rounded-2xl border border-dashed border-white/[0.28] bg-ui-panel/88 backdrop-blur-sm">
       <div className="flex items-center gap-2 rounded-full border border-white/[0.12] bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-zinc-100 shadow-lg">
         <Paperclip size={14} className="text-zinc-300" />
-        <span>Drop images or files to attach</span>
+        <span>{t("Drop images or files to attach")}</span>
       </div>
     </div>
   );

@@ -223,4 +223,83 @@ describe("Antigravity native provider", () => {
       .resolves.toMatchObject({ ok: false, error: expect.stringContaining("expired") });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
+
+  test("sends Hub 2.35.2 User-Agent with cl=, strips blank enum entries, and aligns out-of-order tool responses & follow-up text", async () => {
+    const fetch = jest.spyOn(global, "fetch")
+      .mockResolvedValueOnce(sse(turn([{ text: "Aligned" }], "STOP")));
+
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "Run two tools" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "t1", upstreamId: "up-1", name: "first_tool", input: { a: 1 } },
+          { type: "tool_use", id: "t2", upstreamId: "up-2", name: "second_tool", input: { b: 2 } },
+        ],
+      },
+      // Reversed order + split user messages + mixed follow-up text
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "res-2" }] },
+          { type: "text", text: "Also check this" },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "res-1" }] },
+        ],
+      },
+    ];
+
+    // Also verify pure split reversed functionResponse messages align to [up-1, up-2]
+    const splitMessages = [
+      messages[0],
+      messages[1],
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "res-2" }] }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "res-1" }] }] },
+    ];
+
+    const res = await transport.runTurn({
+      url: transport.resolveUrl(baseUrl),
+      model,
+      messages: splitMessages,
+      tools: [{
+        type: "function",
+        function: {
+          name: "first_tool",
+          description: "Pick mode",
+          parameters: {
+            type: "object",
+            properties: {
+              mode: { type: "string", enum: ["fast", "", "   ", null, "safe"] },
+            },
+          },
+        },
+      }],
+    });
+    expect(res.text).toBe("Aligned");
+    const [, init] = fetch.mock.calls[0];
+    expect(init.headers["User-Agent"]).toMatch(/^antigravity\/hub\/2\.35\.2 \(aidev_client; os_type=\w+; arch=\w+; cl=1029311855\)$/);
+    const body = JSON.parse(init.body);
+    // Enum sanitizer removes "", "   ", and null
+    expect(body.request.tools[0].functionDeclarations[0].parameters.properties.mode.description)
+      .toBe('Allowed values: "fast", "safe".');
+    // Split out-of-order functionResponses merged into one user turn aligned with [up-1, up-2]
+    expect(body.request.contents[2]).toEqual({
+      role: "user",
+      parts: [
+        { functionResponse: { name: "first_tool", id: "up-1", response: { output: "res-1" } } },
+        { functionResponse: { name: "second_tool", id: "up-2", response: { output: "res-2" } } },
+      ],
+    });
+
+    // Verify mixed follow-up text appears BEFORE functionResponse in a mixed user turn
+    fetch.mockResolvedValueOnce(sse(turn([{ text: "Mixed ok" }], "STOP")));
+    await transport.runTurn({ url: transport.resolveUrl(baseUrl), model, messages });
+    const mixedBody = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(mixedBody.request.contents[2].parts[0]).toEqual({ text: "Also check this" });
+    expect(mixedBody.request.contents[2].parts[1].functionResponse.id).toBe("up-2");
+  });
 });

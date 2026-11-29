@@ -440,6 +440,7 @@ async function runOpenAiLikeTurn({
   thinkingLevel = "",
   messages = [],
   tools = [],
+  toolChoice,
   maxOutputTokens = null,
   onTextDelta = null,
   onThinkingDelta = null,
@@ -457,7 +458,7 @@ async function runOpenAiLikeTurn({
     model: normalizedProvider === "kimi" ? normalizeKimiModel(model) : model,
     max_tokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
     messages: messages.map(({ responsesContinuation: _continuation, ...message }) => message),
-    ...(tools.length ? { tools, tool_choice: "auto" } : {}),
+    ...(tools.length ? { tools, tool_choice: toolChoice?.name ? { type: "function", function: { name: toolChoice.name } } : toolChoice || "auto" } : {}),
     stream: true,
     // Ask for the terminal usage chunk so token/cache accounting works.
     stream_options: { include_usage: true },
@@ -697,6 +698,7 @@ async function runResponsesTurn({
   systemBlocks = null,
   messages = [],
   tools = [],
+  toolChoice,
   maxOutputTokens = null,
   sessionId = "",
   accountId = "",
@@ -719,6 +721,7 @@ async function runResponsesTurn({
     systemBlocks,
     messages,
     tools,
+    toolChoice,
     maxOutputTokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
     reasoningEffort: thinkingLevel === "off" ? "none" : resolveReasoningEffort(thinkingOptions(thinkingLevel)),
     provider: normalizeProvider(provider),
@@ -866,6 +869,7 @@ async function runAnthropicTurn({
   systemBlocks = null,
   messages = [],
   tools = [],
+  toolChoice,
   maxOutputTokens = null,
   onTextDelta = null,
   onThinkingDelta = null,
@@ -888,6 +892,9 @@ async function runAnthropicTurn({
       if (message[stableBoundary]) clean[stableBoundary] = true;
       return clean;
     }),
+    ...(tools.length && toolChoice && toolChoice !== "auto" ? {
+      tool_choice: toolChoice.name ? { type: "tool", name: toolChoice.name } : { type: toolChoice === "required" ? "any" : toolChoice },
+    } : {}),
     tools: tools.map(({ function: spec, cache_control }) => ({
       name: spec.name, description: spec.description, input_schema: spec.parameters,
       ...((cache_control || spec.cache_control) ? { cache_control: cache_control || spec.cache_control } : {}),
@@ -895,22 +902,25 @@ async function runAnthropicTurn({
     stream: true,
   };
   const isOpus55 = /^(?:claude-)?opus-5[.-]5(?:$|-)/i.test(model);
-  const supportsAdaptiveThinking = /^(?:claude-)?(?:(?:opus|sonnet)-(?:4[.-][678]|5(?:[.-]5)?)|haiku-5[.-]5)(?:$|-)/i.test(model);
-  const reasoningEffort = thinkingLevel === "off" ? "" : resolveReasoningEffort(thinkingOptions(thinkingLevel));
+  const supportsAdaptiveThinking = /^(?:claude-)?(?:(?:opus|sonnet)-(?:4[.-][6789]|5(?:[.-]\d+)?)|haiku-5[.-]5)(?:$|-)/i.test(model);
+  const { clampEffortForModel } = require("./modelCapabilities");
+  const rawEffort = resolveReasoningEffort(thinkingOptions(thinkingLevel)) || "off";
+  const clampedEffort = clampEffortForModel({ provider: "claude", model, effort: rawEffort });
   if (isOpus55) {
     // Opus 5.5 always uses adaptive thinking and rejects manual budgets.
     // Summaries keep its progress visible in the shared agent transcript.
     payload.thinking = { type: "adaptive", display: "summarized" };
     payload.output_config = {
       // This model cannot disable thinking; low is the smallest supported effort.
-      effort: thinkingLevel === "off" ? "low" : (reasoningEffort || "medium"),
+      effort: clampedEffort && clampedEffort !== "off" ? clampedEffort : "low",
     };
-  } else if (supportsAdaptiveThinking && reasoningEffort) {
+    if (payload.max_tokens < 4096) payload.max_tokens = 4096;
+  } else if (supportsAdaptiveThinking && clampedEffort && clampedEffort !== "off") {
     payload.thinking = { type: "adaptive" };
     payload.output_config = {
-      // The 4.6 models predate xhigh effort.
-      effort: /-4[.-]6(?:$|-)/i.test(model) && reasoningEffort === "xhigh" ? "high" : reasoningEffort,
+      effort: clampedEffort,
     };
+    if (payload.max_tokens < 2048) payload.max_tokens = 2048;
   }
   if (Array.isArray(systemBlocks) && systemBlocks.length > 0) {
     payload.system = systemBlocksToAnthropicPayload(systemBlocks);

@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useEffect, useRef } from "react";
 import {
   ArrowLeft,
@@ -1009,7 +1010,7 @@ export function resolveComposerMenu({
         if (!query) return true;
         const bare = def.cmd.slice(1).toLowerCase();
         if (bare.startsWith(query) || bare.includes(query)) return true;
-        if (def.title.toLowerCase().includes(query)) return true;
+        if (t(def.title).toLowerCase().includes(query) || def.title.toLowerCase().includes(query)) return true;
         if (def.description.toLowerCase().includes(query)) return true;
         return def.keywords.some((kw) => kw.includes(query));
       });
@@ -1028,8 +1029,8 @@ export function resolveComposerMenu({
 
       const items: ComposerMenuItem[] = matched.map((def) => ({
         id: def.cmd,
-        title: def.title,
-        description: def.description,
+        title: t(def.title),
+        description: t(def.description),
         command: def.cmd,
         replace: def.action === "execute" ? def.cmd : `${def.cmd} `,
         category: query ? undefined : def.category,
@@ -1040,7 +1041,7 @@ export function resolveComposerMenu({
 
       return {
         mode: items.length > 0 ? "commands" : "none",
-        breadcrumb: [{ label: "Commands", targetInput: "/" }],
+        breadcrumb: [{ label: t("Commands"), targetInput: "/" }],
         items,
         needsDynamicFetch: false,
       };
@@ -1048,9 +1049,9 @@ export function resolveComposerMenu({
 
     // Case B: Subcommand / argument mode ("/group ", "/group r", "/group run ", "/resume ", "/model ", etc.)
     const cmdDef = COMMAND_BY_KEY.get(headLower);
-    const breadcrumb: BreadcrumbSegment[] = [{ label: "Commands", targetInput: "/" }];
+    const breadcrumb: BreadcrumbSegment[] = [{ label: t("Commands"), targetInput: "/" }];
     if (cmdDef) {
-      breadcrumb.push({ label: cmdDef.title, targetInput: `${cmdDef.cmd} ` });
+      breadcrumb.push({ label: t(cmdDef.title), targetInput: `${cmdDef.cmd} ` });
     } else {
       breadcrumb.push({ label: headRaw, targetInput: `${headRaw} ` });
     }
@@ -1080,7 +1081,7 @@ export function resolveComposerMenu({
         break;
       }
       prefixPath = `${prefixPath} ${match.key}`;
-      breadcrumb.push({ label: match.title, targetInput: `${prefixPath} ` });
+      breadcrumb.push({ label: t(match.title), targetInput: `${prefixPath} ` });
       activeDef = match;
       currentChildren = match.children;
     }
@@ -1092,6 +1093,7 @@ export function resolveComposerMenu({
         return (
           sub.key.toLowerCase().startsWith(partial) ||
           sub.key.toLowerCase().includes(partial) ||
+          t(sub.title).toLowerCase().includes(partial) ||
           sub.title.toLowerCase().includes(partial) ||
           sub.description.toLowerCase().includes(partial)
         );
@@ -1099,8 +1101,8 @@ export function resolveComposerMenu({
 
       const items: ComposerMenuItem[] = filtered.map((sub) => ({
         id: `${prefixPath} ${sub.key}`,
-        title: sub.title,
-        description: sub.description,
+        title: t(sub.title),
+        description: t(sub.description),
         command: `${prefixPath} ${sub.key}`,
         replace: sub.action === "execute" ? `${prefixPath} ${sub.key}` : `${prefixPath} ${sub.key} `,
         action: sub.action,
@@ -1129,10 +1131,10 @@ export function resolveComposerMenu({
         breadcrumb,
         items: [],
         argHint: {
-          title: activeDef.title,
+          title: t(activeDef.title),
           command: prefixPath,
           argsHint: activeDef.argsHint,
-          description: activeDef.description,
+          description: t(activeDef.description),
         },
         needsDynamicFetch: false,
       };
@@ -1273,7 +1275,7 @@ export function ComposerCommandMenu({
   if (menu.mode === "arg_hint" && menu.argHint) {
     const { title, command, argsHint, description } = menu.argHint;
     return (
-      <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-white/[0.09] bg-[#141418]/95 px-3 py-2 text-[12px] shadow-lg backdrop-blur-xl">
+      <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-white/[0.09] bg-ui-raised/95 px-3 py-2 text-[12px] shadow-lg backdrop-blur-xl">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-medium text-zinc-200 shrink-0">{title}</span>
           <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300 shrink-0">
@@ -1305,7 +1307,7 @@ export function ComposerCommandMenu({
         // Keep focus inside textarea when clicking menu items
         e.preventDefault();
       }}
-      className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#131317]/98 shadow-[0_18px_48px_rgba(0,0,0,0.58)] backdrop-blur-xl z-30"
+      className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-2xl border border-white/[0.1] bg-ui-panel/98 shadow-[0_18px_48px_rgba(0,0,0,0.58)] backdrop-blur-xl z-30"
     >
       {/* Clean Header / Breadcrumb Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
@@ -1354,7 +1356,7 @@ export function ComposerCommandMenu({
         {menu.needsDynamicFetch && menu.items.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-7 text-[12px] text-zinc-400">
             <DotGridLoader size="sm" colorClass="bg-zinc-300" />
-            <span>Loading available options…</span>
+            <span>{t("Loading available options…")}</span>
           </div>
         ) : menu.items.length === 0 ? (
           <div className="py-6 text-center text-[12px] text-zinc-500">
@@ -1374,7 +1376,7 @@ export function ComposerCommandMenu({
                       idx === 0 ? "pt-1" : "pt-2.5"
                     }`}
                   >
-                    {item.category}
+                    {t(item.category!)}
                   </div>
                 )}
                 <button
@@ -1443,7 +1445,7 @@ export function ComposerCommandMenu({
                             : "text-zinc-500 opacity-0"
                         }`}
                       >
-                        Run ↵
+                        {t("Run ↵")}
                       </span>
                     ) : item.action === "mention" ? (
                       <span
@@ -1453,7 +1455,7 @@ export function ComposerCommandMenu({
                             : "text-zinc-500 opacity-0"
                         }`}
                       >
-                        Mention ↵
+                        {t("Mention ↵")}
                       </span>
                     ) : (
                       <span
@@ -1463,7 +1465,7 @@ export function ComposerCommandMenu({
                             : "text-zinc-500 opacity-0"
                         }`}
                       >
-                        Fill ↵
+                        {t("Fill ↵")}
                       </span>
                     )}
                   </div>
@@ -1478,21 +1480,18 @@ export function ComposerCommandMenu({
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-white/[0.015] px-3 py-1.5 text-[10.5px] text-zinc-500">
         <div className="flex items-center gap-3">
           <span>
-            <kbd className="font-mono text-zinc-400">↑↓</kbd> Navigate
-          </span>
+            <kbd className="font-mono text-zinc-400">↑↓</kbd> {t("Navigate")} </span>
           <span>
             <kbd className="font-mono text-zinc-400">↵</kbd>{" "}
             {menu.mode === "mentions" ? "Insert" : "Open / Run"}
           </span>
           {menu.mode === "commands" && (
             <span>
-              <kbd className="font-mono text-zinc-400">Tab</kbd> Fill
-            </span>
+              <kbd className="font-mono text-zinc-400">Tab</kbd> {t("Fill")} </span>
           )}
         </div>
         <span>
-          <kbd className="font-mono text-zinc-400">Esc</kbd> Close
-        </span>
+          <kbd className="font-mono text-zinc-400">Esc</kbd> {t("Close")} </span>
       </div>
     </div>
   );

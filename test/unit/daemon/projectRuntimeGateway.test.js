@@ -108,13 +108,13 @@ describe("ProjectRuntimeGateway", () => {
       connectTimeoutMs: 1000,
       callTimeoutMs: 1000,
     });
-    const result = await gateway.call("/tmp/project-b", "heartbeat_agent", {
+    const result = await gateway.call(__dirname, "heartbeat_agent", {
       subscriber: "codex:b",
     });
 
     expect(result).toEqual({
       operation: "heartbeat_agent",
-      args: { subscriber: "codex:b" },
+      args: { subscriber: "codex:b", subscriber_id: "codex:b" },
     });
   });
 
@@ -135,7 +135,7 @@ describe("ProjectRuntimeGateway", () => {
       callTimeoutMs: 1000,
     });
 
-    await expect(gateway.call("/tmp/project-c", "poll_inbox", {
+    await expect(gateway.call(__dirname, "poll_inbox", {
       subscriber: "codex:missing",
     })).rejects.toMatchObject({
       code: "subscriber_not_found",

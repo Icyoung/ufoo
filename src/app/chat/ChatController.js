@@ -247,7 +247,6 @@ function createChatController({
             if (!meta) continue;
             if (
               meta.nickname === nickname
-              || meta.scoped_nickname === nickname
               || meta.display_nickname === nickname
             ) {
               return id;

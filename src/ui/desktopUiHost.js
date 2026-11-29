@@ -62,6 +62,7 @@ const {
 const { createChatController } = require("../app/chat/ChatController");
 const { createDaemonMessageRouter } = require("../app/chat/daemonMessageRouter");
 const { bootstrapEnvironment, ensureSubscriberId } = require("../app/chat/bootstrap");
+const { formatCronTask } = require("../runtime/daemon/cronOps");
 const { loadInternalAgentTranscript } = require("../app/chat/internalAgentLogHistory");
 const { clearChatHistory } = require("../app/chat/historyStore");
 const {
@@ -99,8 +100,27 @@ const {
   upsertProjectRuntime,
   resolveGlobalControllerProjectRoot,
 } = require("../runtime/projects");
-const { loadConfig, saveConfig, normalizeAgentProvider, defaultAgentModelForProvider } = require("../config");
-const { normalizeThinkingLevel } = require("../agents/providers/thinkingLevels");
+const {
+  loadConfig,
+  saveConfig,
+  normalizeAgentProvider,
+  normalizeOptionalProvider,
+  normalizeWorkerDefaults,
+  defaultAgentModelForProvider,
+} = require("../config");
+const { normalizeThinkingLevel, THINKING_LEVEL_ORDER } = require("../agents/providers/thinkingLevels");
+const {
+  buildModelDetails,
+  resolveModelCapabilities,
+  clampEffortForModel,
+} = require("../agents/providers/modelCapabilities");
+const {
+  inspectCodexDirectAuth,
+  inspectClaudeDirectAuth,
+  inspectAgyDirectAuth,
+  inspectKimiDirectAuth,
+  inspectGrokDirectAuth,
+} = require("../agents/providers/directAuthStatus");
 const { configureInternalAgent, clearInternalAgent } = require("../agents/internal/taskControl");
 const { persistAgentRuntimeMeta, clearProviderSessionId } = require("../agents/internal/internalRunner");
 const {
@@ -146,7 +166,6 @@ function buildProjectSpeakerIndex(projectRoot, liveMetaMap = null) {
   index.set("ufoo-agent", { id: "ufoo-agent", type: "ufoo" });
   if (!projectRoot) return index;
 
-  const projectPrefix = `${path.basename(projectRoot).toLowerCase()}-`;
   const register = (key, info) => {
     const clean = String(key || "").trim().toLowerCase();
     if (!clean || !info.type || index.has(clean)) return;
@@ -189,14 +208,7 @@ function buildProjectSpeakerIndex(projectRoot, liveMetaMap = null) {
     register(id, info);
     register(meta.display_nickname, info);
     register(meta.nickname, info);
-    register(meta.scoped_nickname, info);
     register(meta.group_member_id, info);
-    for (const rawName of [meta.display_nickname, meta.nickname, meta.scoped_nickname]) {
-      const lower = String(rawName || "").trim().toLowerCase();
-      if (projectPrefix.length > 1 && lower.startsWith(projectPrefix) && lower.length > projectPrefix.length) {
-        register(lower.slice(projectPrefix.length), info);
-      }
-    }
   }
 
   try {
@@ -234,7 +246,6 @@ function buildProjectSpeakerIndex(projectRoot, liveMetaMap = null) {
             member.nickname
             || member.template_agent_id
             || member.member_id
-            || member.scoped_nickname
             || ""
           ).trim();
           const info = { id: primaryId || type, type, label };
@@ -244,7 +255,6 @@ function buildProjectSpeakerIndex(projectRoot, liveMetaMap = null) {
           register(member.member_id, info);
           register(member.template_agent_id, info);
           register(member.nickname, info);
-          register(member.scoped_nickname, info);
         }
       }
     }
@@ -433,10 +443,31 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
   return deduped;
 }
 
-function resolveProviderForWorkerType(workerType, config = {}) {
+function supportsWorkerProviderSwitch(workerType = "", internal = false) {
+  if (!internal) return false;
+  const raw = String(workerType || "").trim().toLowerCase();
+  return raw === "ucode" || raw === "codex" || raw === "codex-cli" || raw === "claude" || raw === "claude-code" || raw === "claude-cli";
+}
+
+function workerEngineKeyForType(workerType = "") {
+  const raw = String(workerType || "").trim().toLowerCase();
+  if (raw === "ucode") return "ucode";
+  if (raw === "codex" || raw === "codex-cli") return "codex";
+  if (raw === "claude" || raw === "claude-code" || raw === "claude-cli") return "claude";
+  return "";
+}
+
+function resolveProviderForWorkerType(workerType, config = {}, meta = null) {
+  const explicit = normalizeOptionalProvider(meta?.model_provider || meta?.modelProvider || "");
+  if (explicit) return explicit;
   const raw = String(workerType || "").trim().toLowerCase();
   if (!raw || raw === "main" || raw === "ufoo-agent") {
     return normalizeAgentProvider(config.agentProvider || "codex-cli");
+  }
+  const defaults = normalizeWorkerDefaults(config.workerDefaults, config);
+  const engineKey = workerEngineKeyForType(raw);
+  if (engineKey && defaults[engineKey]?.provider) {
+    return defaults[engineKey].provider;
   }
   if (raw === "codex" || raw === "codex-cli") return "codex-cli";
   if (raw === "claude" || raw === "claude-code" || raw === "claude-cli") return "claude-cli";
@@ -447,19 +478,49 @@ function resolveProviderForWorkerType(workerType, config = {}) {
   return "";
 }
 
-function thinkingLevelsForProvider(provider = "") {
-  const p = String(provider || "").trim().toLowerCase();
-  if (p === "claude-cli") return ["off", "low", "medium", "high", "max"];
-  if (p === "codex-cli") return ["off", "low", "medium", "high", "xhigh"];
-  if (p === "agy-cli" || p === "agy") return ["low", "medium", "high", "xhigh"];
-  return ["off", "low", "medium", "high", "xhigh", "max"];
+function thinkingLevelsForProvider(provider = "", model = "") {
+  const caps = resolveModelCapabilities({ provider, model });
+  return caps.effort_levels;
+}
+
+async function listAvailableProviders(projectRoot, config = {}) {
+  const safeCheck = async (fn) => {
+    try {
+      return (await fn()) || { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  };
+  const [codex, claude, agy, kimi, grok] = await Promise.all([
+    safeCheck(() => inspectCodexDirectAuth({ projectRoot, loadConfigImpl: () => config })),
+    safeCheck(() => inspectClaudeDirectAuth({ projectRoot, loadConfigImpl: () => config })),
+    safeCheck(() => inspectAgyDirectAuth({ projectRoot, loadConfigImpl: () => config })),
+    safeCheck(() => inspectKimiDirectAuth({ projectRoot, loadConfigImpl: () => config })),
+    safeCheck(() => inspectGrokDirectAuth({ projectRoot, loadConfigImpl: () => config })),
+  ]);
+  return [
+    { id: "codex-cli", label: "Codex", ready: Boolean(codex.ok), detail: String(codex.account || codex.source || "") },
+    { id: "claude-cli", label: "Claude", ready: Boolean(claude.ok), detail: String(claude.account || claude.source || "") },
+    { id: "agy-cli", label: "AGY", ready: Boolean(agy.ok), detail: String(agy.account || agy.source || "") },
+    { id: "kimi-cli", label: "Kimi", ready: Boolean(kimi.ok), detail: String(kimi.account || kimi.source || "") },
+    { id: "grok-cli", label: "Grok", ready: Boolean(grok.ok), detail: String(grok.account || grok.source || "") },
+    { id: "custom", label: "Custom", ready: Boolean(config.agentBaseUrl), detail: String(config.agentBaseUrl || "") },
+  ];
 }
 
 function resolveWorkerDisplayModel(meta = {}, workerType = "", config = {}) {
   if (meta.model) return String(meta.model);
-  const provider = resolveProviderForWorkerType(workerType, config);
+  const provider = resolveProviderForWorkerType(workerType, config, meta);
   if (!provider) return "";
-  if (workerType === "ucode" && config.ucodeModel) return String(config.ucodeModel);
+  const defaults = normalizeWorkerDefaults(config.workerDefaults, config);
+  const engineKey = workerEngineKeyForType(workerType);
+  if (engineKey && defaults[engineKey]?.model) {
+    const defProv = defaults[engineKey].provider || (engineKey === "ucode" ? normalizeAgentProvider(config.agentProvider || "codex-cli") : provider);
+    if (defProv === provider) return String(defaults[engineKey].model);
+  }
+  if (workerType === "ucode" && config.ucodeModel && (!config.ucodeProvider || normalizeOptionalProvider(config.ucodeProvider) === provider)) {
+    return String(config.ucodeModel);
+  }
   if (normalizeAgentProvider(config.agentProvider) === provider && config.agentModel) {
     return String(config.agentModel);
   }
@@ -516,6 +577,7 @@ function inspectDormantProjectSummary(projectRoot) {
           launch_mode: String(meta.launch_mode || ""),
           worktree_root: String(meta.worktree_root || ""),
           worktree_branch: String(meta.worktree_branch || ""),
+          model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
           model: resolveWorkerDisplayModel(meta, workerType, cfg),
           thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
           permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
@@ -1301,7 +1363,6 @@ async function startDesktopUiHost(options = {}) {
             member.nickname
             || member.template_agent_id
             || member.member_id
-            || member.scoped_nickname
             || ""
           ).trim();
           const type = String(
@@ -1410,6 +1471,7 @@ async function startDesktopUiHost(options = {}) {
         launch_mode: String(meta.launch_mode || ""),
         worktree_root: String(meta.worktree_root || ""),
         worktree_branch: String(meta.worktree_branch || ""),
+        model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
         model: resolveWorkerDisplayModel(meta, workerType, cfg),
         thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
         permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
@@ -1607,6 +1669,7 @@ async function startDesktopUiHost(options = {}) {
 
       return {
         id: row.id || buildProjectId(row.root),
+        pinned: (archive.pinnedProjects || []).some(item => item.root === row.root),
         label: row.label || path.basename(row.root),
         root: row.root,
         branch: detectGitBranchCached(row.root),
@@ -1852,6 +1915,7 @@ async function startDesktopUiHost(options = {}) {
         group_id: String(meta.group_id || ""),
         group_template_alias: String(meta.group_template_alias || ""),
         worktree_root: wtRoot,
+        model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
         model: resolveWorkerDisplayModel(meta, workerType, cfg),
         thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
         permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
@@ -1889,6 +1953,7 @@ async function startDesktopUiHost(options = {}) {
       host_name: String(meta.host_name || meta.launch_mode || "terminal"),
       launch_mode: String(meta.launch_mode || "external"),
       worktree_root: String(meta.cwd || activeProjectRoot),
+      model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
       model: resolveWorkerDisplayModel(meta, workerType, cfg),
       thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
       permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
@@ -2395,6 +2460,17 @@ async function startDesktopUiHost(options = {}) {
     return [...builtin, ...acp];
   }
 
+  function projectCronTasks(liveTasks) {
+    if (activeStatusSyncedRoot === activeProjectRoot && Array.isArray(liveTasks)) return liveTasks;
+    try {
+      const file = path.join(getUfooPaths(activeProjectRoot).runDir, "cron.tasks.json");
+      const { tasks } = JSON.parse(fs.readFileSync(file, "utf8"));
+      return tasks.map(formatCronTask);
+    } catch {
+      return [];
+    }
+  }
+
   function buildSnapshot() {
     const { loadChatHistory, loadInputHistory } = require("../app/chat/historyStore");
     const history = loadChatHistory(activeProjectRoot, 250, historyOptions());
@@ -2432,7 +2508,7 @@ async function startDesktopUiHost(options = {}) {
         ? getWorkflowSnapshot(activeProjectRoot)
         : { project_root: "", groups: [], edges: [], positions: {} },
       onboarding_needed: !require("./onboardingProbe").readOnboardingState(controllerRoot).completed && tree.projects.length === 0,
-      cron: agents.cron && agents.cron.tasks ? agents.cron.tasks : [],
+      cron: projectCronTasks(agents.cron?.tasks),
       loop: agents.loop || null,
       loop_summary: formatLoopSummary(agents.loop || null),
       window: multiSession ? multiSession.getSnapshot() : { active: false, mode: "main" },
@@ -2599,7 +2675,7 @@ async function startDesktopUiHost(options = {}) {
         return switchToProjectRoot(root, { restoreArchived: true });
       }
 
-      if (name === "project.archive" || name === "session.archive") {
+      if (["project.archive", "project.delete", "project.pin", "session.archive"].includes(name)) {
         const target = String(payload.root || "").trim();
         const id = String(payload.session_id || "").trim();
         if (!target) return { ok: false, error: "Missing project root" };
@@ -2608,18 +2684,27 @@ async function startDesktopUiHost(options = {}) {
         try {
           root = canonicalProjectRoot(target);
         } catch (error) {
-          if (name !== "project.archive" || !["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+          if (!["project.archive", "project.delete"].includes(name) || !["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
           root = path.resolve(target);
           missing = true;
         }
         if (root === controllerRoot) return { ok: false, error: "The Global Router cannot be archived" };
-        if (name === "project.archive") {
-          if (missing) desktopArchive.archiveProject(root);
+        if (name === "project.pin") {
+          desktopArchive.pinProject(root, payload.pinned === true);
+          publishProjectsTree({ force: true });
+          return { ok: true, pinned: payload.pinned === true };
+        }
+        if (name === "project.archive" || name === "project.delete") {
           if (activeProjectRoot === root) {
             const result = await switchToControllerRoot();
             if (!result.ok && !missing) return result;
           }
-          if (!missing) desktopArchive.archiveProject(root);
+          if (name === "project.delete") {
+            sessionPrefs.purgeProject(root);
+            desktopArchive.forgetProject(root);
+          } else {
+            desktopArchive.archiveProject(root);
+          }
           publishProjectsTree({ force: true });
           return missing ? { ok: true, silent: true } : { ok: true };
         }
@@ -3323,13 +3408,57 @@ async function startDesktopUiHost(options = {}) {
         const current = loadConfig(root);
         const agentProvider = normalizeAgentProvider(payload.agent_provider ?? current.agentProvider);
         const defaultModel = defaultAgentModelForProvider(agentProvider);
-        if (agentProvider === "custom" && current.agentProvider !== "custom") {
-          return { ok: false, models: [], default_model: defaultModel };
+        const availableProviders = await listAvailableProviders(root, current);
+        if (agentProvider === "custom" && !current.agentBaseUrl) {
+          return {
+            ok: false,
+            models: [],
+            model_details: [],
+            default_model: defaultModel,
+            thinking_levels: thinkingLevelsForProvider(agentProvider, defaultModel),
+            available_providers: availableProviders,
+            allow_custom: true,
+          };
         }
         const agentModel = agentProvider === current.agentProvider ? current.agentModel : defaultModel;
-        const catalog = await listAgentModels(root, { config: { ...current, agentProvider, agentModel } })
-          .catch(() => ({ ok: false, models: [] }));
-        return { ok: catalog.ok, models: catalog.models, default_model: defaultModel };
+        let catalog = { ok: false, models: [], modelDetails: [], allowUnlistedModels: agentProvider === "custom" };
+        if (agentProvider === "agy-cli") {
+          const cliCatalog = await listAgyCliModels().catch(() => ({ ok: false, models: [] }));
+          if (cliCatalog.ok && Array.isArray(cliCatalog.models) && cliCatalog.models.length > 0) {
+            catalog = { ok: true, models: cliCatalog.models, modelDetails: [], allowUnlistedModels: false };
+          }
+        }
+        if (!catalog.ok || !Array.isArray(catalog.models) || catalog.models.length === 0) {
+          catalog = await listAgentModels(root, { config: { ...current, agentProvider, agentModel } })
+            .catch(() => ({ ok: false, models: [], modelDetails: [], allowUnlistedModels: agentProvider === "custom" }));
+        }
+        const catalogModels = Array.isArray(catalog.models) ? catalog.models : [];
+        const models = Array.from(new Set([
+          ...catalogModels,
+          ...(defaultModel ? [defaultModel] : []),
+          ...(agentModel ? [agentModel] : []),
+        ].filter(Boolean)));
+        const modelDetails = buildModelDetails({
+          provider: agentProvider,
+          models,
+          catalogMeta: catalog.modelDetails,
+        });
+        const activeModel = agentModel || defaultModel || models[0] || "";
+        const activeCaps = resolveModelCapabilities({
+          provider: agentProvider,
+          model: activeModel,
+          catalogMeta: modelDetails.find((item) => item.id === activeModel),
+        });
+        return {
+          ok: catalog.ok || models.length > 0,
+          provider: agentProvider,
+          models,
+          model_details: modelDetails,
+          default_model: defaultModel,
+          thinking_levels: activeCaps.effort_levels,
+          available_providers: availableProviders,
+          allow_custom: Boolean(catalog.allowUnlistedModels || agentProvider === "custom"),
+        };
       }
 
       if (name === "interaction.respond") {
@@ -3450,69 +3579,107 @@ async function startDesktopUiHost(options = {}) {
         const workerType = isMain
           ? "main"
           : String(payload.agent_type || meta.agent_type || meta.type || agentId.split(":")[0] || "worker");
-        const resolvedProvider = resolveProviderForWorkerType(workerType, current);
+        const isInternal = !isMain && isInternalAgentMeta(meta);
+        const supportsProviderSwitch = !isMain && supportsWorkerProviderSwitch(workerType, isInternal);
+        const currentProvider = resolveProviderForWorkerType(workerType, current, meta);
+        const requestedProvider = supportsProviderSwitch
+          ? normalizeOptionalProvider(payload.provider ?? payload.model_provider ?? "")
+          : "";
+        const browseProvider = requestedProvider || currentProvider;
         const currentModel = isMain
-          ? String(current.agentModel || defaultAgentModelForProvider(resolvedProvider) || "")
+          ? String(current.agentModel || defaultAgentModelForProvider(currentProvider) || "")
           : resolveWorkerDisplayModel(meta, workerType, current);
         const currentThinking = isMain
           ? String(current.agentThinking || "medium")
           : String(meta.thinking_level || current.agentThinking || "medium");
-        const levels = thinkingLevelsForProvider(resolvedProvider);
+        const availableProviders = supportsProviderSwitch
+          ? await listAvailableProviders(root, current)
+          : [];
 
-        if (!resolvedProvider) {
+        if (!browseProvider) {
+          const fallbackDetails = currentModel
+            ? buildModelDetails({ provider: workerType, models: [currentModel] })
+            : [];
           return {
             ok: true,
             agent_id: agentId || "main",
             provider: workerType,
+            current_provider: currentProvider || workerType,
+            supports_provider_switch: supportsProviderSwitch,
+            available_providers: availableProviders,
             models: currentModel ? [currentModel] : [],
+            model_details: fallbackDetails,
             default_model: currentModel,
             current_model: currentModel,
             current_thinking: currentThinking,
-            thinking_levels: levels,
+            thinking_levels: thinkingLevelsForProvider(workerType, currentModel),
             allow_custom: true,
           };
         }
 
-        const defaultModel = defaultAgentModelForProvider(resolvedProvider) || "";
-        let catalog = { ok: false, models: [], allowUnlistedModels: resolvedProvider === "custom" };
-        if (resolvedProvider === "agy-cli" && !isMain) {
+        const defaultModel = defaultAgentModelForProvider(browseProvider) || "";
+        const sameAsCurrentProvider = browseProvider === currentProvider;
+        let catalog = { ok: false, models: [], modelDetails: [], allowUnlistedModels: browseProvider === "custom" };
+        if (browseProvider === "agy-cli" && !isMain) {
           const cliCatalog = await listAgyCliModels().catch(() => ({ ok: false, models: [] }));
           if (cliCatalog.ok && Array.isArray(cliCatalog.models) && cliCatalog.models.length > 0) {
-            catalog = { ok: true, models: cliCatalog.models, allowUnlistedModels: false };
+            catalog = { ok: true, models: cliCatalog.models, modelDetails: [], allowUnlistedModels: false };
           }
         }
         if (!catalog.ok || !Array.isArray(catalog.models) || catalog.models.length === 0) {
           catalog = await listAgentModels(root, {
-            config: { ...current, agentProvider: resolvedProvider, agentModel: currentModel || defaultModel },
-          }).catch(() => ({ ok: false, models: [], allowUnlistedModels: resolvedProvider === "custom" }));
+            config: {
+              ...current,
+              agentProvider: browseProvider,
+              agentModel: (sameAsCurrentProvider ? currentModel : "") || defaultModel,
+            },
+          }).catch(() => ({ ok: false, models: [], modelDetails: [], allowUnlistedModels: browseProvider === "custom" }));
         }
-        if (resolvedProvider === "agy-cli" && (!catalog.ok || !Array.isArray(catalog.models) || catalog.models.length === 0)) {
+        if (browseProvider === "agy-cli" && (!catalog.ok || !Array.isArray(catalog.models) || catalog.models.length === 0)) {
           const cliCatalog = await listAgyCliModels().catch(() => ({ ok: false, models: [] }));
           if (cliCatalog.ok && Array.isArray(cliCatalog.models) && cliCatalog.models.length > 0) {
-            catalog = { ok: true, models: cliCatalog.models, allowUnlistedModels: false };
+            catalog = { ok: true, models: cliCatalog.models, modelDetails: [], allowUnlistedModels: false };
           }
         }
         const catalogModels = Array.isArray(catalog.models) ? catalog.models : [];
         const models = Array.from(new Set([
           ...catalogModels,
           ...(defaultModel ? [defaultModel] : []),
-          ...(currentModel ? [currentModel] : []),
+          ...(sameAsCurrentProvider && currentModel ? [currentModel] : []),
         ].filter(Boolean)));
+        const modelDetails = buildModelDetails({
+          provider: browseProvider,
+          models,
+          catalogMeta: catalog.modelDetails,
+        });
+        const activeModelForEffort = (sameAsCurrentProvider ? currentModel : "") || defaultModel || models[0] || "";
+        const activeCaps = resolveModelCapabilities({
+          provider: browseProvider,
+          model: activeModelForEffort,
+          catalogMeta: modelDetails.find((item) => item.id === activeModelForEffort),
+        });
         return {
           ok: true,
           agent_id: agentId || "main",
-          provider: resolvedProvider,
+          provider: browseProvider,
+          current_provider: currentProvider,
+          supports_provider_switch: supportsProviderSwitch,
+          available_providers: availableProviders,
           models,
+          model_details: modelDetails,
           default_model: defaultModel,
-          current_model: currentModel || defaultModel,
+          current_model: (sameAsCurrentProvider ? currentModel : "") || defaultModel,
           current_thinking: currentThinking,
-          thinking_levels: levels,
-          allow_custom: Boolean(catalog.allowUnlistedModels || resolvedProvider === "custom"),
+          thinking_levels: activeCaps.effort_levels,
+          allow_custom: Boolean(catalog.allowUnlistedModels || browseProvider === "custom"),
         };
       }
 
       if (name === "worker.configure") {
         const agentId = String(payload.agent_id || payload.agentId || "").trim();
+        const providerRaw = (payload.model_provider ?? payload.modelProvider ?? payload.provider) !== undefined
+          ? String(payload.model_provider ?? payload.modelProvider ?? payload.provider ?? "").trim()
+          : undefined;
         const modelRaw = payload.model !== undefined ? String(payload.model || "").trim() : undefined;
         const thinkingRaw = (payload.thinking_level ?? payload.thinkingLevel) !== undefined
           ? String(payload.thinking_level ?? payload.thinkingLevel ?? "").trim()
@@ -3525,7 +3692,7 @@ async function startDesktopUiHost(options = {}) {
         if (thinkingRaw !== undefined) {
           normalizedThinking = normalizeThinkingLevel(thinkingRaw);
           if (!normalizedThinking) {
-            return { ok: false, error: "Thinking effort must be off, low, medium, high, xhigh, or max" };
+            return { ok: false, error: `Thinking effort must be ${THINKING_LEVEL_ORDER.join(", ")}` };
           }
         }
         if (permRaw !== undefined && !["supervised", "auto_edit", "full_access"].includes(permRaw)) {
@@ -3550,16 +3717,30 @@ async function startDesktopUiHost(options = {}) {
           try { return loadConfig(activeProjectRoot) || {}; } catch { return {}; }
         })();
         const workerType = String(meta.agent_type || meta.type || agentId.split(":")[0] || "worker");
-        const resolvedProvider = resolveProviderForWorkerType(workerType, cfg);
+        const currentProvider = resolveProviderForWorkerType(workerType, cfg, meta);
+        let nextProvider;
+        if (providerRaw !== undefined && providerRaw !== "") {
+          if (!supportsWorkerProviderSwitch(workerType, true)) {
+            return { ok: false, error: `Worker type ${workerType} does not support switching providers` };
+          }
+          nextProvider = normalizeOptionalProvider(providerRaw);
+          if (!nextProvider) {
+            return { ok: false, error: `Unsupported provider: ${providerRaw}` };
+          }
+        }
+        const resolvedProvider = nextProvider || currentProvider;
 
+        const existingModel = resolveWorkerDisplayModel(meta, workerType, cfg);
         let effectiveModel = modelRaw;
+        if (nextProvider && nextProvider !== currentProvider && effectiveModel === undefined) {
+          effectiveModel = defaultAgentModelForProvider(nextProvider) || "";
+        }
         let effectiveThinking = normalizedThinking;
         if (resolvedProvider === "agy-cli") {
           if (effectiveModel !== undefined && effectiveThinking === undefined) {
             const tierMatch = effectiveModel.match(/-(low|medium|high|xhigh)$/i);
             if (tierMatch) effectiveThinking = tierMatch[1].toLowerCase();
           } else if (effectiveModel === undefined && effectiveThinking !== undefined) {
-            const existingModel = resolveWorkerDisplayModel(meta, workerType, cfg);
             const baseMatch = existingModel.match(/^(.+)-(low|medium|high|xhigh)$/i);
             if (baseMatch) {
               const candidate = `${baseMatch[1]}-${effectiveThinking}`;
@@ -3571,13 +3752,34 @@ async function startDesktopUiHost(options = {}) {
           }
         }
 
+        const modelForClamp = effectiveModel !== undefined ? effectiveModel : existingModel;
+        if (effectiveThinking !== undefined) {
+          effectiveThinking = clampEffortForModel({
+            provider: resolvedProvider,
+            model: modelForClamp,
+            effort: effectiveThinking,
+          }) || effectiveThinking;
+        } else if (nextProvider !== undefined || effectiveModel !== undefined) {
+          const priorEffort = String(meta.thinking_level || cfg.agentThinking || "medium");
+          const clamped = clampEffortForModel({
+            provider: resolvedProvider,
+            model: modelForClamp,
+            effort: priorEffort,
+          });
+          if (clamped && clamped !== priorEffort) {
+            effectiveThinking = clamped;
+          }
+        }
+
         const runtimePatch = {};
+        if (nextProvider !== undefined) runtimePatch.model_provider = nextProvider;
         if (effectiveModel !== undefined) runtimePatch.model = effectiveModel;
         if (effectiveThinking !== undefined) runtimePatch.thinking_level = effectiveThinking;
         if (permRaw !== undefined) runtimePatch.permission_mode = permRaw;
 
         const liveRes = await configureInternalAgent(activeProjectRoot, agentId, runtimePatch);
         const persistedFields = {
+          ...(nextProvider !== undefined ? { model_provider: liveRes?.model_provider || nextProvider } : {}),
           ...(effectiveModel !== undefined ? { model: liveRes?.model || effectiveModel } : {}),
           ...(effectiveThinking !== undefined ? { thinking_level: liveRes?.thinking_level || effectiveThinking } : {}),
           ...(permRaw !== undefined ? { permission_mode: liveRes?.permission_mode || permRaw } : {}),
@@ -4170,7 +4372,7 @@ async function startDesktopUiHost(options = {}) {
       }
       reconcileInternalWatches();
       publish("cron.snapshot", {
-        tasks: payload.cron,
+        tasks: projectCronTasks(data.cron?.tasks),
         cron: payload.cron,
         loop: payload.loop,
         loop_summary: payload.loop_summary,

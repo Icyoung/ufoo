@@ -1,0 +1,78 @@
+import { t } from "../appearance";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+import { Plus } from "@phosphor-icons/react";
+import { ufooBridge } from "../bridge/ufooClient";
+import { useWorkspace } from "../store/workspaceStore";
+import { WORKER_AGENTS } from "../workerAgents";
+import { BrandIcon } from "./BrandIcon";
+import { computeMenuPosition } from "./menuPosition";
+
+export function WorkerLaunchMenu({ root, compact = false }: { root: string; compact?: boolean }) {
+  const { notifyToast } = useWorkspace();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    setPosition(computeMenuPosition({ kind: "element", el: trigger.current }, menu.current));
+    menu.current?.querySelector("button")?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const outside = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node) && !trigger.current?.contains(e.target as Node)) close();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { close(); trigger.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", outside, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", outside, true);
+    };
+  }, [open]);
+
+  async function launch(agent: typeof WORKER_AGENTS[number]) {
+    setOpen(false);
+    setBusy(true);
+    try {
+      const result = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>("worker.launch", { root, agent: agent.id });
+      if (!result.ok) throw new Error(result.error || "Could not launch worker");
+      notifyToast(`Launched ${agent.label}`);
+    } catch (error) {
+      notifyToast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button ref={trigger} type="button" disabled={busy} aria-label={t("Launch worker")} title={t("Launch worker")}
+      aria-expanded={open} aria-controls={open ? id : undefined}
+      onClick={e => { e.stopPropagation(); setOpen(!open); }}
+      className={`flex items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer ${compact ? "h-5 w-5 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100" : "h-7 w-7"}`}>
+      <Plus size={compact ? 12 : 14} weight="bold" />
+    </button>
+    {open && createPortal(<div ref={menu} id={id} style={position} onClick={e => e.stopPropagation()}
+      className="fixed z-50 w-48 overflow-y-auto rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-xl">
+      {WORKER_AGENTS.map(agent => <button key={agent.id} type="button" onClick={() => void launch(agent)}
+        className="flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.09] focus-visible:bg-white/[0.09] cursor-pointer">
+        <BrandIcon brand={agent.id} size={15} /> {agent.label}
+      </button>)}
+    </div>, document.body)}
+  </>;
+}

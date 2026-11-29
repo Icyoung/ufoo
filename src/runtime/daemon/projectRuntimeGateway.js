@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildProjectId } = require("../projects/projectId");
 const crypto = require("crypto");
 const net = require("net");
 const { getUfooPaths } = require("../../coordination/state/paths");
@@ -43,6 +44,8 @@ function stripRoutingArgs(args = {}) {
   const next = { ...(args || {}) };
   delete next.project_root;
   delete next.projectRoot;
+  delete next.project_id;
+  delete next.subscriber_id;
   delete next.subscriber;
   delete next.agent_handle;
   delete next.agentHandle;
@@ -90,6 +93,9 @@ async function executeProjectRuntimeOperation(
   context = {},
   options = {}
 ) {
+  if (args.project_id && args.project_id !== buildProjectId(projectRoot)) {
+    throw projectRuntimeError("invalid_project", "Project identity mismatch");
+  }
   const name = String(operation || "").trim();
   const handlers = options.controlPlaneHandlers
     || createControlPlaneHandlers(options.controlPlaneService, options);
@@ -103,7 +109,7 @@ async function executeProjectRuntimeOperation(
   }
 
   if (name === "dispatch_message" || name === "ack_bus") {
-    const subscriber = String(args.subscriber || args.source || context.subscriber || "").trim();
+    const subscriber = String(args.subscriber_id || args.subscriber || args.source || context.subscriber || "").trim();
     const bus = resolvedBusForAgentHandle(projectRoot, options);
     assertExternalAgentHandle(bus, subscriber, args, options);
   }
@@ -111,7 +117,7 @@ async function executeProjectRuntimeOperation(
   const tool = assertToolAllowedForCallerTier(name, CALLER_TIERS.WORKER, {
     tool_call_id: context.toolCallId,
   });
-  const subscriber = String(args.subscriber || args.source || context.subscriber || "").trim();
+  const subscriber = String(args.subscriber_id || args.subscriber || args.source || context.subscriber || "").trim();
   const toolArgs = stripRoutingArgs(args);
   if (name === "dispatch_message" && !toolArgs.source && subscriber) {
     toolArgs.source = subscriber;
@@ -415,7 +421,8 @@ class SocketProjectRuntimeGateway {
         type: IPC_REQUEST_TYPES.CONTROL_PLANE_CALL,
         request_id: requestId,
         operation,
-        arguments: args,
+        project_id: buildProjectId(projectRoot),
+        arguments: args.subscriber ? { ...args, subscriber_id: args.subscriber } : args,
         tool_call_id: context.toolCallId,
       })}\n`);
     });

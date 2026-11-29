@@ -13,7 +13,7 @@ const {
 const NicknameManager = require("./nickname");
 const { buildMessageData } = require("./messageMeta");
 const { getUfooPaths } = require("../state/paths");
-const { applyProjectNicknamePrefix } = require("../../runtime/daemon/nicknameScope");
+const { buildProjectId } = require("../../runtime/projects/projectId");
 const { QUEUE_TYPES, normalizeQueueEnvelope } = require("./deliveryQueue");
 const { isInternalAgentMeta } = require("../../runtime/contracts/agentMode");
 const { isWakeMeta } = require("./wakeEndpoint");
@@ -190,6 +190,10 @@ class MessageManager {
    * 解析目标（支持昵称、代理类型、订阅者 ID）
    */
   resolveTarget(target) {
+    if (target && typeof target === "object") {
+      return this.projectRoot && target.project_id === buildProjectId(this.projectRoot)
+        && Object.hasOwn(this.busData.agents || {}, target.subscriber_id) ? [target.subscriber_id] : [];
+    }
     const nicknameManager = new NicknameManager(this.busData);
     const normalizedTarget = normalizeAgentTypeAlias(target);
     const controllerTarget = target === "ufoo-agent";
@@ -224,18 +228,6 @@ class MessageManager {
     const byNickname = nicknameManager.resolveNickname(target);
     if (byNickname) {
       return [byNickname];
-    }
-
-    // 3. Try the project-scoped nickname form. Group prompts intentionally show
-    // short names, while older/runtime metadata may only contain scoped names.
-    if (this.projectRoot) {
-      const scopedTarget = applyProjectNicknamePrefix(this.projectRoot, target);
-      if (scopedTarget && scopedTarget !== target) {
-        const byScopedNickname = nicknameManager.resolveNickname(scopedTarget);
-        if (byScopedNickname) {
-          return [byScopedNickname];
-        }
-      }
     }
 
     // 4. 尝试作为代理类型（匹配所有该类型的订阅者）
@@ -273,14 +265,7 @@ class MessageManager {
     if (meta && normalizedTarget === normalizeAgentTypeAlias(meta.agent_type)) return true;
 
     // 昵称匹配
-    if (meta) {
-      const candidates = [target];
-      if (this.projectRoot) {
-        const scopedTarget = applyProjectNicknamePrefix(this.projectRoot, target);
-        if (scopedTarget && scopedTarget !== target) candidates.push(scopedTarget);
-      }
-      if (candidates.includes(meta.nickname) || candidates.includes(meta.scoped_nickname)) return true;
-    }
+    if (meta?.nickname === target) return true;
 
     // 通配符
     if (target === "*") return true;
@@ -327,9 +312,7 @@ class MessageManager {
       if (!member || typeof member !== "object") return false;
       return member.subscriber_id === target
         || member.bootstrapped_subscriber_id === target
-        || member.nickname === target
-        || member.scoped_nickname === target
-        || member.runtime_nickname === target;
+        || member.nickname === target;
     }) || null;
   }
 
@@ -348,8 +331,6 @@ class MessageManager {
       if (!publisherMember) continue;
 
       const publisherNickname = publisherMember.nickname
-        || publisherMember.scoped_nickname
-        || publisherMember.runtime_nickname
         || publisher;
       for (const targetSubscriber of resolvedTargets) {
         const targetMember = this.findGroupMember(runtime, targetSubscriber);
@@ -359,16 +340,12 @@ class MessageManager {
           ? targetMember.accept_from.filter((item) => typeof item === "string" && item.trim())
           : [];
         const allowed = acceptFrom.includes(publisherNickname)
-          || acceptFrom.includes(publisherMember.scoped_nickname)
-          || acceptFrom.includes(publisherMember.runtime_nickname)
           || acceptFrom.includes(publisher);
 
         if (allowed) continue;
 
         const groupId = runtime.group_id || "unknown-group";
         const targetNickname = targetMember.nickname
-          || targetMember.scoped_nickname
-          || targetMember.runtime_nickname
           || targetSubscriber;
         const key = `${groupId}:${publisherNickname}:${targetNickname}`;
         if (seen.has(key)) continue;
@@ -443,10 +420,12 @@ class MessageManager {
     const event = {
       seq,
       timestamp,
+      project_id: this.projectRoot ? buildProjectId(this.projectRoot) : null,
+      subscriber_ids: targets,
       type: "message/targeted",
       event: "message",
       publisher,
-      target,
+      target: targets.length === 1 && target !== "*" ? targets[0] : target,
       data,
     };
     const queueEvent = normalizeQueueEnvelope(event, {
@@ -472,7 +451,7 @@ class MessageManager {
             ack: { policy: "on_consume" },
           })
           : queueEvent;
-        await this.queueManager.appendPending(targetSubscriber, queued);
+        await this.queueManager.appendPending(targetSubscriber, { ...queued, subscriber_id: targetSubscriber });
       }
     }
 
@@ -503,10 +482,12 @@ class MessageManager {
     const event = {
       seq,
       timestamp,
+      project_id: this.projectRoot ? buildProjectId(this.projectRoot) : null,
+      subscriber_ids: targets,
       type,
       event: eventName,
       publisher,
-      target,
+      target: targets.length === 1 && target !== "*" ? targets[0] : target,
       data,
     };
     const queueEvent = normalizeQueueEnvelope(event);
@@ -517,7 +498,7 @@ class MessageManager {
     for (const targetSubscriber of targets) {
       const offset = await this.queueManager.getOffset(targetSubscriber);
       if (seq > offset) {
-        await this.queueManager.appendPending(targetSubscriber, queueEvent);
+        await this.queueManager.appendPending(targetSubscriber, { ...queueEvent, subscriber_id: targetSubscriber });
       }
     }
 
@@ -581,8 +562,8 @@ class MessageManager {
 
         // 检查是否针对此订阅者
         if (
-          this.targetMatches(event.target, subscriber) ||
-          event.target === "*"
+          Array.isArray(event.subscriber_ids) ? event.subscriber_ids.includes(subscriber)
+            : this.targetMatches(event.target, subscriber)
         ) {
           consumed.push(event);
           offset = Math.max(offset, event.seq);
@@ -608,7 +589,7 @@ class MessageManager {
       .map((id) => [id, subscribers[id]])
       .filter(([, meta]) => meta && meta.status === "active")
       .map(([id, meta]) => {
-        const nickname = meta.nickname || meta.scoped_nickname;
+        const nickname = meta.nickname;
         return {
           id,
           ...(nickname ? { nickname } : {}),

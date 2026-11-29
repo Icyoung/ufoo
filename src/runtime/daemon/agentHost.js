@@ -110,7 +110,7 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
   const management = createAgentManagementService({ store: control,
     resolveTarget(target) {
       const matches = readBusSummaryHandler({ projectRoot: root }).active_agents.filter((agent) => agent.id !== "ufoo-agent"
-        && [agent.id, agent.nickname, agent.scoped_nickname, agent.display_nickname].includes(target));
+        && [agent.id, agent.nickname, agent.display_nickname].includes(target));
       return matches.length === 1 ? matches[0].id : "";
     },
     launch: async (args) => {

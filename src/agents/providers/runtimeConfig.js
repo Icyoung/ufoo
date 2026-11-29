@@ -59,15 +59,15 @@ function resolveTransport({ provider = "", baseUrl = "" } = {}) {
 
 function resolveRuntimeConfig({ workspaceRoot = process.cwd(), provider = "", model = "", useCodingConfig = true } = {}) {
   const config = loadConfig(workspaceRoot);
-  const configuredProvider = normalizeProvider((useCodingConfig ? config.ucodeProvider : "") || config.agentProvider || "");
-  const selectedProvider = normalizeProvider(
-    provider
-      || (useCodingConfig ? process.env.UFOO_UCODE_PROVIDER : "")
-      || configuredProvider
-      || "openai"
-  ) || "openai";
-  const custom = selectedProvider === "openai" && config.agentProvider === "custom"
+  const configuredProvider = (useCodingConfig ? config.ucodeProvider : "") || config.agentProvider;
+  const requestedProvider = provider
+    || (useCodingConfig ? process.env.UFOO_UCODE_PROVIDER : "")
+    || configuredProvider
+    || "openai";
+  const selectedProvider = normalizeProvider(requestedProvider);
+  const inheritsCustomGateway = selectedProvider === "openai" && config.agentProvider === "custom"
     && (!useCodingConfig || !(config.ucodeProvider || process.env.UFOO_UCODE_PROVIDER));
+  const custom = String(requestedProvider).trim().toLowerCase() === "custom" || inheritsCustomGateway;
   const useCodingGateway = useCodingConfig && (selectedProvider !== "agy" || normalizeProvider(config.ucodeProvider) === "agy");
   const modelProviderMatches = sameModelProvider((useCodingConfig ? config.ucodeProvider : "") || config.agentProvider, selectedProvider);
   function modelSetting(codingModel, agentModel) {

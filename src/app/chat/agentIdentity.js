@@ -34,7 +34,7 @@ function resolveActiveAgentId(label, activeAgents = [], activeAgentMeta = new Ma
     lookupNickname: (nickname) => {
       for (const [id, meta] of metaMap.entries()) {
         if (!meta) continue;
-        if (meta.nickname === nickname || meta.scoped_nickname === nickname || meta.display_nickname === nickname) {
+        if (meta.nickname === nickname || meta.display_nickname === nickname) {
           return id;
         }
       }

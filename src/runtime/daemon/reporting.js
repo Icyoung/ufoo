@@ -17,7 +17,7 @@ function resolveAgentDisplayName(projectRoot, agentId) {
     const busPath = getUfooPaths(projectRoot).agentsFile;
     const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
     const meta = bus && bus.agents ? bus.agents[agentId] : null;
-    if (meta) return resolveDisplayNickname(projectRoot, meta) || agentId;
+    if (meta) return resolveDisplayNickname(meta) || agentId;
   } catch {
     // ignore
   }

@@ -163,7 +163,6 @@ function extractTemplateGroupEdges(runtime = {}) {
     if (!subId) continue;
     bySubscriber.set(subId, m);
     if (m.nickname) byNickname.set(asTrimmedString(m.nickname), subId);
-    if (m.scoped_nickname) byNickname.set(asTrimmedString(m.scoped_nickname), subId);
     if (m.template_agent_id) byAgentId.set(asTrimmedString(m.template_agent_id), subId);
   }
 
@@ -293,7 +292,6 @@ function buildAdhocMembers(memberIds, edges, agentsMap) {
       index,
       template_agent_id: id,
       nickname: label,
-      scoped_nickname: label,
       type: asTrimmedString(meta.agent_type || meta.type || id.split(":")[0] || "worker"),
       role: "ad-hoc workflow member",
       status: isMetaActive(meta) ? "active" : "stopped",

@@ -63,6 +63,8 @@ const COMMAND_NAMES = Object.freeze([
   "multi.expand",
   "project.add",
   "project.archive",
+  "project.pin",
+  "project.delete",
   "session.archive",
   "session.unarchive",
   "session.rename",

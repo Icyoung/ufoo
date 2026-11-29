@@ -55,11 +55,11 @@ describe("thinkingLevels", () => {
   test("suggestThinkingLevels marks current", () => {
     const rows = suggestThinkingLevels({ current: "high" });
     expect(rows.find((row) => row.id === "high").desc).toContain("current");
-    expect(rows.map(row => row.id)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
+    expect(rows.map(row => row.id)).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
   });
 
-  test("persisted named efforts retain xhigh and max", () => {
-    for (const level of ["xhigh", "max"]) {
+  test("persisted named efforts retain minimal, xhigh, max, and ultra", () => {
+    for (const level of ["minimal", "xhigh", "max", "ultra"]) {
       const env = {};
       applyThinkingLevelToEnv(level, env);
       expect(resolveThinkingFromEnvAndConfig({ env })).toMatchObject({

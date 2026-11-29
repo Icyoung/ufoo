@@ -1,3 +1,4 @@
+import { t } from "../appearance";
 import React, { useCallback, useEffect, useState } from "react";
 import { ArrowsClockwise, X } from "@phosphor-icons/react";
 import { useWorkspace } from "../store/workspaceStore";
@@ -14,23 +15,23 @@ const STEPS = [
 function StatusBadge({ engine }: { engine: OnboardingEngineStatus }) {
   if (engine.status === "ready") {
     return (
-      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-ui-emerald-300">
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-        <span>Ready</span>
+        <span>{t("Ready")}</span>
       </span>
     );
   }
   if (engine.status === "needs_auth") {
     return (
-      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-ui-amber-300">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
-        <span>Needs Login</span>
+        <span>{t("Needs Login")}</span>
       </span>
     );
   }
   return (
     <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded-md bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-500">
-      Not installed
+      {t("Not installed")}
     </span>
   );
 }
@@ -182,22 +183,22 @@ export function OnboardingWizard() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-6">
-      <div className="flex max-h-[86vh] w-full max-w-[660px] flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#101013] shadow-2xl">
+      <div className="flex max-h-[86vh] w-full max-w-[660px] flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-panel shadow-2xl">
         {/* Top Header */}
         <header className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-zinc-950/70 px-6 py-4">
           <div>
             <h2 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-              Setup Ufoo
+              {t("Setup Ufoo")}
             </h2>
             <p className="mt-0.5 text-[11.5px] text-zinc-500">
-              Local-first multi-agent workspace · SDK, ACP & MCP
+              {t("Local-first multi-agent workspace · SDK, ACP & MCP")}
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => void handleSkip()}
-            aria-label="Close setup"
+            aria-label={t("Close setup")}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100 transition-colors cursor-pointer"
           >
             <X size={15} />
@@ -225,7 +226,7 @@ export function OnboardingWizard() {
                   <span className="font-mono text-[11px] text-zinc-400">
                     {done ? "✓" : `0${s.id}`}
                   </span>
-                  <span>{s.title}</span>
+                  <span>{t(s.title)}</span>
                 </button>
                 {idx < STEPS.length - 1 && <div className="h-px flex-1 bg-white/[0.07]" />}
               </React.Fragment>
@@ -240,10 +241,10 @@ export function OnboardingWizard() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                    Local Coding Engines
+                    {t("Local Coding Engines")}
                   </h3>
                   <p className="text-[12px] text-zinc-500 mt-0.5">
-                    Reuses your local Claude Code, Codex, and ACP credentials directly.
+                    {t("Reuses your local Claude Code, Codex, and ACP credentials directly.")}
                   </p>
                 </div>
                 <button
@@ -259,7 +260,7 @@ export function OnboardingWizard() {
 
               <div className="space-y-2">
                 <div className="text-[11px] font-medium text-zinc-500">
-                  Primary Orchestrator & SDK Workers
+                  {t("Primary Orchestrator & SDK Workers")}
                 </div>
                 <div className="space-y-2">
                   {(probe?.primary_engines || []).map((eng) => {
@@ -291,7 +292,7 @@ export function OnboardingWizard() {
                               <StatusBadge engine={eng} />
                               {isSelected && (
                                 <span className="shrink-0 whitespace-nowrap rounded bg-white/[0.08] px-1.5 py-0.2 text-[10px] text-zinc-300">
-                                  Default
+                                  {t("Default")}
                                 </span>
                               )}
                             </div>
@@ -304,9 +305,9 @@ export function OnboardingWizard() {
                             <button
                               type="button"
                               onClick={() => void handleOpenLogin(eng.id)}
-                              className="rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 py-1 text-[11.5px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                              className="rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 py-1 text-[11.5px] font-medium text-ui-amber-200 hover:bg-amber-500/25 cursor-pointer"
                             >
-                              Sign in
+                              {t("Sign in")}
                             </button>
                           )}
                           {eng.status === "not_installed" && eng.installHint && (
@@ -316,7 +317,7 @@ export function OnboardingWizard() {
                               title={`Copy: ${eng.installHint}`}
                               className="rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.09] cursor-pointer"
                             >
-                              Copy install
+                              {t("Copy install")}
                             </button>
                           )}
                         </div>
@@ -328,7 +329,7 @@ export function OnboardingWizard() {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                  <span className="font-medium">ACP Extensions ({detectedAcp.length} detected)</span>
+                  <span className="font-medium">{t("ACP Extensions (")}{detectedAcp.length} {t("detected)")}</span>
                   <span>Kimi · Grok · Gemini · OpenCode · Goose</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -353,8 +354,8 @@ export function OnboardingWizard() {
               </div>
 
               {readyPrimaryCount === 0 && !probing && (
-                <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-[12px] text-amber-200">
-                  No signed-in primary engine detected yet. Sign in above and re-scan, or configure a Custom Gateway in Settings later.
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-[12px] text-ui-amber-200">
+                  {t("No signed-in primary engine detected yet. Sign in above and re-scan, or configure a Custom Gateway in Settings later.")}
                 </div>
               )}
             </>
@@ -364,10 +365,10 @@ export function OnboardingWizard() {
             <>
               <div>
                 <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                  CLI Handoff & MCP Cooperation
+                  {t("CLI Handoff & MCP Cooperation")}
                 </h3>
                 <p className="text-[12px] text-zinc-500 mt-0.5">
-                  Optional integrations for terminal handoff and external native CLI collaboration.
+                  {t("Optional integrations for terminal handoff and external native CLI collaboration.")}
                 </p>
               </div>
 
@@ -376,19 +377,18 @@ export function OnboardingWizard() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-[13px] font-medium text-zinc-100">
-                        CLI Shims (`ufoo` & `ucode`)
+                        {t("CLI Shims (`ufoo` & `ucode`)")}
                       </span>
                       {probe?.cli.installed && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-emerald-300">
-                          Installed
+                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-ui-emerald-300">
+                          {t("Installed")}
                         </span>
                       )}
                     </div>
                     <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      Link <code className="text-zinc-300">ufoo</code> and{" "}
-                      <code className="text-zinc-300">ucode</code> into{" "}
-                      <code className="text-zinc-300">~/.ufoo/bin</code> using the bundled Node runtime.
-                    </p>
+                      {t("Link")} <code className="text-zinc-300">ufoo</code> {t("and")}{" "}
+                      <code className="text-zinc-300">ucode</code> {t("into")}{" "}
+                      <code className="text-zinc-300">~/.ufoo/bin</code> {t("using the bundled Node runtime.")} </p>
                   </div>
                   <button
                     type="button"
@@ -405,22 +405,21 @@ export function OnboardingWizard() {
                     <div className="flex items-center gap-2">
                       <BrandIcon brand="codex" size={14} />
                       <span className="text-[13px] font-medium text-zinc-100">
-                        External CLI MCP Cooperation (Codex)
+                        {t("External CLI MCP Cooperation (Codex)")}
                       </span>
                       {probe?.mcp.codex_configured && !probe?.mcp.codex_needs_update && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-emerald-300">
-                          Synced
+                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-ui-emerald-300">
+                          {t("Synced")}
                         </span>
                       )}
                       {probe?.mcp.codex_needs_update && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/12 px-2 py-0.5 text-[10.5px] text-amber-300">
-                          Update available
+                        <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/12 px-2 py-0.5 text-[10.5px] text-ui-amber-300">
+                          {t("Update available")}
                         </span>
                       )}
                     </div>
                     <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      Let native <code className="text-zinc-300">codex</code> share Decisions, Memory, and Event Bus directly over MCP.
-                    </p>
+                      {t("Let native")} <code className="text-zinc-300">codex</code> {t("share Decisions, Memory, and Event Bus directly over MCP.")} </p>
                   </div>
                   <button
                     type="button"
@@ -442,14 +441,14 @@ export function OnboardingWizard() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-[13px] font-medium text-zinc-100">
-                        ufoo Browser (Optional)
+                        {t("ufoo Browser (Optional)")}
                       </span>
                       <span className="shrink-0 whitespace-nowrap rounded-md bg-white/[0.05] px-2 py-0.5 font-mono text-[10.5px] text-zinc-400">
                         {probe?.browser.state || "not_installed"}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      Automate your logged-in Chrome tabs via <code className="text-zinc-300">ufoo browser install</code>.
+                      {t("Automate your logged-in Chrome tabs via")} <code className="text-zinc-300">ufoo browser install</code>.
                     </p>
                   </div>
                   <button
@@ -457,7 +456,7 @@ export function OnboardingWizard() {
                     onClick={() => void handleCopy("ufoo browser install")}
                     className="shrink-0 rounded-lg border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-[11.5px] text-zinc-300 hover:bg-white/[0.09] cursor-pointer"
                   >
-                    Copy cmd
+                    {t("Copy cmd")}
                   </button>
                 </div>
               </div>
@@ -468,10 +467,10 @@ export function OnboardingWizard() {
             <>
               <div>
                 <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                  Open a Workspace
+                  {t("Open a Workspace")}
                 </h3>
                 <p className="text-[12px] text-zinc-500 mt-0.5">
-                  Choose a local Git repository folder or select an existing workspace below.
+                  {t("Choose a local Git repository folder or select an existing workspace below.")}
                 </p>
               </div>
 
@@ -481,19 +480,19 @@ export function OnboardingWizard() {
                 className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.15] bg-white/[0.02] px-6 py-7 text-center hover:border-white/[0.3] hover:bg-white/[0.04] transition-colors cursor-pointer"
               >
                 <div className="text-[13px] font-medium text-zinc-100 font-mono">
-                  {selectedFolder || "Choose Repository Folder…"}
+                  {selectedFolder || t("Choose Repository Folder…")}
                 </div>
                 <div className="text-[11.5px] text-zinc-500">
                   {selectedFolder
-                    ? "Click to pick a different folder"
-                    : "Lightweight .ufoo/ metadata is initialized automatically."}
+                    ? t("Click to pick a different folder")
+                    : t("Lightweight .ufoo/ metadata is initialized automatically.")}
                 </div>
               </button>
 
               {state.projects.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[11px] font-medium text-zinc-500">
-                    Existing Workspaces ({state.projects.length})
+                    {t("Existing Workspaces (")}{state.projects.length})
                   </div>
                   <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto">
                     {state.projects.slice(0, 8).map((proj) => {
@@ -505,7 +504,7 @@ export function OnboardingWizard() {
                           onClick={() => setSelectedFolder(proj.root)}
                           className={`rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                             picked
-                              ? "border-blue-400/50 bg-blue-500/15 text-white"
+                              ? "border-blue-400/50 bg-blue-500/15 text-[#fff]"
                               : "border-white/[0.07] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05]"
                           }`}
                         >
@@ -532,11 +531,11 @@ export function OnboardingWizard() {
                 onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
                 className="rounded-lg px-3 py-1.5 text-[12.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
               >
-                Back
+                {t("Back")}
               </button>
             ) : (
               <span className="text-[11.5px] text-zinc-500">
-                Available anytime in Settings
+                {t("Available anytime in Settings")}
               </span>
             )}
           </div>
@@ -547,22 +546,22 @@ export function OnboardingWizard() {
               onClick={() => void handleSkip()}
               className="rounded-lg px-3 py-1.5 text-[12.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 cursor-pointer"
             >
-              Skip
+              {t("Skip")}
             </button>
             {step < 3 ? (
               <button
                 type="button"
                 onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-500 transition-colors cursor-pointer"
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 transition-colors cursor-pointer"
               >
-                Continue
+                {t("Continue")}
               </button>
             ) : (
               <button
                 type="button"
                 disabled={busyAction === "finish"}
                 onClick={() => void handleFinish()}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 {busyAction === "finish" ? "Opening…" : "Start Coding"}
               </button>

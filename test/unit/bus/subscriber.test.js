@@ -84,7 +84,7 @@ describe('SubscriberManager', () => {
 
       expect(result.nickname).toBe('my-agent');
       expect(busData.agents['codex:xyz789'].nickname).toBe('my-agent');
-      expect(busData.agents['codex:xyz789'].scoped_nickname).toBe('neptune-my-agent');
+      expect(busData.agents['codex:xyz789'].scoped_nickname).toBeUndefined();
     });
 
     it('should throw error for duplicate nickname', async () => {
@@ -210,7 +210,7 @@ describe('SubscriberManager', () => {
       expect(result.nickname).toBe('codex-1');
       expect(busData.agents['claude-code:old']).toBeUndefined();
       expect(busData.agents['codex:newcodex'].nickname).toBe('codex-1');
-      expect(busData.agents['codex:newcodex'].scoped_nickname).toBe('codex-1');
+      expect(busData.agents['codex:newcodex'].scoped_nickname).toBeUndefined();
     });
 
     it('should still inherit nickname when replacing the same agent type on the same tty', async () => {
@@ -235,7 +235,6 @@ describe('SubscriberManager', () => {
       busData.agents['ucode:old'] = {
         agent_type: 'ucode',
         nickname: 'grok-1',
-        scoped_nickname: 'grok-1',
         status: 'active',
         tty: '/dev/ttys779',
       };
@@ -248,14 +247,13 @@ describe('SubscriberManager', () => {
       expect(result.nickname).toBe('ucode-1');
       expect(busData.agents['ucode:old']).toBeUndefined();
       expect(busData.agents['ucode:newucode'].nickname).toBe('ucode-1');
-      expect(busData.agents['ucode:newucode'].scoped_nickname).toBe('ucode-1');
+      expect(busData.agents['ucode:newucode'].scoped_nickname).toBeUndefined();
     });
 
     it('should replace a mismatched auto nickname when rejoining the same subscriber', async () => {
       busData.agents['ucode:sameucode'] = {
         agent_type: 'ucode',
         nickname: 'grok-1',
-        scoped_nickname: 'grok-1',
         status: 'inactive',
         tty: '/dev/ttys780',
       };
@@ -267,7 +265,7 @@ describe('SubscriberManager', () => {
       expect(result.subscriber).toBe('ucode:sameucode');
       expect(result.nickname).toBe('ucode-1');
       expect(busData.agents['ucode:sameucode'].nickname).toBe('ucode-1');
-      expect(busData.agents['ucode:sameucode'].scoped_nickname).toBe('ucode-1');
+      expect(busData.agents['ucode:sameucode'].scoped_nickname).toBeUndefined();
     });
   });
 
@@ -364,7 +362,7 @@ describe('SubscriberManager', () => {
       expect(result.oldNickname).toBe('old-name');
       expect(result.newNickname).toBe('new-name');
       expect(busData.agents['claude-code:abc123'].nickname).toBe('new-name');
-      expect(busData.agents['claude-code:abc123'].scoped_nickname).toBe('neptune-new-name');
+      expect(busData.agents['claude-code:abc123'].scoped_nickname).toBeUndefined();
     });
 
     it('should throw error for non-existent subscriber', async () => {

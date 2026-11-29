@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildProjectId } = require("../projects/projectId");
 const fs = require("fs");
 
 const {
@@ -65,9 +66,11 @@ function resolveDaemonEndpoint(projectRoot, options = {}) {
 
 function routeDaemonRequest(endpoint, request = {}) {
   if (!endpoint || !endpoint.routeProjectRoot) return { ...request };
+  const root = request.project_root || request.projectRoot || endpoint.routeProjectRoot;
   return {
     ...request,
-    project_root: request.project_root || request.projectRoot || endpoint.routeProjectRoot,
+    project_id: request.project_id || buildProjectId(root),
+    project_root: root,
   };
 }
 

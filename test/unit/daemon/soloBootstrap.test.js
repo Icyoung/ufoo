@@ -12,7 +12,6 @@ jest.mock("../../../src/code/launcher/ucodeBootstrap", () => ({
 const EventBus = require("../../../src/coordination/bus");
 const { prepareUcodeBootstrap } = require("../../../src/code/launcher/ucodeBootstrap");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
-const { buildProjectNicknamePrefix } = require("../../../src/runtime/daemon/nicknameScope");
 const {
   resolveSoloPromptProfile,
   buildSoloBootstrap,
@@ -27,11 +26,9 @@ const {
 
 describe("daemon soloBootstrap", () => {
   let projectRoot;
-  let runtimeNick;
 
   beforeEach(() => {
     projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-solo-bootstrap-"));
-    runtimeNick = (nickname) => `${buildProjectNicknamePrefix(projectRoot)}-${nickname}`;
     const paths = getUfooPaths(projectRoot);
     fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
     fs.writeFileSync(paths.agentsFile, JSON.stringify({
@@ -116,14 +113,14 @@ describe("daemon soloBootstrap", () => {
     expect(resolved.subscriberId).toBe("codex:test");
   });
 
-  test("resolves existing agent by raw nickname when runtime nickname is project-prefixed", () => {
+  test("resolves existing agent by its local nickname", () => {
     fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
       schema_version: 1,
       created_at: new Date().toISOString(),
       agents: {
         "codex:test": {
           agent_type: "codex",
-          nickname: runtimeNick("designer"),
+          nickname: "designer",
           status: "active",
           activity_state: "ready",
           last_seen: new Date().toISOString(),
@@ -182,7 +179,7 @@ describe("daemon soloBootstrap", () => {
       agents: {
         "codex:test": {
           agent_type: "codex",
-          nickname: runtimeNick("designer"),
+          nickname: "designer",
           status: "active",
           activity_state: "ready",
           last_seen: new Date().toISOString(),
@@ -198,7 +195,7 @@ describe("daemon soloBootstrap", () => {
       members: [
         {
           nickname: "designer",
-          runtime_nickname: runtimeNick("designer"),
+
           subscriber_id: "codex:test",
           status: "active",
         },
@@ -209,7 +206,7 @@ describe("daemon soloBootstrap", () => {
     expect(owner.group_id).toBe("grp-runtime-nick");
   });
 
-  test("detects active group ownership when runtime stores scoped_nickname", () => {
+  test("detects active group ownership from the member subscriber ID", () => {
     fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
       schema_version: 1,
       created_at: new Date().toISOString(),
@@ -217,7 +214,7 @@ describe("daemon soloBootstrap", () => {
         "codex:test": {
           agent_type: "codex",
           nickname: "designer",
-          scoped_nickname: runtimeNick("designer"),
+
           status: "active",
           activity_state: "ready",
           last_seen: new Date().toISOString(),
@@ -233,7 +230,7 @@ describe("daemon soloBootstrap", () => {
       members: [
         {
           nickname: "designer",
-          scoped_nickname: runtimeNick("designer"),
+
           subscriber_id: "codex:test",
           status: "active",
         },
