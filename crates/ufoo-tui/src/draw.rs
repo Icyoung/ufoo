@@ -328,7 +328,9 @@ fn build_scrollback_lines(state: &AppState, width: usize) -> Vec<Line<'static>> 
 
 fn draw_completions(frame: &mut Frame, area: Rect, state: &mut AppState) {
     let block = Block::default().title("completions").borders(Borders::ALL);
-    let visible_rows = block.inner(area).height as usize;
+    let inner_height = block.inner(area).height as usize;
+    let grouped = inner_height > 1 && state.completions.iter().any(|item| !item.category.is_empty());
+    let visible_rows = inner_height.saturating_sub(usize::from(grouped));
     if visible_rows == 0 || state.completions.is_empty() {
         state.completion_scroll = 0;
         frame.render_widget(block, area);
@@ -343,7 +345,7 @@ fn draw_completions(frame: &mut Frame, area: Rect, state: &mut AppState) {
         scroll = state.completion_index + 1 - visible_rows;
     }
     state.completion_scroll = scroll;
-    let lines: Vec<Line> = state
+    let mut lines: Vec<Line> = state
         .completions
         .iter()
         .enumerate()
@@ -365,6 +367,12 @@ fn draw_completions(frame: &mut Frame, area: Rect, state: &mut AppState) {
             Line::from(Span::styled(format!("{mark}{}{desc}", item.label), style))
         })
         .collect();
+    if grouped {
+        if let Some((offset, item)) = state.completions.iter().skip(scroll).take(visible_rows)
+            .enumerate().find(|(_, item)| !item.category.is_empty()) {
+            lines.insert(offset, Line::styled(item.category.as_str(), Style::default().fg(Color::Cyan)));
+        }
+    }
     let paragraph = Paragraph::new(lines).block(block);
     frame.render_widget(paragraph, area);
 }
@@ -1029,6 +1037,8 @@ mod tests {
                 replace: format!("/cmd-{index:02} "),
                 description: String::new(),
                 has_children: false,
+            fill_only: false,
+            category: String::new(),
             })
             .collect();
         state

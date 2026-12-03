@@ -21,6 +21,7 @@ import {
   RocketLaunch,
   SlidersHorizontal,
   Sparkle,
+  Storefront,
   Terminal,
   UserCircle,
   UsersThree,
@@ -29,7 +30,7 @@ import type { CompletionItem, WorkerSummary } from "../types";
 import { BrandIcon } from "./BrandIcon";
 import { DotGridLoader } from "./DotGridLoader";
 
-export type CommandCategory = "Agents & Workflows" | "Session & View" | "Workspace & Tools";
+export type CommandCategory = "Skills" | "Agents & Workflows" | "Session & View" | "Workspace & Tools";
 export type MenuActionKind = "drill" | "execute" | "fill" | "mention";
 
 type IconKey =
@@ -48,6 +49,7 @@ type IconKey =
   | "clock"
   | "tasks"
   | "skills"
+  | "market"
   | "pulse"
   | "doctor"
   | "settings"
@@ -573,13 +575,27 @@ const COMMAND_DEFS: CommandDef[] = [
   },
   {
     cmd: "/skills",
-    title: "Skills & Presets",
-    description: "Browse or install built-in ufoo skills and workflows",
-    category: "Workspace & Tools",
+    title: "Skills",
+    description: "Browse and manage installed skills",
+    category: "Skills",
     icon: "skills",
-    action: "drill",
-    keywords: ["plugin", "workflow", "install", "builtin"],
+    action: "execute",
+    keywords: ["plugin", "workflow", "install", "builtin", "market", "skills.sh"],
     children: [
+      {
+        key: "market",
+        title: "Skills Market",
+        description: "Browse and install skills from skills.sh",
+        action: "execute",
+        icon: "market",
+      },
+      {
+        key: "refresh",
+        title: "Refresh Skills",
+        description: "Rescan project skills",
+        action: "execute",
+        icon: "skills",
+      },
       {
         key: "list",
         title: "Browse Built-in Skills",
@@ -919,6 +935,8 @@ function renderItemIcon(item: Pick<ComposerMenuItem, "icon" | "brand" | "brandCo
       return <ListChecks {...props} />;
     case "skills":
       return <Sparkle {...props} />;
+    case "market":
+      return <Storefront {...props} />;
     case "pulse":
       return <Pulse {...props} />;
     case "doctor":
@@ -1027,17 +1045,60 @@ export function resolveComposerMenu({
         });
       }
 
-      const items: ComposerMenuItem[] = matched.map((def) => ({
+      const staticItems: ComposerMenuItem[] = matched.map((def) => ({
         id: def.cmd,
         title: t(def.title),
         description: t(def.description),
         command: def.cmd,
         replace: def.action === "execute" ? def.cmd : `${def.cmd} `,
-        category: query ? undefined : def.category,
+        category: query && def.category !== "Skills" ? undefined : def.category,
         action: def.action,
         argsHint: def.argsHint,
         icon: def.icon,
       }));
+      const skillItems: ComposerMenuItem[] = scope !== "controller" && backendCompletionsText === input
+        ? backendCompletions.filter((item) => item.kind === "skill").map((item) => {
+          const cleanName = item.skillName || String(item.label || "").replace(/^\//, "");
+          const scopeBadge = item.scope === "repo"
+            ? t("Project")
+            : item.scope === "user"
+            ? t("Global")
+            : item.scope === "system"
+            ? t("System")
+            : item.scope === "builtin"
+            ? t("Built-in")
+            : undefined;
+          return {
+            id: item.path || item.replace || "",
+            title: cleanName || item.label || "",
+            description: item.shortDescription || item.description || "",
+            command: item.label || (cleanName ? `/${cleanName}` : ""),
+            replace: item.cleanReplace || item.replace || "",
+            metaBadge: scopeBadge,
+            category: "Skills",
+            action: "fill",
+            icon: "skills",
+          };
+        }) : [];
+      const skillCommands = staticItems.filter((item) => item.category === "Skills");
+      if (!query) skillCommands.push({
+        id: "/skills market",
+        title: t("Skills Market"),
+        description: t("Browse and install skills from skills.sh"),
+        command: "/skills market",
+        replace: "/skills market ",
+        category: "Skills",
+        action: "execute",
+        icon: "market",
+      });
+      const skills = [...skillItems, ...skillCommands];
+      const items = query
+        ? [...skills, ...staticItems.filter((item) => item.category !== "Skills")]
+        : [
+          ...staticItems.filter((item) => item.category === "Agents & Workflows" || item.category === "Session & View"),
+          ...skills,
+          ...staticItems.filter((item) => item.category === "Workspace & Tools"),
+        ];
 
       return {
         mode: items.length > 0 ? "commands" : "none",

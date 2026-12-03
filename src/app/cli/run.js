@@ -1115,7 +1115,39 @@ async function runCli(argv) {
       initCommand.option("--modules <list>", "Deprecated alias for --targets");
     }
 
-    const skills = program.command("skills").description("Manage skills templates");
+    const skills = program.command("skills").description("Discover, use, and install agent skills");
+    for (const [command, argument, description] of [
+      ["market", "[query...]", "Browse the skills.sh Hot leaderboard or search by keyword"],
+      ["preview", "<owner/repo@skill>", "Preview a single market skill"],
+      ["add", "<token>", "Confirm a skill preview and install it locally"],
+    ]) {
+      skills.command(command).description(description).argument(argument)
+        .option("--project <dir>", "Project directory")
+        .action(async (value, opts) => {
+          const { resolveSkillProject } = require("../../code/skills/catalog");
+          const { runMarketCommand } = require("../../code/skills/market");
+          try {
+            const output = await runMarketCommand(resolveSkillProject(opts.project || process.cwd()),
+              command, Array.isArray(value) ? value.join(" ") : value);
+            console.log(output.replace(/\/skills (market|preview|add)\b/g, "ufoo skills $1"));
+          } catch (error) {
+            console.error(error.message);
+            process.exitCode = 1;
+          }
+        });
+    }
+    skills
+      .command("scan")
+      .description("Scan the active project's skill catalog")
+      .option("--project <dir>", "Project directory")
+      .option("--json", "Output as JSON")
+      .action((opts) => {
+        const { resolveSkillProject, readSkillCatalog } = require("../../code/skills/catalog");
+        const { formatSkillsList } = require("../../code/skills");
+        const root = resolveSkillProject(opts.project || process.cwd());
+        const catalog = readSkillCatalog(root, { fresh: true });
+        console.log(opts.json ? JSON.stringify(catalog, null, 2) : formatSkillsList(catalog));
+      });
     skills
       .command("list")
       .description("List available skills")

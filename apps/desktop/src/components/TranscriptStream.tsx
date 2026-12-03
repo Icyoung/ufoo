@@ -1,11 +1,12 @@
 import { t } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CaretDown, CaretRight, CaretUp, Copy, Eraser, FileText, Image as ImageIcon } from "@phosphor-icons/react";
+import { CaretDown, CaretRight, CaretUp, Copy, Eraser, FileText, Image as ImageIcon, Sparkle } from "@phosphor-icons/react";
 import type { PendingInteraction, PlanItem, PlanItemStatus, SessionChangedFile, TranscriptEntry } from "../types";
 import { BrandIcon } from "./BrandIcon";
 import { DotGridLoader } from "./DotGridLoader";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { extractSkillTags } from "./skillMarkup";
 
 const ufooWatermarkSrc = new URL("../assets/ufoo-watermark.png", import.meta.url).href;
 
@@ -1409,6 +1410,7 @@ export function TranscriptStream({
                     }
                   }
 
+                  const { skills: parsedSkills, text: displayTextWithoutSkills } = extractSkillTags(displayUserBody);
                   const directTargetBrand = directTargetLabel
                     ? resolveSpeakerBrand(directTargetLabel, directTargetType)
                     : "";
@@ -1426,9 +1428,27 @@ export function TranscriptStream({
                         </div>
                       )}
                       <div className="max-w-[85%] rounded-2xl rounded-br-md border border-white/[0.08] bg-zinc-800/85 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] selectable-text">
-                        {displayUserBody && <div className="whitespace-pre-wrap">{displayUserBody}</div>}
+                        {parsedSkills.length > 0 && (
+                          <div className={`flex flex-wrap items-center gap-1.5 ${displayTextWithoutSkills ? "mb-2" : ""}`}>
+                            {parsedSkills.map((skill) => (
+                              <button
+                                key={skill.path || skill.name}
+                                type="button"
+                                onClick={() => skill.path && onOpenFile?.(skill.path)}
+                                title={skill.path ? `${t("Open SKILL.md")}: ${skill.path}` : skill.name}
+                                className="group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-white/[0.11] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200 hover:border-white/[0.22] hover:bg-white/[0.11] hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Sparkle size={12} className="shrink-0 text-zinc-400 group-hover:text-zinc-200 transition-colors" />
+                                <span className="truncate">{skill.name}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {displayTextWithoutSkills && (
+                          <div className="whitespace-pre-wrap">{displayTextWithoutSkills}</div>
+                        )}
                         {parsedAtts.length > 0 && (
-                          <div className={`flex flex-wrap gap-1.5 ${displayUserBody ? "mt-2" : ""}`}>
+                          <div className={`flex flex-wrap gap-1.5 ${displayTextWithoutSkills || parsedSkills.length > 0 ? "mt-2" : ""}`}>
                             {parsedAtts.map((att, idx) => (
                               <span
                                 key={`${att.name}-${idx}`}

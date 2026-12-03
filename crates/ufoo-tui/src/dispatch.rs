@@ -649,6 +649,8 @@ fn apply_named_payload(
                                     .or_else(|| item.get("has_children"))
                                     .and_then(|v| v.as_bool())
                                     .unwrap_or(false),
+                                fill_only: item.get("fillOnly").and_then(|v| v.as_bool()).unwrap_or(false),
+                                category: item.get("category").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                             })
                         })
                         .collect()
@@ -1968,6 +1970,8 @@ fn dispatch_completions(state: &mut AppState, key: KeyEvent) -> Vec<Effect> {
             state.focus = FocusPane::Input;
             if has_children {
                 maybe_request_completions(state)
+            } else if item.fill_only {
+                Vec::new()
             } else {
                 // Leaf completions (slash / @) run immediately.
                 submit_prompt(state)
@@ -2896,6 +2900,8 @@ mod tests {
                     .into_iter().map(|replace| CompletionItem {
                         label: replace.into(), replace: replace.into(),
                         description: String::new(), has_children: false,
+                    fill_only: false,
+                    category: String::new(),
                     }).collect();
                 let effects = dispatch(&mut state,
                     Action::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)));
@@ -3082,7 +3088,7 @@ mod tests {
         assert!(state.prompt.history.is_empty());
         apply_named_payload(&mut state, "prompt.set_text", &json!({ "text": "/settings agent model ", "preserve_draft": true }));
         state.focus = FocusPane::Completions;
-        state.completions = vec![CompletionItem { label: "model".into(), replace: "model".into(), description: String::new(), has_children: false }];
+        state.completions = vec![CompletionItem { label: "model".into(), replace: "model".into(), description: String::new(), has_children: false, fill_only: false, category: String::new() }];
         dispatch(&mut state, Action::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert_eq!(state.prompt.text, "unfinished task");
         assert_eq!(state.prompt.cursor, 3);
@@ -3162,6 +3168,8 @@ mod tests {
             replace: "/window ".into(),
             description: String::new(),
             has_children: true,
+        fill_only: false,
+        category: String::new(),
         });
         let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(dispatch(&mut state, Action::Key(key)).is_empty());
@@ -3203,6 +3211,8 @@ mod tests {
                 replace: "/resume ucode:old ".into(),
                 description: String::new(),
                 has_children: false,
+            fill_only: false,
+            category: String::new(),
             }];
             assert!(dispatch(&mut state, Action::Key(key)).is_empty());
             assert!(state.multi.active);
@@ -3216,6 +3226,8 @@ mod tests {
             replace: "/resume ucode:old ".into(),
             description: String::new(),
             has_children: false,
+        fill_only: false,
+        category: String::new(),
         }];
         assert!(dispatch(
             &mut state,
@@ -3761,6 +3773,24 @@ mod tests {
         assert_eq!(ucode.focus, FocusPane::Agents);
         press_tab(&mut ucode);
         assert_eq!(ucode.focus, FocusPane::Input);
+    }
+
+    #[test]
+    fn skill_completion_fills_draft_without_submitting() {
+        let mut state = AppState::new("ufoo", "chat");
+        state.prompt.set_text("/review".into());
+        apply_named_payload(
+            &mut state,
+            "completions.set",
+            &json!({
+                "text": "/review",
+                "items": [{ "label": "/review", "replace": "/skills use abcd ", "category": "Skills", "fillOnly": true }]
+            }),
+        );
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(dispatch(&mut state, Action::Key(enter)).is_empty());
+        assert_eq!(state.prompt.text, "/skills use abcd ");
+        assert_eq!(state.focus, FocusPane::Input);
     }
 
     #[test]

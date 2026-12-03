@@ -28,6 +28,7 @@ function createInputSubmitHandler(options = {}) {
     renderScreen = () => {},  // Add renderScreen callback
     runShellCommand = defaultRunShellCommand,
     getShellCwd = () => process.cwd(),
+    resolveSkill = () => null,
   } = options;
 
   if (!state || typeof state !== "object") {
@@ -69,7 +70,13 @@ function createInputSubmitHandler(options = {}) {
   async function handleSubmit(value, submitOptions = {}) {
     const rawText = decodeEscapedNewlines(value).trim();
     const attachments = normalizeAttachmentList(submitOptions.attachments || []);
-    const text = rawText;
+    const skill = rawText.startsWith("/") ? resolveSkill(rawText) : null;
+    if (skill?.error || (skill?.prompt && state.targetAgent)) {
+      logMessage("error", skill.error || "Use this skill in the main project conversation.");
+      focusInput();
+      return;
+    }
+    const text = skill?.prompt || rawText;
 
     if (!text && attachments.length === 0) {
       if (state.targetAgent) {
@@ -80,7 +87,7 @@ function createInputSubmitHandler(options = {}) {
       return;
     }
 
-    if (text) commitInputHistory(text);
+    if (text) commitInputHistory(rawText);
 
     const shellCommand = parseShellCommand(text);
     if (shellCommand) {

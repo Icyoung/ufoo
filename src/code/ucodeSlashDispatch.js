@@ -56,6 +56,15 @@ async function dispatchUcodeSlashCommand(result, ports = {}) {
       if (typeof ports.onExit === "function") ports.onExit();
       return { handled: true, exit: true };
 
+    case "skills_market": {
+      try {
+        const { runMarketCommand } = require("./skills/market");
+        appendLog(await runMarketCommand(workspaceRoot, result.action, result.value), "system");
+      } catch (error) {
+        appendLog(error.message, "error");
+      }
+      return { handled: true };
+    }
     case "help":
     case "error":
     case "skills":

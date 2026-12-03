@@ -33,6 +33,7 @@ apps/desktop/*.tsbuildinfo
 !/docs/PROJECT.md
 !/docs/OBSERVABILITY.md
 !/docs/provider-prompt-caching-plan.md
+!/docs/skills-system-plan.md
 !/docs/archive/
 /docs/archive/*
 !/docs/archive/AGENT_RUNTIME_REFACTOR.md

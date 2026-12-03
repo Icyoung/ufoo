@@ -248,6 +248,10 @@ ufoo skills install all --agents          # ~/.agents/skills
 ufoo skills install ufoo-bus-poll --target /path/to/skills
 ```
 
+在项目对话输入 `/`，从 **Skills** 分组选择一个技能，再继续输入任务。也可以直接输入 `/<技能名> <任务>`。同名时，从菜单选择具体来源。`/skills` 列出可用技能，`/skills refresh` 重新扫描，`ufoo skills scan --json` 输出项目目录。
+
+`/skills market` 默认展示 skills.sh 热榜。在终端用 `/skills market <关键词>` 搜索，用 `/skills preview <owner/repo@skill>` 预览，再用返回的 `/skills add <确认码>` 安装。选中的技能安装到当前项目的 `.agents/skills/`，随后可从 `/` 调用。市场搜索和预览使用随包的可选客户端，需要 Node 22.20 或更新版本。若 ufoo 使用较旧的 Node，可以用兼容版本重新安装，或在可选客户端已安装时用 `UFOO_SKILLS_NODE` 指定兼容的 Node 可执行文件。
+
 ---
 
 ## 浏览器与 macOS 桌面应用自动化

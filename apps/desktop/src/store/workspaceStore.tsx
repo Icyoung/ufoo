@@ -393,7 +393,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         activeRoot: nextRoot,
         stageTarget: action.target,
         workerSingleFrame: frameForTarget(state, nextRoot, action.target),
-        ...(nextRoot !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
+        ...(nextRoot !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
         navPendingKey: "",
         navPendingUntil: 0,
       });
@@ -415,7 +415,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         activeRoot: target.scope === "controller" ? state.controllerRoot : target.root,
         stageTarget: target.stageTarget,
         workerSingleFrame: frameForTarget(state, target.root, target.stageTarget),
-        ...(target.root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
+        ...(target.root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
       };
     }
     case "SET_WINDOW_MODE_OPTIMISTIC":
@@ -522,7 +522,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           activeRoot: nextActiveRoot,
           scope: payload.scope === "project" ? "project" : "controller",
           stageTarget: nextStageTarget,
-          ...(switchedProject ? { targetAgent: "", promptPrefix: "› ", paneFrames: {} } : {}),
+          ...(switchedProject ? { targetAgent: "", promptPrefix: "› ", paneFrames: {}, completions: [], completionsText: "" } : {}),
           workerSingleFrame: frameForTarget(state, nextActiveRoot, nextStageTarget),
           entries: Array.isArray(payload.entries) ? payload.entries : state.entries,
           settings: payload.settings || state.settings,
@@ -571,7 +571,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           activeRoot: String(payload.active_root || state.activeRoot),
           scope: payload.scope === "project" ? "project" : "controller",
           workerSingleFrame: frameForTarget(state, payload.active_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.active_root && payload.active_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
+          ...(payload.active_root && payload.active_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
           stageTarget: payload.stage_target || state.stageTarget,
           projects: Array.isArray(payload.projects) ? payload.projects : state.projects,
         });
@@ -789,6 +789,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         return { ...state, settings: { ...state.settings, ...payload } };
       }
       if (name === "completions.set") {
+        if (payload.projectRoot && payload.projectRoot !== state.activeRoot) return state;
         return {
           ...state,
           completions: Array.isArray(payload.items) ? payload.items : [],
@@ -833,7 +834,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           ...state,
           activeRoot: String(payload.project_root || state.activeRoot),
           workerSingleFrame: frameForTarget(state, payload.project_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.project_root && payload.project_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [] } : {}),
+          ...(payload.project_root && payload.project_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
           stageTarget: payload.stage_target || state.stageTarget,
           windowMode: (payload.window_mode as WindowMode) || state.windowMode,
           ...(payload.doc_path ? { rightTab: "docs" as RightInspectorTab, rightInspectorOpen: true } : {}),
@@ -1097,15 +1098,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ) {
         dispatch({ type: "SET_MAIN_BUSY_OPTIMISTIC", busy: true, statusText: "Thinking…" });
       }
-      await ufooBridge.sendCommand("input.submit", {
+      const result = await ufooBridge.sendCommand<{ ok?: boolean; error?: string }>("input.submit", {
         text,
         ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
         ...(options?.forceSend ? { force_send: true } : {}),
         target_agent: target,
         input_target: target ? "agent" : "main",
       });
+      if (result?.ok === false && result.error) notifyToast(result.error);
     },
-    [state.targetAgent, state.busy]
+    [state.targetAgent, state.busy, notifyToast]
   );
 
   const submitWorkerInput = useCallback(

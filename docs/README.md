@@ -11,6 +11,7 @@ Current behavior is documented in the root [README](../README.md) and
 - [External MCP client examples](mcp-client-examples.md)
 - [MCP bridge implementation and remaining backlog](daemon-mcp-integration-plan.md)
 - [Provider-specific prompt caching for native agents (proposal)](provider-prompt-caching-plan.md)
+- [Skills discovery, slash menu and skills.sh marketplace (proposal, Chinese)](skills-system-plan.md)
 - [Contributor and agent instructions](../AGENTS.md)
 
 ## Archived implementation records

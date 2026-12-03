@@ -80,7 +80,7 @@ async function buildUcodeCompletionItems({
   const agentsSnap = buildUcodeAgentsSnapshot(workspaceRoot, selfSubscriberId);
   const agents = agentsSnap.agents.map((agent) => agent.id);
   const agentLabels = agentsSnap.agents.map((agent) => agent.label || agent.id);
-  return fmt.buildCompletions({
+  return require("../code/skills/catalog").groupSkillCompletions(fmt.buildCompletions({
     text: String(text || ""),
     agents,
     agentLabels,
@@ -94,7 +94,7 @@ async function buildUcodeCompletionItems({
       "/model/thinking": suggestUcodeThinkingLevels(state || {}),
     },
     limit,
-  });
+  }), workspaceRoot, text);
 }
 
 
@@ -883,7 +883,7 @@ async function runUcodeRust(props = {}) {
           remoteModels,
           limit: Math.max(20, remoteModels.length + 1),
         });
-        publish("completions.set", { items });
+        publish("completions.set", { items, text });
         return { ok: true, count: items.length };
       }
       if (name === "ui.resync.request") {
@@ -973,8 +973,21 @@ async function runUcodeRust(props = {}) {
       }
       if (name === "input.submit") {
         const rawText = String(payload.text || "");
-        const { modelText, logText, attachments } = composeSubmitText(rawText);
-        const agentResult = await agentSession.submit({ ...payload, text: modelText });
+        const skill = rawText.trimStart().startsWith("/")
+          ? require("../code/skills/catalog").resolveSkillInvocation(
+            rawText.trim(), workspaceRoot, require("../code/commands").UCODE_COMMAND_TREE)
+          : null;
+        if (skill?.error) {
+          appendLog(skill.error, "error");
+          return { ok: false, error: skill.error };
+        }
+        if (skill?.prompt && (payload.target_agent || payload.targetAgent || payload.has_target)) {
+          const error = "Use this skill in the main ucode conversation.";
+          appendLog(error, "error");
+          return { ok: false, error };
+        }
+        const { modelText, logText, attachments } = composeSubmitText(skill?.prompt || rawText);
+        const agentResult = skill ? null : await agentSession.submit({ ...payload, text: modelText });
         if (agentResult) {
           if (agentResult.ok && agentResult.routed === "agent") {
             clearAttachments();
@@ -1027,7 +1040,7 @@ async function runUcodeRust(props = {}) {
 
         try {
           const trimmed = String(rawText || "").trim();
-          if (trimmed.startsWith("/") && attachments.length === 0) {
+          if (!skill && trimmed.startsWith("/") && attachments.length === 0) {
             if (typeof props.runSingleCommand !== "function") {
               appendLog("slash commands unavailable", "error");
             } else {

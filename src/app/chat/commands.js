@@ -149,10 +149,12 @@ const COMMAND_TREE = {
     },
   },
   "/skills": {
-    desc: "List ufoo built-in skills and preset workflows",
+    desc: "Browse skills available to this project",
     children: {
       install: { desc: "Install built-in skills (use: all or name)" },
       list: { desc: "List built-in skills for discovery" },
+      refresh: { desc: "Rescan project skills" },
+      market: { desc: "Browse or search skills.sh: /skills market [query]", hasArguments: true, optionalArguments: true },
     },
   },
   "/status": { desc: "Status display" },

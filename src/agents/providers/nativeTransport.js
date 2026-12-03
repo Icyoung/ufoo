@@ -484,6 +484,7 @@ async function runOpenAiLikeTurn({
   let nextSyntheticIndex = 0;
   let lastSyntheticIndex = -1;
   let streamUsage = null;
+  let finishReason;
 
   return runSseRequest({
     url,
@@ -495,11 +496,14 @@ async function runOpenAiLikeTurn({
     onRequest,
     requestObservation: { transport: "openai-chat", sessionId, requestScope, requestPurpose, strategyVersion, requestProfile: normalizedProvider === "kimi" ? "kimi-chat" : "" },
     onNonStream: (data) => {
-      const message = data && data.choices && data.choices[0] && data.choices[0].message
-        ? data.choices[0].message
-        : {};
+      const choice = data?.choices?.[0];
+      const message = choice?.message || {};
       const text = typeof message.content === "string" ? message.content : "";
       const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      const reasoning = message.reasoning_content ?? message.reasoning;
+      if (typeof reasoning === "string" && reasoning) {
+        onThinkingDelta?.(reasoning);
+      }
       if (text && typeof onTextDelta === "function") {
         onTextDelta(text);
       }
@@ -507,6 +511,7 @@ async function runOpenAiLikeTurn({
         text,
         toolCalls,
         usage: readOpenAiUsage(data && data.usage),
+        finishReason: choice?.finish_reason,
       };
     },
     onEvent: ({ data }) => {
@@ -520,6 +525,7 @@ async function runOpenAiLikeTurn({
 
       const choice = chunk.choices && chunk.choices[0] ? chunk.choices[0] : null;
       if (!choice || typeof choice !== "object") return;
+      if (typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
 
       const delta = choice.delta && typeof choice.delta === "object" ? choice.delta : {};
 
@@ -598,6 +604,7 @@ async function runOpenAiLikeTurn({
         const tailUsage = readOpenAiUsage(chunk && chunk.usage);
         if (tailUsage) streamUsage = tailUsage;
         const choice = chunk && chunk.choices && chunk.choices[0] ? chunk.choices[0] : null;
+        if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
         if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content) {
           responseText += choice.delta.content;
           if (typeof onTextDelta === "function") {
@@ -612,6 +619,7 @@ async function runOpenAiLikeTurn({
         .sort((a, b) => a[0] - b[0])
         .map((entry) => entry[1]),
       usage: streamUsage,
+      finishReason,
     }),
   });
 }

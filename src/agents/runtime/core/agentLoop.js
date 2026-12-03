@@ -302,6 +302,7 @@ async function runAgentLoop({
     contextRetry = false;
     await event("model.completed", { ...modelRequest, cacheRequest, channel: cacheRequest?.channel || modelRequest.channel,
       model: turnResult?.actualModel || requestModel, usage: turnResult?.usage, providerRequestId: turnResult?.responseId, durationMs: Date.now() - modelStarted,
+      ...(turnResult?.finishReason ? { finishReason: turnResult.finishReason } : {}),
       ...(firstTextAt ? { firstTextAt } : {}), ...(firstThinkingAt ? { firstThinkingAt } : {}), ...(streamedCharacters > 0 ? { streamedCharacters } : {}) });
     activeGuards.ensureActive();
     retireImages(providerMessages);
@@ -312,6 +313,10 @@ async function runAgentLoop({
     lastContextWindow = contextWindow;
     if (typeof onContextUsage === "function") {
       try { onContextUsage(buildContextMeter({ usedTokens: usage.lastContextTokens, limitTokens: contextWindow, model: requestModel })); } catch { /* observer only */ }
+    }
+    if (turnResult.finishReason === "length") {
+      aggregated = aggregated.slice(0, outputBeforeTurn);
+      return finish(errorStop || { error: "Model response reached the output token limit.", stopReason: "output_truncated" });
     }
     if (errorStop) {
       // Exactly one text-only closing attempt: never execute tool/legacy commands,

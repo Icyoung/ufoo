@@ -48,9 +48,9 @@ function defaultCreateContext(projectRoot) {
   return new UfooContext(projectRoot);
 }
 
-function defaultCreateSkills(projectRoot) {
+function defaultCreateSkills() {
   const UfooSkills = require("../cli/features/skills");
-  return new UfooSkills(projectRoot);
+  return new UfooSkills(require("path").resolve(__dirname, "../../.."));
 }
 
 function normalizeSettingsProvider(value = "", fallback = "codex-cli") {
@@ -552,6 +552,17 @@ function createCommandExecutor(options = {}) {
   async function handleSkillsCommand(args = []) {
     const subcommand = args[0];
 
+    if (["market", "preview", "add"].includes(subcommand)) {
+      try {
+        const { runMarketCommand } = require("../../code/skills/market");
+        logMessage("system", await runMarketCommand(getActiveProjectRoot(), subcommand, args.slice(1).join(" ")));
+      } catch (error) {
+        logMessage("error", error.message);
+      }
+      renderScreen();
+      return;
+    }
+
     await withCapturedConsole(
       {
         log: (...logArgs) => logMessage("system", logArgs.join(" ")),
@@ -560,7 +571,12 @@ function createCommandExecutor(options = {}) {
         try {
           const skills = createSkills(projectRoot);
 
-          if (!subcommand || subcommand === "list") {
+          if (!subcommand || subcommand === "refresh") {
+            const { readSkillCatalog } = require("../../code/skills/catalog");
+            const { formatSkillsList } = require("../../code/skills");
+            const catalog = readSkillCatalog(getActiveProjectRoot(), { fresh: true });
+            logMessage("system", formatSkillsList(catalog));
+          } else if (subcommand === "list") {
             const skillList = skills.list();
             if (skillList.length === 0) {
               logMessage("system", "{white-fg}No built-in ufoo skills found{/white-fg}");
@@ -576,7 +592,7 @@ function createCommandExecutor(options = {}) {
             await skills.install(target);
             statusMsg("{white-fg}✓{/white-fg} Skills installed");
           } else {
-            logMessage("error", "{white-fg}✗{/white-fg} Unknown skills command. Use: list, install");
+            logMessage("error", "{white-fg}✗{/white-fg} Unknown skills command. Use: list, refresh, market, preview, add, install");
           }
 
           renderScreen();

@@ -26,6 +26,7 @@ import { TranscriptStream } from "./TranscriptStream";
 import { BackgroundTaskStrip } from "./BackgroundTaskStrip";
 import { QueuedMessagesTray } from "./QueuedMessagesTray";
 import { AskInteractionDock } from "./AskInteractionDock";
+import { SkillsMarket, type SkillsModalTab } from "./SkillsMarket";
 import { ModelEffortPicker, PermissionPicker } from "./ModelEffortPicker";
 import { BrandIcon, buildProjectUcodeColorMap } from "./BrandIcon";
 import { HandoffIcon, LayoutModeIcon, LeftSidebarIcon, NavBackIcon, NavForwardIcon, RightSidebarIcon } from "./WindowChromeIcons";
@@ -508,6 +509,7 @@ function MainComposer({
   const [cursorPos, setCursorPos] = useState(0);
   const [activeMenuIndex, setActiveMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
+  const [skillsModal, setSkillsModal] = useState<{ tab: SkillsModalTab; query: string } | null>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [stagingFiles, setStagingFiles] = useState(false);
   const [htmlDragging, setHtmlDragging] = useState(false);
@@ -613,7 +615,7 @@ function MainComposer({
     const isDynamicCommand = /^\/(resume|model|group\s+run|solo\s+run|settings\s+agent\s+(?:model|thinking))(?:\s|$)/i.test(
       trimmed
     );
-    if (isDynamicCommand) {
+    if (isDynamicCommand || /^\/[^\s]*$/.test(trimmed)) {
       void ufooBridge.sendCommand("completion.request", { text: nextVal });
     }
   };
@@ -643,9 +645,35 @@ function MainComposer({
     requestDynamicCompletionsIfNeeded(val);
   };
 
-  const runSlashCommand = async (rawCmd: string) => {
+  useEffect(() => {
+    const onOpenSkills = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: SkillsModalTab; query?: string }>).detail;
+      setSkillsModal({
+        tab: detail?.tab === "market" ? "market" : "installed",
+        query: detail?.query || "",
+      });
+    };
+    window.addEventListener("ufoo:open-skills-modal", onOpenSkills);
+    return () => window.removeEventListener("ufoo:open-skills-modal", onOpenSkills);
+  }, []);
+
+  const isSkillsModalCommand = (rawCmd: string) => {
+    const cmd = rawCmd.trim();
+    return /^\/skills$/i.test(cmd) || /^\/skills\s+market(?:\s+.*)?$/i.test(cmd);
+  };
+
+  const runSlashCommand = async (rawCmd: string, commandAttachments?: ComposerAttachment[]) => {
     const cmd = rawCmd.trim();
     if (!cmd) return;
+    if (/^\/skills$/i.test(cmd)) {
+      setSkillsModal({ tab: "installed", query: "" });
+      return;
+    }
+    const marketCommand = cmd.match(/^\/skills\s+market(?:\s+(.*))?$/i);
+    if (marketCommand) {
+      setSkillsModal({ tab: "market", query: marketCommand[1] || "" });
+      return;
+    }
     if (cmd === "/clear") {
       const res = await ufooBridge.sendCommand<{ ok?: boolean; error?: string }>("chat.clear", {});
       if (res?.ok) notifyToast("Cleared conversation");
@@ -662,7 +690,7 @@ function MainComposer({
       notifyToast("Started fresh ufoo conversation");
       return;
     }
-    await submitMainInput(cmd);
+    await submitMainInput(cmd, commandAttachments);
   };
 
   const handleSelectMenuItem = (item: ComposerMenuItem, mode: "primary" | "fillOnly") => {
@@ -676,12 +704,13 @@ function MainComposer({
     }
 
     if (item.action === "execute" && mode === "primary") {
+      const opensModal = isSkillsModalCommand(item.command);
       setInput("");
       setCursorPos(0);
       setMenuDismissed(false);
       dispatch({ type: "CLEAR_COMPLETIONS" });
       void runSlashCommand(item.command);
-      focusTextareaAt(0);
+      if (!opensModal) focusTextareaAt(0);
       return;
     }
 
@@ -745,7 +774,7 @@ function MainComposer({
     setMenuDismissed(false);
     dispatch({ type: "CLEAR_COMPLETIONS" });
     if (trimmed.startsWith("/")) {
-      await runSlashCommand(trimmed);
+      await runSlashCommand(trimmed, pendingAttachments);
       return;
     }
     if (isTargetedSideInternal && targetedWorker) {
@@ -916,6 +945,24 @@ function MainComposer({
 
   return (
     <div className="bg-ui-canvas px-3 pb-2.5 md:px-5 md:pb-4 pt-1">
+      {skillsModal && (
+        <SkillsMarket
+          key={`${state.scope}:${state.activeRoot}`}
+          projectRoot={state.scope === "project" ? state.activeRoot : ""}
+          hasProject={state.scope === "project"}
+          initialTab={skillsModal.tab}
+          initialQuery={skillsModal.query}
+          onClose={() => {
+            setSkillsModal(null);
+            focusTextareaAt(input.length);
+          }}
+          onUse={(draft) => {
+            setSkillsModal(null);
+            applyInputProgrammatically(draft);
+          }}
+          onOpenFile={(filePath) => void openDocInInspector(filePath)}
+        />
+      )}
       <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
         {/* Friendly Desktop Command & @Mention Palette */}
         <ComposerCommandMenu

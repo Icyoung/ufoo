@@ -1,6 +1,6 @@
 {
   "name": "u-foo",
-  "version": "5.1.7",
+  "version": "5.1.8",
   "description": "Multi-Agent Workspace Control Plane & Collaborative Coding Runtime (SDK + ACP + MCP).",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://ufoo.dev",
@@ -66,7 +66,7 @@
     "gray-matter": "^4.0.3",
     "proper-lockfile": "^4.1.2",
     "undici": "^6.29.1",
-    "ws": "^8.19.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@playwright/mcp": "0.0.85",
@@ -76,6 +76,11 @@
     "js-yaml": {
       "argparse": "^2.0.1"
     },
-    "@hono/node-server": "^1.19.15"
+    "@hono/node-server": "^1.19.15",
+    "cross-spawn": "^7.1.2",
+    "tar": "^8.0.2"
+  },
+  "optionalDependencies": {
+    "skills": "1.10.0"
   }
 }

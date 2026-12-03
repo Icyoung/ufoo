@@ -1,5 +1,7 @@
 import { t } from "../appearance";
 import React, { useState } from "react";
+import { Sparkle } from "@phosphor-icons/react";
+import { decodeSkillHref, deriveSkillDisplayName } from "./skillMarkup";
 
 interface MarkdownBlockProps {
   text: string;
@@ -42,7 +44,22 @@ function renderInlineSegments(
     if (/^<br\s*\/?>$/i.test(full)) {
       nodes.push(<br key={key} />);
     } else if (linkLabel && linkHref) {
-      if (isLocalFileHref(linkHref)) {
+      if (linkHref.toLowerCase().startsWith("skill://")) {
+        const skillPath = decodeSkillHref(linkHref);
+        const skillName = deriveSkillDisplayName(linkLabel, skillPath);
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            onClick={() => skillPath && onOpenFile?.(skillPath)}
+            title={skillPath ? `${t("Open SKILL.md")}: ${skillPath}` : skillName}
+            className="group inline-flex items-center gap-1 rounded-md border border-white/[0.11] bg-white/[0.06] px-1.5 py-0.5 text-left text-[11.5px] font-medium text-zinc-200 align-baseline hover:border-white/[0.22] hover:bg-white/[0.11] hover:text-white transition-colors cursor-pointer"
+          >
+            <Sparkle size={11} className="shrink-0 text-zinc-400 group-hover:text-zinc-200 transition-colors" />
+            <span>{skillName}</span>
+          </button>
+        );
+      } else if (isLocalFileHref(linkHref)) {
         nodes.push(
           <button
             key={key}
@@ -94,7 +111,7 @@ function renderInlineSegments(
     } else if (boldSpan !== undefined) {
       nodes.push(
         <strong key={key} className="font-semibold text-zinc-100">
-          {boldSpan}
+          {renderInlineSegments(boldSpan, key, onOpenFile)}
         </strong>
       );
     } else if (strikeSpan !== undefined) {
@@ -330,7 +347,8 @@ function CodeFence({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-const FENCE_START_RE = /^```(.*)$/;
+const FENCE_START_RE = /^( {0,3})(`{3,})([^`]*)$/;
+const FENCE_END_RE = /^ {0,3}(`{3,})[ \t]*$/;
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const UNORDERED_LIST_RE = /^\s*[-*•]\s+/;
 const ORDERED_LIST_RE = /^\s*(\d+)\.\s+/;
@@ -347,11 +365,15 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
     const line = lines[i];
     const fenceMatch = line.match(FENCE_START_RE);
     if (fenceMatch) {
-      const lang = (fenceMatch[1] || "").trim().split(/\s+/)[0] || "";
+      const [, indent, opener, info] = fenceMatch;
+      const lang = info.trim().split(/\s+/)[0];
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
+      while (i < lines.length) {
+        const closer = lines[i].match(FENCE_END_RE);
+        if (closer && closer[1].length >= opener.length) break;
+        const leadingSpaces = lines[i].match(/^ */)?.[0].length ?? 0;
+        codeLines.push(lines[i].slice(Math.min(indent.length, leadingSpaces)));
         i += 1;
       }
       if (i < lines.length) i += 1; // skip closing ```

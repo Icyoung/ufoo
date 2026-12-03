@@ -1,9 +1,9 @@
-const fs = require("fs");
 const path = require("path");
 const {
   canonicalPath,
   findSkillsByName,
   listUcodeSkills,
+  readSkillDocument,
 } = require("./loader");
 const {
   buildSkillManifest,
@@ -76,7 +76,7 @@ function sanitizeSkillContent(content = "") {
 }
 
 function readSkillBlock(skill, options = {}) {
-  const content = sanitizeSkillContent(fs.readFileSync(skill.path, "utf8"));
+  const content = options.content ?? sanitizeSkillContent(readSkillDocument(skill.path));
   const useActive = options.useActiveSkillTag === true;
   const tag = useActive ? "active_skill" : "skill";
   const bodyArtifactId = String(options.bodyArtifactId || "").trim();
@@ -154,7 +154,7 @@ function buildSkillInjections({
   const activeSkills = [];
   for (const skill of selected.values()) {
     try {
-      const rawContent = fs.readFileSync(skill.path, "utf8");
+      const rawContent = readSkillDocument(skill.path);
       const content = sanitizeSkillContent(rawContent);
       let bodyArtifactId = "";
       if (persistBodies && sessionId) {
@@ -170,7 +170,7 @@ function buildSkillInjections({
       if (useActiveSkillTag) {
         blocks.push(renderActiveSkillBlock(manifest, content));
       } else {
-        blocks.push(readSkillBlock(skill, { bodyArtifactId, useActiveSkillTag: false }));
+        blocks.push(readSkillBlock(skill, { bodyArtifactId, useActiveSkillTag: false, content }));
       }
     } catch (err) {
       warnings.push(`failed to read skill ${skill.path}: ${err && err.message ? err.message : "read failed"}`);

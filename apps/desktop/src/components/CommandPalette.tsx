@@ -113,6 +113,28 @@ export function CommandPalette() {
     }
 
     list.push({
+      id: "action:skills-installed",
+      section: "Action",
+      label: t("Browse Installed Skills"),
+      hint: "/skills",
+      keywords: "skills local project global list installed",
+      run: () => {
+        window.dispatchEvent(new CustomEvent("ufoo:open-skills-modal", { detail: { tab: "installed" } }));
+      },
+    });
+
+    list.push({
+      id: "action:skills-market",
+      section: "Action",
+      label: t("Open Skills Market"),
+      hint: "skills.sh",
+      keywords: "skills market marketplace skills.sh install hot trending",
+      run: () => {
+        window.dispatchEvent(new CustomEvent("ufoo:open-skills-modal", { detail: { tab: "market" } }));
+      },
+    });
+
+    list.push({
       id: "action:onboarding",
       section: "Action",
       label: t("Run Setup & Auth Wizard"),

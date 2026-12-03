@@ -511,15 +511,24 @@ export interface WorkspaceContextSnapshot {
 }
 
 export interface CompletionItem {
-  kind?: "command" | "subcommand" | "argument" | "agent" | string;
+  kind?: "command" | "subcommand" | "argument" | "agent" | "skill" | string;
   value?: string;
   cmd?: string;
   label?: string;
   replace?: string;
+  cleanReplace?: string;
   desc?: string;
   description?: string;
+  shortDescription?: string;
+  skillId?: string;
+  skillName?: string;
+  scope?: string;
+  source?: string;
+  relativePath?: string;
   hasChildren?: boolean;
   optionalArguments?: boolean;
+  fillOnly?: boolean;
+  path?: string;
 }
 
 export interface ComposerAttachment {

@@ -1,6 +1,7 @@
 const {
   listUcodeSkills,
   findSkillsByName,
+  readSkillDocument,
 } = require("./loader");
 const {
   renderSkillsSection,
@@ -37,7 +38,7 @@ function showSkill({ name = "", workspaceRoot = process.cwd(), asJson = false } 
   const skill = matches[0];
   let content = "";
   try {
-    content = require("fs").readFileSync(skill.path, "utf8");
+    content = readSkillDocument(skill.path);
   } catch (err) {
     return {
       ok: false,

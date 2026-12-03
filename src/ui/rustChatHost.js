@@ -923,7 +923,7 @@ async function runChatRust(projectRoot, options = {}) {
         }
         const settingsLists = await agentSettings.completions(String(payload.text || ""));
         if (completionRoot !== activeProjectRoot) return { ok: true, stale: true };
-        const items = fmt.buildCompletions({
+        const items = require("../code/skills/catalog").groupSkillCompletions(fmt.buildCompletions({
           text: String(payload.text || ""),
           agents,
           agentLabels,
@@ -932,7 +932,7 @@ async function runChatRust(projectRoot, options = {}) {
           soloProfiles: dynamic.soloProfiles,
           argumentLists: { ...settingsLists, ...(resumeQuery ? { "/resume": resumeTargets } : {}) },
           limit: Math.max(20, resumeTargets.length, ...Object.values(settingsLists).map((list) => list.length)),
-        });
+        }), !env.globalMode || globalScope === "project" ? completionRoot : "", payload.text);
         publish("completions.set", { items, text: String(payload.text || "") });
         if (resumeQuery && resumeTargets.length === 0 && String(payload.text || "").trim() === "/resume") {
           appendLocal("system", "No recoverable internal agent sessions or groups.");
@@ -1091,6 +1091,10 @@ async function runChatRust(projectRoot, options = {}) {
       }
       if (name === "input.submit") {
         const text = String(payload.text || "");
+        if (env.globalMode && globalScope !== "project" && /^\s*\/skills\s+(use|market|preview|add)(?:\s|$)/i.test(text)) {
+          appendLocal("error", "Select a project first.");
+          return { ok: false, error: "Select a project first." };
+        }
         // The submitted identity wins over mutable footer/focus state. Never
         // send an unresolved explicit child target to the main agent.
         const routing = resolveSubmittedInputTarget(payload, controller.session.targetAgent, hostApi.isKnownAgent);

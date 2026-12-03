@@ -54,6 +54,8 @@ pub struct CompletionItem {
     pub replace: String,
     pub description: String,
     pub has_children: bool,
+    pub fill_only: bool,
+    pub category: String,
 }
 
 #[derive(Debug, Clone)]

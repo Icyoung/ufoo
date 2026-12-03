@@ -248,6 +248,10 @@ ufoo skills install all --agents          # ~/.agents/skills
 ufoo skills install ufoo-bus-poll --target /path/to/skills
 ```
 
+Type `/` in a project conversation and select a skill from the **Skills** group. Add a task to the draft and send it to activate the skill. You can also type `/<skill-name> <task>`. Use `/skills refresh` to rescan or `ufoo skills scan --json` to read the catalog from the CLI.
+
+Open `/skills market` in Desktop to search skills.sh, preview a skill, and install it into the active project's `.agents/skills/`. In the terminal, use `/skills market <query>`, then `/skills preview <owner/repo@skill>`, and the `/skills add <token>` command from the preview. The optional marketplace client requires Node 22.20 or newer. Set `UFOO_SKILLS_NODE` to a compatible Node executable if the client is installed and ufoo uses an older runtime.
+
 ---
 
 ## Browser & macOS Desktop Automation

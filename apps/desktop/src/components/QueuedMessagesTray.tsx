@@ -3,11 +3,13 @@ import React from "react";
 import {
   ArrowUp,
   Paperclip,
+  Sparkle,
   X,
 } from "@phosphor-icons/react";
 import type { QueuedMessageItem } from "../types";
 
 import { DotGridLoader } from "./DotGridLoader";
+import { extractSkillTags } from "./skillMarkup";
 
 interface QueuedMessagesTrayProps {
   items: QueuedMessageItem[];
@@ -40,6 +42,7 @@ export function QueuedMessagesTray({
       <div className="max-h-32 overflow-y-auto rounded-t-xl border border-b-0 border-white/[0.09] bg-zinc-900/65 divide-y divide-white/[0.05]">
         {items.map((item, idx) => {
           const atts = Array.isArray(item.attachments) ? item.attachments : [];
+          const { skills: queuedSkills, text: queuedText } = extractSkillTags(item.text || "");
           return (
             <div
               key={item.id}
@@ -51,11 +54,22 @@ export function QueuedMessagesTray({
                 type="button"
                 onClick={() => onEdit(item)}
                 title={t("Click to edit")}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
               >
-                <span className="min-w-0 truncate text-zinc-300 group-hover:text-zinc-100 transition-colors">
-                  {item.text || atts.map((a) => a.name).join(", ")}
-                </span>
+                {queuedSkills.map((skill) => (
+                  <span
+                    key={skill.path || skill.name}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.11] bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-200"
+                  >
+                    <Sparkle size={10} className="shrink-0 text-zinc-400" />
+                    <span className="max-w-[140px] truncate">{skill.name}</span>
+                  </span>
+                ))}
+                {(queuedText || queuedSkills.length === 0) && (
+                  <span className="min-w-0 truncate text-zinc-300 group-hover:text-zinc-100 transition-colors">
+                    {queuedText || atts.map((a) => a.name).join(", ")}
+                  </span>
+                )}
                 {item.text && atts.length > 0 && (
                   <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-zinc-500">
                     <Paperclip size={11} />

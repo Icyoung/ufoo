@@ -56,11 +56,14 @@ const UCODE_COMMAND_TREE = {
     children: {
       list: { desc: "List available skills", order: 1 },
       show: { desc: "Show a skill by name", order: 2, hasArguments: true },
+      refresh: { desc: "Rescan project skills" },
+      market: { desc: "Browse or search skills.sh: /skills market [query]", hasArguments: true, optionalArguments: true },
     },
   },
   "/bg": { desc: "Run a task in the background", hasArguments: true },
   "/exit": { desc: "Exit ucode" },
   "/quit": { desc: "Exit ucode" },
+  "/ufoo": { desc: "Legacy session marker" },
 };
 
 function listUcodeCommandsForHelp() {

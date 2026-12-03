@@ -3387,20 +3387,147 @@ async function startDesktopUiHost(options = {}) {
         const resumeTargets = resumeQuery ? await refreshRecoverableForActiveProject() : [];
         const settingsLists = await agentSettings.completions(String(payload.text || ""));
         if (completionRoot !== activeProjectRoot) return { ok: true, stale: true };
-        const items = fmt.buildCompletions({
+        const chatCommandCatalog = getChatCommandCatalog({ globalMode: true });
+        const items = require("../code/skills/catalog").groupSkillCompletions(fmt.buildCompletions({
           text: String(payload.text || ""),
           agents,
           agentLabels,
-          ...getChatCommandCatalog({ globalMode: true }),
+          ...chatCommandCatalog,
           groupTemplates: dynamic.groupTemplates,
           soloProfiles: dynamic.soloProfiles,
           argumentLists: { ...settingsLists, ...(resumeQuery ? { "/resume": resumeTargets } : {}) },
           limit: Math.max(25, ...Object.values(settingsLists).map((list) => list.length)),
-        });
-        publish("completions.set", { items, text: String(payload.text || "") });
+        }), globalScope === "project" ? completionRoot : "", payload.text, chatCommandCatalog.commandTree);
+        publish("completions.set", { items, text: String(payload.text || ""), projectRoot: completionRoot });
         return { ok: true, count: items.length, items };
       }
 
+      if (name === "skills.catalog") {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        if (isProject && payload.projectRoot && payload.projectRoot !== root) {
+          return { ok: false, error: "The active project changed." };
+        }
+        try {
+          const { buildSkillDraft, readSkillCatalog } = require("../code/skills/catalog");
+          const { isRemovableSkillPath } = require("../code/skills/market");
+          const { commandTree } = require("../app/chat/commands").getChatCommandCatalog({ globalMode: true });
+          const catalog = readSkillCatalog(root, { fresh: Boolean(payload.fresh) });
+          const skills = catalog.skills.map((skill) => ({
+            id: skill.id,
+            name: skill.name,
+            description: skill.description || "",
+            shortDescription: skill.shortDescription || "",
+            workflowSummary: skill.workflowSummary || "",
+            triggers: Array.isArray(skill.triggers) ? skill.triggers : [],
+            scope: skill.scope,
+            source: skill.source || "",
+            path: skill.path,
+            relativePath: root && skill.scope === "repo" ? path.relative(root, skill.path) : skill.path,
+            draft: buildSkillDraft(skill, catalog.skills, commandTree),
+            removable: isRemovableSkillPath(root, skill.path, skill.scope),
+          }));
+          return {
+            ok: true,
+            scope: globalScope,
+            projectRoot: root,
+            skills,
+            errors: catalog.errors || [],
+          };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
+
+      if (name === "skills.read") {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        try {
+          const { readSkillCatalog } = require("../code/skills/catalog");
+          const { canonicalPath, readSkillDocument } = require("../code/skills/loader");
+          const { stripFrontmatter } = require("../code/skills/market");
+          const requestedPath = canonicalPath(String(payload.path || ""));
+          const catalog = readSkillCatalog(root, { fresh: false });
+          const skill = catalog.skills.find((entry) => canonicalPath(entry.path) === requestedPath);
+          if (!skill) return { ok: false, error: "Skill is no longer available." };
+          const content = readSkillDocument(skill.path);
+          const body = stripFrontmatter(content);
+          const files = [];
+          const walkSkillFiles = (dir, base = dir, depth = 0) => {
+            if (depth > 4 || files.length >= 60) return;
+            let entries = [];
+            try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              if (files.length >= 60 || entry.name.startsWith(".")) continue;
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walkSkillFiles(full, base, depth + 1);
+              else if (entry.isFile()) files.push(path.relative(base, full));
+            }
+          };
+          walkSkillFiles(path.dirname(skill.path));
+          files.sort();
+          return { ok: true, content, body, files };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
+
+      if (name === "skills.remove") {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        if (isProject && payload.projectRoot && payload.projectRoot !== root) {
+          return { ok: false, error: "The active project changed." };
+        }
+        try {
+          const { removeInstalledSkill } = require("../code/skills/market");
+          const result = removeInstalledSkill(root, String(payload.path || ""), String(payload.scope || ""));
+          return { ok: true, ...result };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
+
+      if (name === "skills.market") {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        if (isProject && payload.projectRoot && payload.projectRoot !== root) {
+          return { ok: false, error: "Select the project again." };
+        }
+        const installScope = payload.scope === "global" ? "global" : "project";
+        if (payload.action === "add" && installScope === "project" && !isProject) {
+          return { ok: false, error: "Select a project first, or install globally." };
+        }
+        try {
+          const { marketAction } = require("../code/skills/market");
+          const { readSkillCatalog } = require("../code/skills/catalog");
+          const { commandTree } = require("../app/chat/commands").getChatCommandCatalog({ globalMode: true });
+          const result = await marketAction(root, payload.action, String(payload.value || ""), {
+            scope: installScope,
+            board: payload.board,
+            commandTree,
+          });
+          if (isProject && root !== activeProjectRoot) return { ok: false, error: "The active project changed." };
+          if (Array.isArray(result.hits)) {
+            const catalog = readSkillCatalog(root, { fresh: false });
+            const projectNames = new Set(
+              catalog.skills.filter((s) => s.scope === "repo").map((s) => String(s.name || "").toLowerCase())
+            );
+            const globalNames = new Set(
+              catalog.skills.filter((s) => s.scope === "user").map((s) => String(s.name || "").toLowerCase())
+            );
+            result.hits = result.hits.map((hit) => {
+              const key = String(hit.name || "").toLowerCase();
+              const installedScopes = [];
+              if (projectNames.has(key)) installedScopes.push("project");
+              if (globalNames.has(key)) installedScopes.push("global");
+              return installedScopes.length ? { ...hit, installedScopes } : hit;
+            });
+          }
+          return { ok: true, ...result };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
       if (name === "settings.open") return agentSettings.open(payload.section || "model");
       if (name === "settings.set") return applyAgentSettings(payload);
       if (name === "settings.models") {
@@ -4160,7 +4287,23 @@ async function startDesktopUiHost(options = {}) {
       }
 
       if (name === "input.submit") {
-        const text = String(payload.text || "");
+        let text = String(payload.text || "");
+        if (text.trimStart().startsWith("/")) {
+          const { resolveSkillInvocation } = require("../code/skills/catalog");
+          const { commandTree } = require("../app/chat/commands").getChatCommandCatalog({ globalMode: true });
+          const skill = resolveSkillInvocation(text.trim(), globalScope === "project" ? activeProjectRoot : "", commandTree);
+          if (skill?.error) return { ok: false, error: skill.error };
+          if (skill?.prompt) {
+            if (stageTarget.kind === "worker_single" || payload.agent_id || payload.target_agent
+                || payload.targetAgent || payload.input_target === "agent") {
+              return { ok: false, error: "Use this skill in the main project conversation." };
+            }
+            text = skill.prompt;
+          }
+          if (globalScope !== "project" && /^\/skills\s+(market|preview|add)(?:\s|$)/i.test(text.trim())) {
+            return { ok: false, error: "Select a project first." };
+          }
+        }
         const attachments = normalizeAttachmentList(payload.attachments || []);
         const forceSend = payload.force_send === true;
         if (stageTarget.kind === "worker_single" && stageTarget.agentId && !text.trimStart().startsWith("/")) {

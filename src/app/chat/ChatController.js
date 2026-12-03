@@ -256,6 +256,11 @@ function createChatController({
         },
       }),
       executeCommand: async (text) => ensureCommandExecutor().executeCommand(text),
+      resolveSkill: (text) => require("../../code/skills/catalog").resolveSkillInvocation(
+        text,
+        ports.getActiveProjectRoot?.() || projectRoot,
+        require("./commands").getChatCommandCatalog({ globalMode }).commandTree,
+      ),
       queueStatusLine: (text) => view.setStatus(text, { busy: true }),
       send: (req) => daemonSend(req),
       logMessage: view.logMessage,

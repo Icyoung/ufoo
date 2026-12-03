@@ -283,14 +283,14 @@ describe("chat commandExecutor", () => {
     expect(options.renderScreen).toHaveBeenCalled();
   });
 
-  test("handleSkillsCommand treats bare /skills as list", async () => {
+  test("handleSkillsCommand opens the local catalog for bare /skills", async () => {
     const { executor, logs, skills, options } = createHarness();
-    skills.list.mockReturnValue(["ufoo"]);
 
     await executor.handleSkillsCommand([]);
 
-    expect(logs.some((entry) => entry.text.includes("Available built-in ufoo skills"))).toBe(true);
+    expect(logs.some((entry) => entry.text.includes("Available ufoo/ucode skills"))).toBe(true);
     expect(logs.some((entry) => entry.text.includes("ufoo"))).toBe(true);
+    expect(skills.list).not.toHaveBeenCalled();
     expect(options.renderScreen).toHaveBeenCalled();
   });
 

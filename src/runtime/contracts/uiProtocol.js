@@ -50,6 +50,7 @@ const COMMAND_NAMES = Object.freeze([
   "interaction.respond",
   "settings.set",
   "settings.open",
+  "skills.market",
   "settings.models",
   "ui.resync.request",
   "app.exit",

@@ -798,6 +798,42 @@ describe("ucode native runner", () => {
     expect(toolReq.name).toBe("read");
   });
 
+  test.each(["sse", "sse tail", "json"])("reports OpenAI output truncation without committing partial text or running tools (%s)", async (format) => {
+    const partial = {
+      content: "Partial answer",
+      reasoning_content: "Still thinking",
+      tool_calls: [{ index: 0, id: "partial-call", type: "function",
+        function: { name: "read", arguments: '{"path":"AGENTS.md"}' } }],
+    };
+    const response = format === "json"
+      ? Response.json({ choices: [{ message: partial, finish_reason: "length" }] })
+      : format === "sse tail"
+        ? new Response(`data: ${JSON.stringify({ choices: [{ delta: partial }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+        : makeSseResponse([
+          { choices: [{ delta: partial }] },
+          { choices: [{ delta: {}, finish_reason: "length" }] },
+          { choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } },
+        ]);
+    global.fetch.mockResolvedValueOnce(response);
+    const thinking = [];
+    const result = await runNativeAgentTask({
+      workspaceRoot, prompt: "go", provider: "openai", model: "gpt-test",
+      onThinkingDelta: text => thinking.push(text),
+    });
+
+    expect(result).toMatchObject({ ok: false, stopReason: "output_truncated", finalText: "" });
+    expect(result.messages.some(message => message.role === "assistant")).toBe(false);
+    expect(runToolCall).not.toHaveBeenCalled();
+    expect(thinking).toEqual(["Still thinking"]);
+    const eventsPath = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "runtimes", result.sessionId, "events.jsonl");
+    const events = fs.readFileSync(eventsPath, "utf8").trim().split("\n").map(JSON.parse);
+    expect(events).toContainEqual(expect.objectContaining({ type: "model.completed", finishReason: "length" }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "task.failed" }));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "task.completed" }));
+  });
+
   test("emits phase events for anthropic with thinking_delta", async () => {
     const sse = [
       "event: content_block_start",

@@ -87,6 +87,12 @@ function extractAgentNickname(agentId = "") {
 
 function runSingleCommand(line = "", workspaceRoot = process.cwd()) {
   const text = normalizeLine(line);
+  if (text.startsWith("/")) {
+    const skill = require("./skills/catalog").resolveSkillInvocation(
+      text, workspaceRoot, require("./commands").UCODE_COMMAND_TREE,
+    );
+    if (skill) return skill.error ? { kind: "error", output: skill.error } : { kind: "nl", task: skill.prompt };
+  }
   if (!text) return { kind: "empty" };
   if (text === "exit" || text === "quit" || text === "/exit" || text === "/quit") return { kind: "exit" };
   if (text === "help" || text === "/help") {
@@ -172,7 +178,10 @@ function runSingleCommand(line = "", workspaceRoot = process.cwd()) {
   if (skillsMatch) {
     const args = String(skillsMatch[1] || "").trim().split(/\s+/).filter(Boolean);
     const action = String(args[0] || "list").toLowerCase();
-    if (action === "list" || action === "ls") {
+    if (["market", "preview", "add"].includes(action)) {
+      return { kind: "skills_market", action, value: args.slice(1).join(" ") };
+    }
+    if (["list", "ls", "refresh"].includes(action)) {
       const outcome = listUcodeSkills({ workspaceRoot });
       return {
         kind: "skills",
@@ -559,6 +568,16 @@ async function runUcodeCoreAgent({
     const handleLine = async (line) => {
       const runtimeWorkspace = String(state.workspaceRoot || workspaceRoot || process.cwd());
       const result = runSingleCommand(line, runtimeWorkspace);
+      if (result.kind === "skills_market") {
+        try {
+          const { runMarketCommand } = require("./skills/market");
+          stdout.write(`${await runMarketCommand(runtimeWorkspace, result.action, result.value)}\n`);
+        } catch (error) {
+          stdout.write(`Error: ${error.message}\n`);
+        }
+        printPrompt(stdout);
+        return;
+      }
       if (result.kind === "exit") {
         rl.close();
         return;

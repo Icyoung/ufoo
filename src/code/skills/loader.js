@@ -5,6 +5,7 @@ const matter = require("gray-matter");
 
 const SKILL_FILE = "SKILL.md";
 const DEFAULT_MAX_DEPTH = 6;
+const MAX_SKILL_BYTES = 1024 * 1024;
 
 function repoRootFromHere() {
   return path.resolve(__dirname, "..", "..", "..");
@@ -51,10 +52,14 @@ function defaultSkillRoots({
   const roots = [
     { path: path.join(workspace, ".agents", "skills"), scope: "repo", source: "workspace-agents" },
     { path: path.join(workspace, ".codex", "skills"), scope: "repo", source: "workspace-codex" },
+    { path: path.join(workspace, ".claude", "skills"), scope: "repo", source: "workspace-claude" },
+    { path: path.join(workspace, "skills"), scope: "repo", source: "workspace-skills" },
+    { path: path.join(workspace, "SKILLS"), scope: "repo", source: "workspace-skills" },
   ];
 
   if (home) {
     roots.push({ path: path.join(home, ".agents", "skills"), scope: "user", source: "user-agents" });
+    roots.push({ path: path.join(home, ".claude", "skills"), scope: "user", source: "user-claude" });
   }
   if (codexHome) {
     roots.push({ path: path.join(codexHome, "skills"), scope: "user", source: "user-codex" });
@@ -74,12 +79,31 @@ function defaultSkillRoots({
     });
 }
 
+function readSkillDocument(filePath) {
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_SKILL_BYTES) throw new Error("SKILL.md exceeds the file limit or is not a regular file");
+    const buffer = Buffer.alloc(stat.size + 1);
+    const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    if (bytes > stat.size) throw new Error("SKILL.md changed while reading");
+    return buffer.toString("utf8", 0, bytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function parseSkillFile(filePath, rootInfo = {}) {
   const skillPath = canonicalPath(filePath);
   const dir = path.dirname(skillPath);
   let parsed;
   try {
-    parsed = matter(fs.readFileSync(skillPath, "utf8"));
+    const content = readSkillDocument(skillPath);
+    // gray-matter accepts executable frontmatter languages. Skills use YAML.
+    if (!/^\uFEFF?---(?:[ \t]*yaml)?[ \t]*\r?\n/i.test(content)) {
+      throw new Error("expected YAML frontmatter in SKILL.md");
+    }
+    parsed = matter(content.replace(/^\uFEFF?---[^\r\n]*/, "---"));
   } catch (err) {
     throw new Error(err && err.message ? err.message : "failed to read skill");
   }
@@ -138,11 +162,20 @@ function discoverSkillsUnderRoot(rootInfo = {}, options = {}) {
   const skills = [];
   const errors = [];
   if (!root || !isDirectory(root)) return { skills, errors };
+  const boundary = canonicalPath(rootInfo.scope === "repo" && options.workspaceRoot
+    ? options.workspaceRoot : root);
+  const insideBoundary = (candidate) => {
+    const relative = path.relative(boundary, canonicalPath(candidate));
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  let visited = 0;
 
   const walk = (dir, depth) => {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth || !insideBoundary(dir) || visited >= 2000) return;
+    visited += 1;
     const skillFile = path.join(dir, SKILL_FILE);
     if (isFile(skillFile)) {
+      if (!insideBoundary(skillFile)) return;
       try {
         skills.push(parseSkillFile(skillFile, rootInfo));
       } catch (err) {
@@ -166,26 +199,25 @@ function discoverSkillsUnderRoot(rootInfo = {}, options = {}) {
     }
 
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || /\.backup-/.test(entry.name)) continue;
       const child = path.join(dir, entry.name);
       if (!entry.isDirectory()) {
         if (!entry.isSymbolicLink() || depth !== 0 || rootInfo.scope !== "repo") continue;
         const skillFile = path.join(child, SKILL_FILE);
         if (!isFile(skillFile)) continue;
-        const workspace = canonicalPath(options.workspaceRoot || process.cwd());
-        const relative = path.relative(workspace, canonicalPath(skillFile));
-        if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
       }
       walk(child, depth + 1);
     }
   };
 
   walk(root, 0);
+  if (visited >= 2000) errors.push({ path: root, message: "skill scan reached the directory limit" });
   return { skills, errors };
 }
 
 function listUcodeSkills(options = {}) {
-  const roots = Array.isArray(options.roots)
+  const customRoots = Array.isArray(options.roots);
+  const roots = customRoots
     ? options.roots
     : defaultSkillRoots(options);
   const seenPaths = new Set();
@@ -193,7 +225,7 @@ function listUcodeSkills(options = {}) {
   const errors = [];
 
   for (const rootInfo of roots) {
-    const discovered = discoverSkillsUnderRoot(rootInfo, options);
+    const discovered = discoverSkillsUnderRoot(rootInfo, customRoots ? options : { workspaceRoot: process.cwd(), ...options });
     for (const err of discovered.errors) errors.push(err);
     for (const skill of discovered.skills) {
       const key = canonicalPath(skill.path);
@@ -228,6 +260,7 @@ module.exports = {
   canonicalPath,
   defaultSkillRoots,
   parseSkillFile,
+  readSkillDocument,
   discoverSkillsUnderRoot,
   listUcodeSkills,
   findSkillsByName,
