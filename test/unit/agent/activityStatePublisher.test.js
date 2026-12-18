@@ -1,29 +1,28 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { createActivityStatePublisher } = require("../../../src/agents/activity/activityStatePublisher");
 
 function makeTmpProject() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-pub-"));
-  const ufooDir = path.join(root, ".ufoo");
-  const agentDir = path.join(ufooDir, "agent");
-  const busDir = path.join(ufooDir, "bus");
-  fs.mkdirSync(agentDir, { recursive: true });
-  fs.mkdirSync(path.join(busDir, "queues"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "events"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "logs"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "offsets"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "daemon"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "daemon", "counts"), { recursive: true });
-  const agentsFile = path.join(agentDir, "all-agents.json");
-  return { root, agentsFile };
+  const paths = getUfooPaths(root);
+  fs.mkdirSync(paths.agentDir, { recursive: true });
+  fs.mkdirSync(paths.busQueuesDir, { recursive: true });
+  fs.mkdirSync(paths.busEventsDir, { recursive: true });
+  fs.mkdirSync(paths.busLogsDir, { recursive: true });
+  fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
+  fs.mkdirSync(paths.busDaemonDir, { recursive: true });
+  fs.mkdirSync(paths.busDaemonCountsDir, { recursive: true });
+  return { root, agentsFile: paths.agentsFile };
 }
 
 function writeAgents(agentsFile, agents) {
-  fs.writeFileSync(agentsFile, JSON.stringify({
+  saveAgentsData(agentsFile, {
     created_at: "2026-03-08T00:00:00.000Z",
     agents,
-  }, null, 2));
+  });
 }
 
 describe("activityStatePublisher", () => {
@@ -54,7 +53,7 @@ describe("activityStatePublisher", () => {
     const first = pub.publish("working");
     expect(first).toBe(true);
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("working");
 
     // Same state → deduplicated
@@ -78,7 +77,7 @@ describe("activityStatePublisher", () => {
     const changed = pub.publish("idle");
     expect(changed).toBe(false);
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("working");
   });
 
@@ -97,7 +96,7 @@ describe("activityStatePublisher", () => {
     const changed = pub.publish("idle");
     expect(changed).toBe(true);
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("idle");
   });
 
@@ -117,7 +116,7 @@ describe("activityStatePublisher", () => {
     expect(pub.publish("idle", {}, { force: true })).toBe(true);
     expect(pub.getLastState()).toBe("idle");
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("idle");
   });
 
@@ -136,7 +135,7 @@ describe("activityStatePublisher", () => {
     expect(pub.publish("idle", {}, { force: true })).toBe(true);
     expect(pub.publish("working")).toBe(true);
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("working");
   });
 
@@ -174,7 +173,7 @@ describe("activityStatePublisher", () => {
     expect(pub.publish("working", { detail: "tool bash" })).toBe(true);
     expect(pub.getLastDetail()).toBe("tool bash");
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["codex:abc"].activity_state).toBe("working");
     expect(data.agents["codex:abc"].activity_detail).toBe("tool bash");
   });
@@ -191,11 +190,11 @@ describe("activityStatePublisher", () => {
     });
 
     pub.publish("working", { detail: "thinking" });
-    const sinceA = JSON.parse(fs.readFileSync(agentsFile, "utf8"))
+    const sinceA = loadAgentsData(agentsFile)
       .agents["codex:abc"].activity_since;
 
     pub.publish("working", { detail: "tool bash" });
-    const sinceB = JSON.parse(fs.readFileSync(agentsFile, "utf8"))
+    const sinceB = loadAgentsData(agentsFile)
       .agents["codex:abc"].activity_since;
 
     expect(sinceB).toBe(sinceA);
@@ -217,7 +216,7 @@ describe("activityStatePublisher", () => {
     });
 
     pub.publish("working", { detail: "thinking" });
-    const updated = JSON.parse(fs.readFileSync(agentsFile, "utf8"))
+    const updated = loadAgentsData(agentsFile)
       .agents["codex:abc"];
     expect(updated.activity_state).toBe("working");
     expect(updated.activity_since).not.toBe("2020-01-01T00:00:00.000Z");
@@ -235,11 +234,11 @@ describe("activityStatePublisher", () => {
     });
 
     pub.publish("working", { detail: "tool bash" });
-    expect(JSON.parse(fs.readFileSync(agentsFile, "utf8"))
+    expect(loadAgentsData(agentsFile)
       .agents["codex:abc"].activity_detail).toBe("tool bash");
 
     pub.publish("idle");
-    const after = JSON.parse(fs.readFileSync(agentsFile, "utf8"))
+    const after = loadAgentsData(agentsFile)
       .agents["codex:abc"];
     expect(after.activity_state).toBe("idle");
     expect(after.activity_detail).toBeUndefined();

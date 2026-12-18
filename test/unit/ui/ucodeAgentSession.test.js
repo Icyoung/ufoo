@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 const EventBus = require("../../../src/coordination/bus");
 const { DeliveryQueue } = require("../../../src/coordination/bus/deliveryQueue");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const { createUcodeAgentSession } = require("../../../src/ui/ucodeAgentSession");
 const { buildUcodeAgentsSnapshot } = require("../../../src/ui/rustUcodeHost");
 
@@ -60,7 +61,7 @@ describe("ucode agent panes and message targets", () => {
       expect(session.getSnapshot().mode).toBe("main");
     }
     expect(await session.submit({ text: "review", target_agent: "ucode:outside", has_target: true })).toMatchObject({ ok: true, routed: "agent" });
-    const messages = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ucode:outside").readPending();
+    const messages = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ucode:outside").readPending();
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ publisher: "ucode:self", data: { message: "review" } });
     expect(await session.submit({ text: "local task", input_target: "main" })).toBeNull();

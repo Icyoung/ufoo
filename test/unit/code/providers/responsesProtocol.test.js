@@ -107,4 +107,24 @@ describe("Responses protocol projection", () => {
       include: ["reasoning.encrypted_content"],
     });
   });
+
+  test("parses SSE error and response.failed frames instead of treating them as premature EOF", () => {
+    const errFrame = 'event: error\ndata: {"type":"error","error":{"message":"No tool output found for function call call_1.","type":"invalid_request_error","param":"input","code":"validation_error"}}\n\n';
+    const parsedErr = parseResponsesSsePayload(errFrame);
+    expect(parsedErr.terminal).toBe("failed");
+    expect(parsedErr.error).toEqual({
+      message: "No tool output found for function call call_1.",
+      type: "invalid_request_error",
+      param: "input",
+      code: "validation_error",
+    });
+
+    const failedFrame = 'event: response.failed\ndata: {"type":"response.failed","response":{"id":"resp_fail","status":"failed","error":{"message":"Upstream server error","code":"server_error"}}}\n\n';
+    const parsedFailed = parseResponsesSsePayload(failedFrame);
+    expect(parsedFailed.terminal).toBe("failed");
+    expect(parsedFailed.error).toMatchObject({
+      message: "Upstream server error",
+      code: "server_error",
+    });
+  });
 });

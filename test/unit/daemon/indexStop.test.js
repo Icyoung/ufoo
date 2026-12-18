@@ -4,10 +4,15 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+function getDaemonPidFile(projectRoot) {
+  const { getUfooPaths } = require("../../../src/coordination/state/paths");
+  return getUfooPaths(projectRoot).ufooDaemonPid;
+}
+
 function writeDaemonPid(projectRoot, pid) {
-  const runDir = path.join(projectRoot, ".ufoo", "run");
-  fs.mkdirSync(runDir, { recursive: true });
-  fs.writeFileSync(path.join(runDir, "ufoo-daemon.pid"), String(pid));
+  const pidFile = getDaemonPidFile(projectRoot);
+  fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+  fs.writeFileSync(pidFile, String(pid));
 }
 
 describe("daemon stopDaemon", () => {
@@ -63,7 +68,7 @@ describe("daemon stopDaemon", () => {
 
     const { stopDaemon } = require("../../../src/runtime/daemon");
     expect(stopDaemon(projectRoot)).toBe(false);
-    expect(fs.readFileSync(path.join(projectRoot, ".ufoo", "run", "ufoo-daemon.pid"), "utf8")).toBe(String(pid));
+    expect(fs.readFileSync(getDaemonPidFile(projectRoot), "utf8")).toBe(String(pid));
   });
 
   test("removes pid/runtime state once target daemon exits", () => {
@@ -86,6 +91,6 @@ describe("daemon stopDaemon", () => {
 
     const { stopDaemon } = require("../../../src/runtime/daemon");
     expect(stopDaemon(projectRoot)).toBe(true);
-    expect(fs.existsSync(path.join(projectRoot, ".ufoo", "run", "ufoo-daemon.pid"))).toBe(false);
+    expect(fs.existsSync(getDaemonPidFile(projectRoot))).toBe(false);
   });
 });

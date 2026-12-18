@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            node: "18.17.0"
+            node: "22.13.0"
           - os: ubuntu-24.04
-            node: "20"
+            node: "22"
           - os: macos-15-intel
             node: "22"
     runs-on: ${{ matrix.os }}

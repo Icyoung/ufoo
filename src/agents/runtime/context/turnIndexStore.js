@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../../storage/paths");
 const { randomUUID } = require("crypto");
 const { withFileLock } = require("./fileLock");
 
@@ -186,7 +187,7 @@ function tokenizeForSearch(text) {
   return tokens;
 }
 
-function buildTurnTermMap(turn) {
+function buildTurnTermMap(turn, terms) {
   const fieldInputs = [
     { text: turn.topic, weight: 2.5 },
     { text: [...(turn.modifiedFiles || []), ...(turn.touchedFiles || [])].join(" "), weight: 3.0 },
@@ -197,12 +198,123 @@ function buildTurnTermMap(turn) {
   ];
   const termFreq = new Map();
   for (const { text, weight } of fieldInputs) {
+    if (!text) continue;
+    if (terms.size <= 24) {
+      const lower = text.toLowerCase();
+      let possible = false;
+      for (const term of terms.keys()) {
+        if (lower.includes(term)) { possible = true; break; }
+      }
+      if (!possible) continue;
+    }
     for (const { term, weight: tokenWeight } of tokenizeForSearch(text)) {
+      if (!terms.has(term)) continue;
       const prev = termFreq.get(term) || 0;
       termFreq.set(term, prev + weight * tokenWeight);
     }
   }
   return termFreq;
+}
+
+function summarizeTopics(turns) {
+  const groups = new Map();
+  for (const turn of turns) {
+    const topic = normalizeTopic(turn.topic);
+    const existing = groups.get(topic);
+    if (!existing) {
+      groups.set(topic, {
+        topic,
+        turnCount: 1,
+        firstTurnIndex: turn.turnIndex,
+        lastTurnIndex: turn.turnIndex,
+        lastTurnId: turn.turnId,
+        modifiedFilesCount: (turn.modifiedFiles || []).length,
+        summary: turn.userSummary || turn.assistantSummary || turn.rawUserText || "",
+      });
+    } else {
+      existing.turnCount += 1;
+      existing.lastTurnIndex = Math.max(existing.lastTurnIndex, turn.turnIndex);
+      existing.lastTurnId = turn.turnId;
+      existing.modifiedFilesCount += (turn.modifiedFiles || []).length;
+      if (turn.userSummary || turn.assistantSummary) {
+        existing.summary = turn.userSummary || turn.assistantSummary;
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.lastTurnIndex - a.lastTurnIndex);
+}
+
+function rankTurns(turns, query = "", options = {}) {
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8;
+  if (!turns.length) return [];
+
+  const trimmedQuery = String(query || "").trim();
+  if (!trimmedQuery) {
+    return turns.slice(-limit).reverse().map((turn) => ({ turn, score: 1, matchedTerms: [] }));
+  }
+
+  const queryTokens = tokenizeForSearch(trimmedQuery);
+  const uniqueQueryTerms = new Map();
+  for (const { term, weight } of queryTokens) {
+    // Single-character queries still produce a full-weight token. The
+    // fallback unigrams of a longer CJK phrase otherwise match common words.
+    if (weight === 0.3) continue;
+    uniqueQueryTerms.set(term, Math.max(uniqueQueryTerms.get(term) || 0, weight));
+  }
+  if (!uniqueQueryTerms.size) return [];
+
+  const termMaps = turns.map((turn) => buildTurnTermMap(turn, uniqueQueryTerms));
+  const docFreq = new Map();
+  for (const map of termMaps) {
+    for (const term of map.keys()) docFreq.set(term, (docFreq.get(term) || 0) + 1);
+  }
+
+  const totalDocs = turns.length;
+  const lowerQuery = trimmedQuery.toLowerCase();
+  const scored = [];
+  for (let i = 0; i < turns.length; i += 1) {
+    const turn = turns[i];
+    const map = termMaps[i];
+    let score = 0;
+    const matchedTerms = [];
+
+    if (turn.turnId.toLowerCase() === lowerQuery) {
+      score += 12;
+      matchedTerms.push(turn.turnId);
+    }
+
+    for (const [term, tf] of map) {
+      const qWeight = uniqueQueryTerms.get(term);
+      const df = docFreq.get(term) || 1;
+      const idf = Math.log(1 + (totalDocs - df + 0.5) / (df + 0.5));
+      const bm25 = (tf / (tf + 1.2)) * idf * qWeight;
+      score += bm25;
+      matchedTerms.push(term);
+    }
+
+    // Bonus for exact path or symbol substring match in files/keywords.
+    const pathAndKeywordHaystack = [
+      ...(turn.touchedFiles || []),
+      ...(turn.modifiedFiles || []),
+      ...(turn.keywords || []),
+    ].join("\n").toLowerCase();
+    for (const [term] of uniqueQueryTerms.entries()) {
+      if (term.length >= 4 && pathAndKeywordHaystack.includes(term)) {
+        score += 0.6;
+      }
+    }
+
+    if (score > 0) {
+      scored.push({
+        turn,
+        score: Number(score.toFixed(4)),
+        matchedTerms: dedupeStrings(matchedTerms, 16),
+      });
+    }
+  }
+
+  scored.sort((a, b) => (b.score - a.score) || ((b.turn.turnIndex || 0) - (a.turn.turnIndex || 0)));
+  return scored.slice(0, limit);
 }
 
 function appendJsonLineLocked(filePath, lineText) {
@@ -289,10 +401,30 @@ function createTurnIndexStore({
 } = {}) {
   const ns = ensureValidNamespace(namespace);
   const sid = ensureValidSessionId(sessionId);
-  const dir = path.join(path.resolve(workspaceRoot || process.cwd()), ".ufoo", "agent", ns, "context");
+  const dir = path.join(getWorkspacePaths(workspaceRoot || process.cwd()).agentDir, ns, "context");
   const turnsFile = path.join(dir, `${sid}.turns.jsonl`);
   const windowFile = path.join(dir, `${sid}.window.json`);
   const sanitize = typeof redact === "function" ? redact : (value) => value;
+  let snapshot;
+
+  // The window manager is read-only and may prepare many successive tool
+  // rounds. Keep one immutable snapshot per store. Writers and other
+  // processes invalidate it via the journal identity and modification time.
+  function snapshotTurns() {
+    if (!fs.existsSync(turnsFile)) { snapshot = null; return []; }
+    return withFileLock(turnsFile, () => {
+      const stat = fs.statSync(turnsFile, { bigint: true });
+      const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+      if (snapshot?.stamp === stamp) return snapshot.records;
+      const { records } = readTurnsFromDisk(turnsFile);
+      for (const record of records) {
+        for (const value of Object.values(record)) if (Array.isArray(value)) Object.freeze(value);
+        Object.freeze(record);
+      }
+      snapshot = { stamp, records: Object.freeze(records) };
+      return snapshot.records;
+    });
+  }
 
   function listTurnsLocked(filter = {}) {
     const { records } = readTurnsFromDisk(turnsFile, { repairTornTail: false });
@@ -328,6 +460,7 @@ function createTurnIndexStore({
 
   function upsertTurn(record, options = {}) {
     return withFileLock(turnsFile, () => {
+      snapshot = null;
       const { records } = readTurnsFromDisk(turnsFile, { repairTornTail: true });
       const existingIndex = records.findIndex((item) => item.turnId === record.turnId);
       const existing = existingIndex >= 0 ? records[existingIndex] : null;
@@ -350,112 +483,11 @@ function createTurnIndexStore({
   }
 
   function listTopics() {
-    const turns = listTurns();
-    const groups = new Map();
-    for (const turn of turns) {
-      const topic = normalizeTopic(turn.topic);
-      const existing = groups.get(topic);
-      if (!existing) {
-        groups.set(topic, {
-          topic,
-          turnCount: 1,
-          firstTurnIndex: turn.turnIndex,
-          lastTurnIndex: turn.turnIndex,
-          lastTurnId: turn.turnId,
-          modifiedFilesCount: (turn.modifiedFiles || []).length,
-          summary: turn.userSummary || turn.assistantSummary || turn.rawUserText || "",
-        });
-      } else {
-        existing.turnCount += 1;
-        existing.lastTurnIndex = Math.max(existing.lastTurnIndex, turn.turnIndex);
-        existing.lastTurnId = turn.turnId;
-        existing.modifiedFilesCount += (turn.modifiedFiles || []).length;
-        if (turn.userSummary || turn.assistantSummary) {
-          existing.summary = turn.userSummary || turn.assistantSummary;
-        }
-      }
-    }
-    return [...groups.values()].sort((a, b) => b.lastTurnIndex - a.lastTurnIndex);
+    return summarizeTopics(listTurns());
   }
 
   function search(query = "", options = {}) {
-    const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8;
-    const turns = listTurns({
-      topic: options.topic,
-      outcomes: options.outcomes,
-      excludeTurnIds: options.excludeTurnIds,
-    });
-    if (!turns.length) return [];
-
-    const trimmedQuery = String(query || "").trim();
-    if (!trimmedQuery) {
-      return turns.slice(-limit).reverse().map((turn) => ({ turn, score: 1, matchedTerms: [] }));
-    }
-
-    const queryTokens = tokenizeForSearch(trimmedQuery);
-    const uniqueQueryTerms = new Map();
-    for (const { term, weight } of queryTokens) {
-      uniqueQueryTerms.set(term, Math.max(uniqueQueryTerms.get(term) || 0, weight));
-    }
-    if (!uniqueQueryTerms.size) return [];
-
-    const termMaps = turns.map((turn) => buildTurnTermMap(turn));
-    const docFreq = new Map();
-    for (const term of uniqueQueryTerms.keys()) {
-      let df = 0;
-      for (const map of termMaps) {
-        if (map.has(term)) df += 1;
-      }
-      docFreq.set(term, df);
-    }
-
-    const totalDocs = turns.length;
-    const lowerQuery = trimmedQuery.toLowerCase();
-    const scored = [];
-    for (let i = 0; i < turns.length; i += 1) {
-      const turn = turns[i];
-      const map = termMaps[i];
-      let score = 0;
-      const matchedTerms = [];
-
-      if (turn.turnId.toLowerCase() === lowerQuery) {
-        score += 12;
-        matchedTerms.push(turn.turnId);
-      }
-
-      for (const [term, qWeight] of uniqueQueryTerms.entries()) {
-        const tf = map.get(term) || 0;
-        if (tf <= 0) continue;
-        const df = docFreq.get(term) || 1;
-        const idf = Math.log(1 + (totalDocs - df + 0.5) / (df + 0.5));
-        const bm25 = (tf / (tf + 1.2)) * idf * qWeight;
-        score += bm25;
-        matchedTerms.push(term);
-      }
-
-      // Bonus for exact path or symbol substring match in files/keywords.
-      const pathAndKeywordHaystack = [
-        ...(turn.touchedFiles || []),
-        ...(turn.modifiedFiles || []),
-        ...(turn.keywords || []),
-      ].join("\n").toLowerCase();
-      for (const [term] of uniqueQueryTerms.entries()) {
-        if (term.length >= 4 && pathAndKeywordHaystack.includes(term)) {
-          score += 0.6;
-        }
-      }
-
-      if (score > 0) {
-        scored.push({
-          turn,
-          score: Number(score.toFixed(4)),
-          matchedTerms: dedupeStrings(matchedTerms, 16),
-        });
-      }
-    }
-
-    scored.sort((a, b) => (b.score - a.score) || ((b.turn.turnIndex || 0) - (a.turn.turnIndex || 0)));
-    return scored.slice(0, limit);
+    return rankTurns(listTurns(options), query, options);
   }
 
   function loadWindowState() {
@@ -484,6 +516,7 @@ function createTurnIndexStore({
   }
 
   function remove() {
+    snapshot = null;
     for (const filePath of [turnsFile, windowFile]) {
       try {
         if (fs.existsSync(filePath)) fs.rmSync(filePath, { force: true });
@@ -499,9 +532,11 @@ function createTurnIndexStore({
     sessionId: sid,
     upsertTurn,
     listTurns,
+    snapshotTurns,
     getTurn,
     listTopics,
     search,
+    rankTurns,
     loadWindowState,
     saveWindowState,
     remove,
@@ -510,6 +545,8 @@ function createTurnIndexStore({
 
 module.exports = {
   createTurnIndexStore,
+  rankTurns,
+  summarizeTopics,
   normalizeTopic,
   tokenizeForSearch,
 };

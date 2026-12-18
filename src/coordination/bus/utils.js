@@ -65,6 +65,22 @@ function isPidAlive(pid) {
 const PID_COMMAND_CACHE_TTL_MS = 2000;
 const PID_COMMAND_CACHE_MAX = 512;
 const pidCommandCache = new Map();
+const managedChildren = new Map();
+const isAgentCommand = cmd => /(claude|codex|agy|grok|kimi|node|pi-mono|ufoo|ucode)/i.test(cmd);
+
+// Only the spawning daemon has a live ChildProcess handle. Persisted PIDs,
+// external wrappers and detached runners still need the normal identity check.
+function trackAgentChild(child) {
+  const pid = child?.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 1 || child.spawnfile !== process.execPath) return () => {};
+  pidCommandCache.delete(pid);
+  managedChildren.set(pid, child);
+  return () => {
+    if (managedChildren.get(pid) !== child) return;
+    managedChildren.delete(pid);
+    pidCommandCache.delete(pid);
+  };
+}
 
 /**
  * 获取进程命令名（用于校验 PID 是否仍属于 agent 进程）
@@ -72,7 +88,7 @@ const pidCommandCache = new Map();
 function getPidCommand(pid) {
   if (!pid || pid === 0) return "";
   const now = Date.now();
-  const cached = pidCommandCache.get(pid);
+  const cached = pidCommandCache.get(Number(pid));
   if (cached && now - cached.ts < PID_COMMAND_CACHE_TTL_MS) {
     return cached.cmd;
   }
@@ -91,7 +107,7 @@ function getPidCommand(pid) {
   if (pidCommandCache.size >= PID_COMMAND_CACHE_MAX) {
     pidCommandCache.clear();
   }
-  pidCommandCache.set(pid, { cmd, ts: now });
+  pidCommandCache.set(Number(pid), { cmd, ts: Date.now() });
   return cmd;
 }
 
@@ -100,9 +116,12 @@ function getPidCommand(pid) {
  */
 function isAgentPidAlive(pid) {
   if (!isPidAlive(pid)) return false;
+  const id = Number(pid);
+  if (id === process.pid && isAgentCommand(process.execPath)) return true;
+  const child = managedChildren.get(id);
+  if (child && child.exitCode === null && child.signalCode === null) return true;
   const cmd = getPidCommand(pid);
-  if (!cmd) return true;
-  return /(claude|codex|agy|grok|kimi|node|pi-mono|ufoo|ucode)/i.test(cmd);
+  return !cmd || isAgentCommand(cmd);
 }
 
 /**
@@ -402,6 +421,7 @@ module.exports = {
   subscriberToSafeName,
   safeNameToSubscriber,
   isPidAlive,
+  trackAgentChild,
   getPidCommand,
   isAgentPidAlive,
   isMetaActive,

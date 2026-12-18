@@ -1,5 +1,6 @@
 const os = require("os");
 const { createCommandExecutor } = require("../../../src/app/chat/commandExecutor");
+const { getControllerDir, resolveControllerRoot } = require("../../../src/storage/home");
 
 function createHarness(overrides = {}) {
   const logs = [];
@@ -379,7 +380,24 @@ describe("chat commandExecutor", () => {
     await executor.handleLaunchCommand(["ufoo", "nickname=core2"]);
 
     expect(options.send).not.toHaveBeenCalled();
-    expect(logs.some((entry) => entry.text.includes("Unknown internal agent type. Use: claude, codex, ucode, or agy"))).toBe(true);
+    expect(logs.some((entry) => entry.text.includes("Unknown internal agent type. Use: claude, codex, ucode, agy, or acp:<id>"))).toBe(true);
+  });
+
+  test("handleLaunchCommand uses configured defaultWorkerAgent when agent argument is omitted", async () => {
+    const { executor, options } = createHarness({
+      loadConfig: jest.fn(() => ({ agentProvider: "codex-cli", defaultWorkerAgent: "claude" })),
+    });
+
+    await executor.handleLaunchCommand(["nickname=helper"]);
+
+    expect(options.send).toHaveBeenCalledWith({
+      type: "launch_agent",
+      agent: "claude",
+      count: 1,
+      nickname: "helper",
+      prompt_profile: "",
+      internal_only: true,
+    });
   });
 
   test("handleLaunchCommand forwards prompt profile", async () => {
@@ -473,9 +491,9 @@ describe("chat commandExecutor", () => {
     expect(logs.some((entry) => entry.text.includes("implementation-lead"))).toBe(true);
   });
 
-  test("handleSoloCommand run sends launch_agent with prompt profile", async () => {
+  test("handleSoloCommand run sends launch_agent with prompt profile using defaultWorkerAgent", async () => {
     const { executor, options } = createHarness({
-      loadConfig: jest.fn(() => ({ agentProvider: "claude-cli" })),
+      loadConfig: jest.fn(() => ({ agentProvider: "codex-cli", defaultWorkerAgent: "claude" })),
     });
 
     await executor.handleSoloCommand(["run", "design-critic", "nickname=designer"]);
@@ -803,32 +821,33 @@ describe("chat commandExecutor", () => {
   });
 
   test("handleProjectCommand list hides global controller row in global mode", async () => {
-    const home = os.homedir();
+    const controllerRoot = resolveControllerRoot();
     const { executor, logs } = createHarness({
       globalMode: true,
       listProjects: jest.fn(() => [
-        { project_root: home, project_name: "home", status: "running" },
+        { project_root: controllerRoot, project_name: "global-controller", status: "running" },
         { project_root: "/tmp/other", project_name: "other", status: "running" },
       ]),
-      getCurrentProject: jest.fn(() => ({ project_root: home, project_name: "global-controller" })),
+      getCurrentProject: jest.fn(() => ({ project_root: controllerRoot, project_name: "global-controller" })),
     });
 
     await executor.handleProjectCommand(["list"]);
 
     expect(logs.some((entry) => entry.text.includes("/tmp/other"))).toBe(true);
-    expect(logs.some((entry) => entry.text.includes(home))).toBe(false);
+    expect(logs.some((entry) => entry.text.includes(controllerRoot))).toBe(false);
   });
 
   test("handleProjectCommand current reports global controller in global mode", async () => {
+    const controllerRoot = resolveControllerRoot();
     const { executor, logs } = createHarness({
       globalMode: true,
-      getCurrentProject: jest.fn(() => ({ project_root: os.homedir(), project_name: "global-controller" })),
+      getCurrentProject: jest.fn(() => ({ project_root: controllerRoot, project_name: "global-controller" })),
     });
 
     await executor.handleProjectCommand(["current"]);
 
     expect(logs.some((entry) => entry.text.includes("global controller"))).toBe(true);
-    expect(logs.some((entry) => entry.text.includes(".ufoo"))).toBe(true);
+    expect(logs.some((entry) => entry.text.includes(getControllerDir()))).toBe(true);
   });
 
   test("handleProjectCommand switch joins spaced path arguments", async () => {
@@ -1086,7 +1105,17 @@ describe("chat commandExecutor", () => {
     await executor.handleSettingsCommand(["router", ...args]);
     expect(options.saveConfig).not.toHaveBeenCalled();
     expect(options.restartDaemon).not.toHaveBeenCalled();
-    expect(logs.some((entry) => entry.text.includes("Unknown settings section. Use: show, agent, ucode"))).toBe(true);
+    expect(logs.some((entry) => entry.text.includes("Unknown settings section. Use: show, agent, worker, ucode"))).toBe(true);
+  });
+
+  test("handleSettingsCommand worker updates default_worker_agent via applyAgentSettings", async () => {
+    const applyAgentSettings = jest.fn().mockResolvedValue({ ok: true });
+    const { executor, logs } = createHarness({ applyAgentSettings });
+
+    await executor.handleSettingsCommand(["worker", "ucode"]);
+
+    expect(applyAgentSettings).toHaveBeenCalledWith({ default_worker_agent: "ucode" });
+    expect(logs.some((entry) => entry.text.includes("default worker engine set to ucode"))).toBe(true);
   });
 
   test("handleUfooCommand with legacy single-token arg silently checks messages", async () => {

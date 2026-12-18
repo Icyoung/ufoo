@@ -1,9 +1,9 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 
 function getUsageFilePath(workspaceRoot = process.cwd()) {
-  const root = path.resolve(workspaceRoot || process.cwd());
-  return path.join(root, ".ufoo", "agent", "ucode", "usage.jsonl");
+  return path.join(getWorkspacePaths(workspaceRoot || process.cwd()).agentDir, "ucode", "usage.jsonl");
 }
 
 function toUsageCount(value) {

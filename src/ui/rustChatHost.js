@@ -84,7 +84,11 @@ function historyToEntries(rows) {
     // Strip presentation tags without eating code such as { value: 1 }.
     .replace(/\{\/?(?:[a-z]+(?:-[a-z]+)*-(?:fg|bg)|#[\da-f]{3,8}-(?:fg|bg)|bold|italic|underline|blink|inverse|invisible|normal|reset|escape)\}/gi, "")
     .replace(/\{open\}/g, "{").replace(/\{close\}/g, "}");
-  return list.map((row, index) => {
+  return list.filter((row) => {
+    const source = row && typeof row === "object" ? row : { text: row };
+    const sourceType = String(source.sourceType || source.type || source.kind || "system");
+    return sourceType !== "turn_meta";
+  }).map((row, index) => {
     const source = row && typeof row === "object" ? row : { text: row };
     const meta = source.meta && typeof source.meta === "object" ? source.meta : {};
     const sourceType = String(source.sourceType || source.type || source.kind || "system");
@@ -199,6 +203,9 @@ async function runChatRust(projectRoot, options = {}) {
   const streamIds = new Map();
   const streamLabels = new Map();
   let mainSubmissionRev = 0;
+  const activeMainRuns = new Map();
+  const mainTurnStartedAt = new Map();
+  const persistedTurnMetaIds = new Set();
   let hostRef = null;
   let daemonSend = () => {};
   let daemonCoordinator = null;
@@ -222,23 +229,29 @@ async function runChatRust(projectRoot, options = {}) {
 
   async function applyAgentSettings(patch) {
     const root = activeProjectRoot;
-    const model = patch.agent_model ?? patch.agentModel;
+    const { modelForSettingsCheck, confirmAgentModel } = require("../agents/providers/modelSettings");
+    const current = loadConfig(root);
+    const model = modelForSettingsCheck(patch, current);
+    let catalog;
     if (model) {
-      const current = loadConfig(root);
       const provider = patch.agent_provider ?? patch.agentProvider ?? current.agentProvider;
       const agentBaseUrl = patch.agent_base_url ?? patch.agentBaseUrl ?? current.agentBaseUrl;
-      const confirmation = await require("../agents/providers/modelSettings").confirmAgentModel(root, model,
-        { config: { ...current, agentProvider: provider, agentBaseUrl } });
+      const confirmation = await confirmAgentModel(root, model,
+        { config: { ...current, agentModel: model, agentProvider: provider, agentBaseUrl } });
       if (!confirmation.allowed) return { ok: false, error: confirmation.error };
+      catalog = confirmation.catalog;
     }
     if (root !== activeProjectRoot) return { ok: false, error: "The active workspace changed. Try again." };
-    const applied = applySettingsPatch(root, patch);
+    const applied = applySettingsPatch(root, patch, { syncGlobal: true, catalog });
     if (!applied.ok) return applied;
     Object.assign(settings, loadConfig(activeProjectRoot));
     publish("settings.snapshot", applied.settings);
     if (applied.providerChanged) appendLocal("system", `Provider: ${applied.settings.agent_provider}`);
     if (patch.agent_model != null || patch.agentModel != null) appendLocal("system", `Model: ${applied.settings.agent_model}`);
     if (patch.agent_thinking != null || patch.agentThinking != null) appendLocal("system", `Thinking: ${applied.settings.agent_thinking}`);
+    if (patch.default_worker_agent != null || patch.defaultWorkerAgent != null) {
+      appendLocal("system", `Default worker engine: ${applied.settings.default_worker_agent}`);
+    }
     const restart = applied.providerChanged || patch.agent_base_url != null || patch.agent_api_key != null
       || patch.agentBaseUrl != null || patch.agentApiKey != null;
     if (restart && daemonCoordinator?.restart) {
@@ -704,11 +717,11 @@ async function runChatRust(projectRoot, options = {}) {
           tools.flush();
           for (const [key, id] of [...streamIds.entries()]) {
             if (action.publisher && key !== action.publisher) continue;
-            publish("stream.done", { id });
+            publish("stream.done", { id, ...(action.continuing && { continuing: true }) });
             streamIds.delete(key);
             streamLabels.delete(key);
           }
-          publish("status.set", { text: "ready", busy: false });
+          if (!action.continuing) publish("status.set", { text: "ready", busy: false });
           return;
         }
         if (action.type === "log/clear") {
@@ -839,8 +852,15 @@ async function runChatRust(projectRoot, options = {}) {
     const agents = controller.getAgentsSnapshot();
     const settingsSnap = buildSettingsSnapshot(settings);
     const projects = env.globalMode ? loadGlobalProjectRows(activeProjectRoot) : [];
+    const latestTurnMeta = [...history].reverse().find((row) => String(row?.sourceType || row?.type || row?.kind || "") === "turn_meta");
+    const lastTurnDurationMs = latestTurnMeta && Number.isFinite(latestTurnMeta.meta?.duration_ms ?? latestTurnMeta.duration_ms)
+      ? Math.max(0, Math.round(Number(latestTurnMeta.meta?.duration_ms ?? latestTurnMeta.duration_ms)))
+      : undefined;
+    const lastTurnOutcome = latestTurnMeta ? String(latestTurnMeta.meta?.turn_outcome || latestTurnMeta.turn_outcome || "") : "";
     return {
       status: "ready",
+      ...(lastTurnDurationMs !== undefined ? { last_turn_duration_ms: lastTurnDurationMs } : {}),
+      ...(lastTurnOutcome ? { last_turn_outcome: lastTurnOutcome } : {}),
       package_version: PACKAGE_VERSION,
       footer: agents.footer || "",
       entries: [
@@ -940,8 +960,38 @@ async function runChatRust(projectRoot, options = {}) {
         return { ok: true, count: items.length };
       }
       if (name === "task.cancel") {
-        publish("status.set", { text: "cancel requested", busy: false });
-        publish("stream.done", { id: "cancel" });
+        const runId = activeMainRuns.get(activeProjectRoot);
+        const startedAt = mainTurnStartedAt.get(activeProjectRoot) || 0;
+        mainTurnStartedAt.delete(activeProjectRoot);
+        const durationMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : undefined;
+        const endedAt = new Date().toISOString();
+        if (runId) daemonSend({ type: IPC_REQUEST_TYPES.AGENT_RUNTIME, operation: "cancel", task_run_id: runId });
+        if (startedAt > 0) {
+          const entryId = `turn-meta-${runId || `cancel-${Date.now()}`}`;
+          if (!persistedTurnMetaIds.has(entryId)) {
+            persistedTurnMetaIds.add(entryId);
+            try {
+              const { appendChatHistory } = require("../app/chat/historyStore");
+              appendChatHistory(activeProjectRoot || projectRoot, "turn_meta", "", {
+                id: entryId,
+                turn_id: runId || entryId,
+                duration_ms: durationMs,
+                ended_at: endedAt,
+                turn_outcome: "cancelled",
+              }, historyOptions());
+            } catch { /* best-effort */ }
+          }
+        }
+        publish("status.set", {
+          text: "cancelled",
+          busy: false,
+          ...(durationMs !== undefined ? { last_turn_duration_ms: durationMs, last_turn_outcome: "cancelled", last_turn_ended_at: endedAt } : {}),
+        });
+        publish("stream.done", {
+          id: "cancel",
+          outcome: "cancelled",
+          ...(durationMs !== undefined ? { duration_ms: durationMs, ended_at: endedAt } : {}),
+        });
         return { ok: true };
       }
       if (name === "agent.select") {
@@ -1122,7 +1172,8 @@ async function runChatRust(projectRoot, options = {}) {
           }
         }
         const beforeSubmit = mainSubmissionRev;
-        await controller.submitInput(text);
+        const insert = payload.force_send && !childOrLayout && !/^\s*[!/]/.test(text);
+        await controller.submitInput(text, insert ? { steerTaskRunId: activeMainRuns.get(activeProjectRoot) || "current" } : {});
         if (!childOrLayout && beforeSubmit === mainSubmissionRev) publish("status.set", { text: "ready", busy: false });
         return { ok: true, routed: text.trim() ? "submit" : "empty" };
       }
@@ -1137,6 +1188,70 @@ async function runChatRust(projectRoot, options = {}) {
     resolveAgentDisplayName: getAgentLabel,
     stripBlessedTags: stripTags,
     isOwnRequestId: (id) => ownRequestIds.has(id),
+    onRuntimeEvent(event) {
+      if (event.agentId !== "ufoo-agent" || !event.taskRunId) return;
+      const root = event.projectRoot || activeProjectRoot;
+      if (event.type === "task.started" || event.type === "model.started") {
+        const prevRun = activeMainRuns.get(root);
+        activeMainRuns.set(root, event.taskRunId);
+        if (!mainTurnStartedAt.has(root) || (prevRun && prevRun !== event.taskRunId)) {
+          mainTurnStartedAt.set(root, Date.now());
+        }
+      } else if (activeMainRuns.get(root) === event.taskRunId
+        && ["task.completed", "task.failed", "task.cancelled", "task.paused", "task.interrupted"].includes(event.type)) {
+        activeMainRuns.delete(root);
+      }
+    },
+    onRuntimeTurnEnded(event) {
+      if (!event || event.agentId !== "ufoo-agent") return;
+      const root = event.projectRoot || activeProjectRoot;
+      if (event.projectRoot && root !== activeProjectRoot) return;
+      const startedAt = mainTurnStartedAt.get(root) || 0;
+      mainTurnStartedAt.delete(root);
+      const type = String(event.type || "");
+      const outcome = type === "task.paused" ? "paused"
+        : type === "task.cancelled" ? "cancelled"
+          : type === "task.failed" ? "failed"
+            : type === "task.interrupted" ? "interrupted"
+              : "completed";
+      const endedAt = typeof event.endedAt === "string" && event.endedAt
+        ? event.endedAt
+        : (typeof event.time === "string" && event.time ? event.time : new Date().toISOString());
+      const endedMs = Number.isFinite(Date.parse(endedAt)) ? Date.parse(endedAt) : Date.now();
+      const durationMs = Number.isFinite(event.durationMs) && event.durationMs >= 0
+        ? Math.round(event.durationMs)
+        : startedAt > 0 ? Math.max(0, endedMs - startedAt) : undefined;
+      const runId = String(event.taskRunId || `turn-${Date.now()}`);
+      const entryId = `turn-meta-${runId}`;
+      if (!persistedTurnMetaIds.has(entryId)) {
+        persistedTurnMetaIds.add(entryId);
+        if (persistedTurnMetaIds.size > 500) persistedTurnMetaIds.delete(persistedTurnMetaIds.values().next().value);
+        try {
+          const { appendChatHistory } = require("../app/chat/historyStore");
+          appendChatHistory(root || projectRoot, "turn_meta", "", {
+            id: entryId,
+            turn_id: runId,
+            ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+            ended_at: endedAt,
+            turn_outcome: outcome,
+          }, historyOptions());
+        } catch { /* best-effort */ }
+      }
+      const statusText = outcome === "paused" ? "waiting for reply…"
+        : outcome === "cancelled" ? "cancelled"
+          : outcome === "failed" ? "error"
+            : outcome === "interrupted" ? "interrupted"
+              : "ready";
+      publish("status.set", {
+        text: statusText,
+        busy: false,
+        ...(durationMs !== undefined ? {
+          last_turn_duration_ms: durationMs,
+          last_turn_outcome: outcome,
+          last_turn_ended_at: endedAt,
+        } : {}),
+      });
+    },
     onInteractionClear: () => publish("interaction.clear", {}),
     logMessage: (kind, text) => {
       const normalized = kind === "error" ? "error"

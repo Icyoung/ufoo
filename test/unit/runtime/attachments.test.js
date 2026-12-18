@@ -13,6 +13,7 @@ const { buildCodexInput } = require("../../../src/agents/providers/codexThreadPr
 const { createOpenAiChatTransport } = require("../../../src/agents/providers/transports/openaiChatTransport");
 const { createAnthropicMessagesTransport } = require("../../../src/agents/providers/transports/anthropicMessagesTransport");
 const { createOpenAiResponsesTransport } = require("../../../src/agents/providers/transports/openaiResponsesTransport");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 // Valid minimal 1x1 PNG binary
 const TINY_PNG = Buffer.from(
@@ -51,16 +52,18 @@ describe("Attachment staging, multimodal vision blocks, and worker inputs", () =
       expect(specAtt.path).toBe(fs.realpathSync(localSpec).replace(/^\/private/, "") === localSpec ? localSpec : path.resolve(localSpec));
       expect(specAtt.preview_data_url).toBeUndefined();
 
-      // External image copied into .ufoo/attachments
+      const attachmentsDir = getUfooPaths(projectRoot).attachmentsDir;
+
+      // External image copied into workspace attachments dir
       expect(extImgAtt.kind).toBe("image");
       expect(extImgAtt.media_type).toBe("image/png");
-      expect(extImgAtt.path).toContain(path.join(".ufoo", "attachments"));
+      expect(path.dirname(extImgAtt.path)).toBe(attachmentsDir);
       expect(fs.existsSync(extImgAtt.path)).toBe(true);
       expect(extImgAtt.preview_data_url).toMatch(/^data:image\/png;base64,/);
 
-      // Base64 paste written into .ufoo/attachments
+      // Base64 paste written into workspace attachments dir
       expect(pasteAtt.kind).toBe("image");
-      expect(pasteAtt.path).toContain(path.join(".ufoo", "attachments"));
+      expect(path.dirname(pasteAtt.path)).toBe(attachmentsDir);
       expect(fs.existsSync(pasteAtt.path)).toBe(true);
     } finally {
       fs.rmSync(projectRoot, { recursive: true, force: true });

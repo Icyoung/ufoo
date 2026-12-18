@@ -3,6 +3,7 @@
 const { loadConfig } = require("../config");
 const { listAgentModels, confirmAgentModel } = require("../agents/providers/modelSettings");
 const { suggestThinkingLevels, normalizeThinkingLevel } = require("../agents/providers/thinkingLevels");
+const { resolveModelCapabilities, isAstra63 } = require("../agents/providers/modelCapabilities");
 
 const MODEL_COMMAND = "/settings agent model";
 const THINKING_COMMAND = "/settings agent thinking";
@@ -41,6 +42,14 @@ function createAgentSettingsController({ getProjectRoot, applyPatch, publish, fo
     catch (error) { return { ok: false, error: error.message }; }
     if (root !== getProjectRoot()) return { ok: false, error: "The active workspace changed. Try again." };
     if (!confirmation.allowed) return { ok: false, error: confirmation.error };
+    if (thinking && (isAstra63(model) || normalizeThinkingLevel(thinking) === "persistent")) {
+      const catalog = confirmation.catalog;
+      const caps = resolveModelCapabilities({ provider: loadConfig(root).agentProvider, model,
+        requestProfile: catalog?.requestProfile, catalogMeta: catalog?.modelDetails?.find(detail => detail.id === model) });
+      if (!caps.effort_levels.includes(normalizeThinkingLevel(thinking))) {
+        return { ok: false, error: `Thinking level "${thinking}" is unavailable for ${model} on this provider.` };
+      }
+    }
     const result = await applyPatch({ agent_model: model, ...(thinking ? { agent_thinking: thinking } : {}) });
     if (result.ok) {
       if (confirmation.warning) logMessage("system", "Model catalog unavailable; saved the supplied model ID.");
@@ -93,11 +102,18 @@ function createAgentSettingsController({ getProjectRoot, applyPatch, publish, fo
     if (!modelCommand && !/^\/settings\s+agent\s+thinking(?:\s|$)/.test(query)) return {};
     const root = getProjectRoot();
     const config = loadConfig(root);
-    const thinking = suggestThinkingLevels({ current: config.agentThinking });
-    const lists = { [THINKING_COMMAND]: thinking };
-    if (modelCommand) {
-      lists[`${modelCommand}/thinking`] = thinking;
+    const thinking = (model, catalogMeta, requestProfile) => {
+      if (!model) return suggestThinkingLevels({ current: config.agentThinking });
+      const caps = resolveModelCapabilities({ provider: config.agentProvider, model, catalogMeta, requestProfile });
+      return caps.supports_effort ? suggestThinkingLevels({ current: config.agentThinking, levels: caps.effort_levels }) : [];
+    };
+    const lists = { [THINKING_COMMAND]: thinking(config.agentModel) };
+    if (modelCommand || isAstra63(config.agentModel)) {
       const listed = await listModels(root).catch((error) => ({ ok: false, error: error.message }));
+      lists[THINKING_COMMAND] = thinking(config.agentModel, listed.modelDetails?.find(detail => detail.id === config.agentModel), listed.requestProfile);
+      if (!modelCommand) return lists;
+      const selected = query.trim().split(/\s+/)[modelCommand === "/model" ? 1 : 3] || config.agentModel;
+      lists[`${modelCommand}/thinking`] = thinking(selected, listed.modelDetails?.find(detail => detail.id === selected), listed.requestProfile);
       const ids = listed.ok ? listed.models.slice() : [];
       if (config.agentModel && (!listed.ok || listed.allowUnlistedModels) && !ids.includes(config.agentModel)) {
         ids.unshift(config.agentModel);

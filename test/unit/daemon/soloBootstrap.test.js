@@ -12,6 +12,7 @@ jest.mock("../../../src/code/launcher/ucodeBootstrap", () => ({
 const EventBus = require("../../../src/coordination/bus");
 const { prepareUcodeBootstrap } = require("../../../src/code/launcher/ucodeBootstrap");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
 const {
   resolveSoloPromptProfile,
   buildSoloBootstrap,
@@ -30,8 +31,7 @@ describe("daemon soloBootstrap", () => {
   beforeEach(() => {
     projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-solo-bootstrap-"));
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
+    saveAgentsData(paths.agentsFile, {
       schema_version: 1,
       created_at: new Date().toISOString(),
       agents: {
@@ -43,7 +43,7 @@ describe("daemon soloBootstrap", () => {
           last_seen: new Date().toISOString(),
         },
       },
-    }, null, 2));
+    });
     EventBus.mockReset();
     EventBus.mockImplementation(() => ({
       inject: jest.fn().mockResolvedValue(undefined),
@@ -114,39 +114,31 @@ describe("daemon soloBootstrap", () => {
   });
 
   test("resolves existing agent by its local nickname", () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-          status: "active",
-          activity_state: "ready",
-          last_seen: new Date().toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "ready",
+        last_seen: new Date().toISOString(),
+      };
+    });
 
     const resolved = resolveExistingAgent(projectRoot, "designer");
     expect(resolved.subscriberId).toBe("codex:test");
   });
 
   test("does not resolve stale active agent entries as existing live agents", () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-          status: "active",
-          activity_state: "ready",
-          last_seen: new Date(Date.now() - (31 * 1000)).toISOString(),
-          joined_at: new Date(Date.now() - (31 * 1000)).toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "ready",
+        last_seen: new Date(Date.now() - (31 * 1000)).toISOString(),
+        joined_at: new Date(Date.now() - (31 * 1000)).toISOString(),
+      };
+    });
 
     expect(resolveExistingAgent(projectRoot, "designer")).toBeNull();
     expect(resolveExistingAgent(projectRoot, "codex:test")).toBeNull();
@@ -173,19 +165,15 @@ describe("daemon soloBootstrap", () => {
   });
 
   test("detects active group ownership when live nickname uses runtime_nickname", () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-          status: "active",
-          activity_state: "ready",
-          last_seen: new Date().toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "ready",
+        last_seen: new Date().toISOString(),
+      };
+    });
     const groupPath = path.join(getUfooPaths(projectRoot).groupsDir, "grp-runtime-nick.json");
     fs.mkdirSync(path.dirname(groupPath), { recursive: true });
     fs.writeFileSync(groupPath, JSON.stringify({
@@ -207,20 +195,15 @@ describe("daemon soloBootstrap", () => {
   });
 
   test("detects active group ownership from the member subscriber ID", () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-
-          status: "active",
-          activity_state: "ready",
-          last_seen: new Date().toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "ready",
+        last_seen: new Date().toISOString(),
+      };
+    });
     const groupPath = path.join(getUfooPaths(projectRoot).groupsDir, "grp-scoped-nick.json");
     fs.mkdirSync(path.dirname(groupPath), { recursive: true });
     fs.writeFileSync(groupPath, JSON.stringify({
@@ -292,20 +275,16 @@ describe("daemon soloBootstrap", () => {
   });
 
   test("ignores stale active bus/runtime agreement for ownership proof", async () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-          status: "active",
-          activity_state: "ready",
-          last_seen: new Date(Date.now() - (31 * 1000)).toISOString(),
-          joined_at: new Date(Date.now() - (31 * 1000)).toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "ready",
+        last_seen: new Date(Date.now() - (31 * 1000)).toISOString(),
+        joined_at: new Date(Date.now() - (31 * 1000)).toISOString(),
+      };
+    });
     const groupPath = path.join(getUfooPaths(projectRoot).groupsDir, "grp-stale-live.json");
     fs.mkdirSync(path.dirname(groupPath), { recursive: true });
     fs.writeFileSync(groupPath, JSON.stringify({
@@ -338,7 +317,7 @@ describe("daemon soloBootstrap", () => {
     });
 
     expect(result.ok).toBe(true);
-    const saved = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const saved = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     expect(saved.agents["codex:test"]).toEqual(expect.objectContaining({
       bootstrap_kind: "solo",
       role_owner: "solo",
@@ -349,19 +328,15 @@ describe("daemon soloBootstrap", () => {
   });
 
   test("waitForSoloBootstrapReady honors activity_since for long-running working agents", async () => {
-    fs.writeFileSync(getUfooPaths(projectRoot).agentsFile, JSON.stringify({
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {
-        "codex:test": {
-          agent_type: "codex",
-          nickname: "designer",
-          status: "active",
-          activity_state: "working",
-          activity_since: new Date(Date.now() - 20).toISOString(),
-        },
-      },
-    }, null, 2));
+    updateAgentsData(getUfooPaths(projectRoot).agentsFile, (data) => {
+      data.agents["codex:test"] = {
+        agent_type: "codex",
+        nickname: "designer",
+        status: "active",
+        activity_state: "working",
+        activity_since: new Date(Date.now() - 20).toISOString(),
+      };
+    });
 
     const result = await waitForSoloBootstrapReady(projectRoot, "codex:test", {
       timeoutMs: 20,

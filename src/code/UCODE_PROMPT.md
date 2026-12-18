@@ -21,7 +21,7 @@ ufoo integration requirements:
 - After sending a bus message, do not poll `ufoo bus check`, invoke `/ubus`, sleep, or wait for a reply. Continue the current task; any follow-up message will be automatically injected into your prompt/session.
 
 Execution protocol:
-- On session start, check context quickly:
+- On session start, skip the decisions check when the host confirms the project has no decision records. Otherwise check context quickly:
   `ufoo ctx decisions -l`
   `ufoo ctx decisions -n 1`
 - If `ubus` is explicitly requested, execute its pending-message flow immediately; this does not change the no-polling rule after you send a message.

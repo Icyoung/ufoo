@@ -6,6 +6,7 @@ const EventBus = require("../../coordination/bus");
 const { DeliveryQueue } = require("../../coordination/bus/deliveryQueue");
 const { subscriberToSafeName } = require("../../coordination/bus/utils");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { BUS_STATUS_PHASES } = require("../contracts/eventContract");
 const { isInternalAgentMeta, isInternalDashboardEvent } = require("../contracts/agentMode");
 const { isAgentReportControlEvent, extractAgentReportControl, drainReportControlEvents } = require("./reportControlBus");
@@ -61,7 +62,7 @@ function startBusBridge(
     if (!agentId) return agentId;
     try {
       const busPath = getUfooPaths(projectRoot).agentsFile;
-      const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+      const bus = loadAgentsData(busPath);
       const meta = bus.agents && bus.agents[agentId];
       if (meta && meta.nickname) {
         return meta.nickname;
@@ -132,7 +133,7 @@ function startBusBridge(
   function readAgentsData() {
     try {
       const busPath = getUfooPaths(projectRoot).agentsFile;
-      return JSON.parse(fs.readFileSync(busPath, "utf8"));
+      return loadAgentsData(busPath);
     } catch {
       return {};
     }

@@ -294,4 +294,4 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
   return assertTransport({ ...messages, name: "antigravity" }, "antigravity");
 }
 
-module.exports = { createAntigravityTransport, resolveAgyUrl };
+module.exports = { createAntigravityTransport, resolveAgyUrl, agySessionId };

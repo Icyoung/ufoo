@@ -10,6 +10,7 @@ const {
   getSessionFilePath,
 } = require("../../../src/code/sessionStore");
 const { appendTurnMessages } = require("../../../src/code/conversation/sessionJournal");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("ucode session store", () => {
   let workspaceRoot = "";
@@ -102,7 +103,7 @@ describe("ucode session store", () => {
     });
     expect(saved.ok).toBe(true);
 
-    const sessionsDir = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "sessions");
+    const sessionsDir = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "sessions");
     const entries = fs.readdirSync(sessionsDir);
     expect(entries).toEqual(["sess-atomic.json"]);
 

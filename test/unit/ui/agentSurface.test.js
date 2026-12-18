@@ -472,3 +472,72 @@ test("rawMarkdown parses structured and legacy interaction prompts into pending_
   tui.accept({ type: "interaction", lines: ["Question: Ready?", "  (type your reply)"] });
   expect(tui.snapshot().entries.some((e) => e.kind === "system" && e.text.includes("Question: Ready?"))).toBe(true);
 });
+
+test("a cancelled worker question no longer offers stale answers", () => {
+  const view = createAgentSurface({ rawMarkdown: true });
+  view.accept({ type: "task_started", task_id: "old", message: "check file" });
+  view.accept({ type: "interaction", interaction: { id: "question", kind: "chat", prompt: "Which rows?" } });
+  expect(view.snapshot().pending_interaction).not.toBeNull();
+  view.accept({ type: "task_cancelled", task_id: "old" });
+  expect(view.snapshot().pending_interaction).toBeNull();
+  expect(view.snapshot().busy).toBe(false);
+});
+
+test("records turn duration, outcome, and end timestamp across active and passive ends with replay parity", () => {
+  const t0 = Date.parse("2026-12-18T02:00:00.000Z");
+  const desktop = createAgentSurface({ rawMarkdown: true });
+  const tui = createAgentSurface({ rawMarkdown: false });
+
+  for (const surface of [desktop, tui]) {
+    // 1. Active completion
+    surface.accept({ type: "task_started", task_id: "t1", message: "audit", observed_at: t0 });
+    surface.accept({ type: "text_delta", delta: "Done.", observed_at: t0 + 4000 });
+    surface.accept({ type: "task_completed", observed_at: t0 + 12300 });
+    expect(surface.snapshot()).toMatchObject({
+      busy: false,
+      last_turn_duration_ms: 12300,
+      last_turn_outcome: "completed",
+      last_turn_ended_at: "2026-12-18T02:00:12.300Z",
+    });
+
+    // 2. Active pause (interaction + task_paused), followed by passive cancel while waiting
+    surface.accept({ type: "task_started", task_id: "t2", message: "deploy?", observed_at: t0 + 20000 });
+    surface.accept({ type: "interaction", interaction: { id: "ask-1", kind: "chat", prompt: "Confirm?" }, observed_at: t0 + 26000 });
+    surface.accept({ type: "task_paused", durationMs: 6000, endedAt: "2026-12-18T02:00:26.000Z", observed_at: t0 + 26000 });
+    expect(surface.snapshot()).toMatchObject({
+      busy: false,
+      status: "Waiting for reply…",
+      last_turn_duration_ms: 6000,
+      last_turn_outcome: "paused",
+      last_turn_ended_at: "2026-12-18T02:00:26.000Z",
+    });
+    // Cancelling 5 minutes later keeps the active work duration (6000ms), not idle wait time
+    surface.accept({ type: "task_cancelled", observed_at: t0 + 326000 });
+    expect(surface.snapshot()).toMatchObject({
+      busy: false,
+      status: "cancelled",
+      last_turn_duration_ms: 6000,
+      last_turn_outcome: "cancelled",
+    });
+
+    // 3. Passive failure
+    surface.accept({ type: "task_started", task_id: "t3", message: "build", observed_at: t0 + 400000 });
+    surface.accept({ type: "task_failed", error: "boom", durationMs: 4500, endedAt: "2026-12-18T02:06:44.500Z" });
+    expect(surface.snapshot()).toMatchObject({
+      busy: false,
+      status: "error",
+      last_turn_duration_ms: 4500,
+      last_turn_outcome: "failed",
+      last_turn_ended_at: "2026-12-18T02:06:44.500Z",
+    });
+  }
+
+  // Desktop rawMarkdown retains per-turn turn_meta entries; TUI keeps entries clean
+  const desktopMetas = desktop.snapshot().entries.filter((e) => e.kind === "turn_meta");
+  expect(desktopMetas).toEqual([
+    expect.objectContaining({ id: "t1-meta", turn_id: "t1", duration_ms: 12300, turn_outcome: "completed", ended_at: "2026-12-18T02:00:12.300Z" }),
+    expect.objectContaining({ id: "t2-meta", turn_id: "t2", duration_ms: 6000, turn_outcome: "cancelled" }),
+    expect.objectContaining({ id: "t3-meta", turn_id: "t3", duration_ms: 4500, turn_outcome: "failed", ended_at: "2026-12-18T02:06:44.500Z" }),
+  ]);
+  expect(tui.snapshot().entries.filter((e) => e.kind === "turn_meta")).toHaveLength(0);
+});

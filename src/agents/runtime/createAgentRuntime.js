@@ -7,7 +7,9 @@ const { randomUUID, createHash } = require("crypto");
 const { createCommandStore } = require("./context/commandStore");
 const { stableStringify } = require("./core/stableJson");
 const { createRuntimeHooks, formatWakeEvent } = require("./tasks/hooks");
+const { createToolRegistry } = require("./tools/registry");
 
+const noTools = createToolRegistry();
 const terminal = new Set(["completed", "failed", "cancelled", "interrupted", "waiting_user"]);
 const EPHEMERAL_EVENTS = new Set(["model.phase", "message.delta", "thinking.delta"]);
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; } };
@@ -29,6 +31,7 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
   let controller = null;
   let activeTask = "";
   let activeTaskMeta = null;
+  let activeInputs = null;
   let activeRun = null;
   let runController = null;
   let closePromise = null;
@@ -56,9 +59,9 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
   });
   const commandStore = store && createCommandStore(store);
   const requireStore = () => { if (!store) throw new Error("durable runtime requires host.sessionStore"); };
-  const notify = () => {
-    if (!store) return;
-    const state = store.read();
+  const notify = (snapshot) => {
+    if (!store || !waiters.size) return;
+    const state = snapshot || store.read();
     for (const [id, listeners] of waiters) {
       const task = state.tasks[id];
       if (task && terminal.has(task.status)) { listeners.forEach((resolve) => resolve(task)); waiters.delete(id); }
@@ -70,9 +73,18 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
     if (state.owner && pidAlive(state.owner.pid)) throw Object.assign(new Error("runtime session already owned"), { code: "runtime_busy" });
     const selectedCapabilities = composition.capabilities.map((capability) => capability.id);
     interruptedTasks = Object.values(state.tasks).filter((task) => task.status === "running");
-    return [...interruptedTasks.map((task) => ({
-      type: "task.interrupted", taskRunId: task.taskRunId, error: "owner stopped; inspect effects before resubmitting",
-    })), { type: "runtime.opened", owner: { id: ownerId, pid: process.pid, profile: profile && profile.id || "custom", capabilities: selectedCapabilities } }];
+    const interruptedAtMs = Date.now();
+    const interruptedAtIso = new Date(interruptedAtMs).toISOString();
+    return [...interruptedTasks.map((task) => {
+      const startedMs = task.startedAt ? Date.parse(task.startedAt) : NaN;
+      return {
+        type: "task.interrupted",
+        taskRunId: task.taskRunId,
+        error: "owner stopped; inspect effects before resubmitting",
+        ...(Number.isFinite(startedMs) ? { durationMs: Math.max(0, interruptedAtMs - startedMs) } : {}),
+        endedAt: interruptedAtIso,
+      };
+    }), { type: "runtime.opened", owner: { id: ownerId, pid: process.pid, profile: profile && profile.id || "custom", capabilities: selectedCapabilities } }];
   });
   if (interruptedTasks.length && typeof host.onTasksInterrupted === "function") {
     try { host.onTasksInterrupted(interruptedTasks); } catch {}
@@ -110,16 +122,17 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       }
       return null;
     }
-    const before = store.read();
-    const task = before.tasks[event.taskRunId];
-    event = { version: 1, projectId: host.projectId || "", agentId: host.agentId || "", sessionId: before.sessionId,
-      requestId: task?.request.requestId || "", taskId: task?.request.taskId || event.taskRunId || "", attemptId: task?.attemptId || "",
-      traceId: task?.request.traceId || task?.request.taskId || event.taskRunId || "",
-      parentTaskRunId: task?.request.parentTaskRunId || "", parentSessionId: task?.request.parentSessionId || "", ...event };
     let sequence;
-    const snapshot = store.transaction((state) => { sequence = state.sequence + 1; return [event]; });
+    const snapshot = store.transaction((state) => {
+      const task = state.tasks[event.taskRunId];
+      sequence = state.sequence + 1;
+      return [{ version: 1, projectId: host.projectId || "", agentId: host.agentId || "", sessionId: state.sessionId,
+        requestId: task?.request.requestId || "", taskId: task?.request.taskId || event.taskRunId || "", attemptId: task?.attemptId || "",
+        traceId: task?.request.traceId || task?.request.taskId || event.taskRunId || "",
+        parentTaskRunId: task?.request.parentTaskRunId || "", parentSessionId: task?.request.parentSessionId || "", ...event }];
+    });
     const committed = store.events({ after: sequence - 1 }).find((entry) => entry.sequence === sequence);
-    notify();
+    notify(snapshot);
     if (host.eventSink) {
       try { await host.eventSink(committed); }
       catch (error) { if (host.onObserverError) host.onObserverError(error); }
@@ -154,18 +167,33 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
         parentTaskRunId: task.request.parentTaskRunId || "",
         parentSessionId: task.request.parentSessionId || "",
       };
+      let attemptStartedAt = Date.now();
       try {
         const execute = async (signal) => {
+          // Bind steering to one invocation. A pause keeps undelivered inputs
+          // on this task until the actual interaction has been answered.
+          if (host.canSteerRequest?.(task.request)) {
+            activeInputs = (task.inputs || []).filter(input => !input.applied);
+          }
+          attemptStartedAt = Date.now();
           await record({ type: "task.started", taskRunId: activeTask, attemptId });
           const prepared = task.answer !== undefined && task.result && host.resumeRequest
             ? await host.resumeRequest(task, task.answer)
             : host.prepareRequest ? await host.prepareRequest(task.request, task) : { prompt: task.request.text };
-          return runtime.run({ ...prepared, requestId: task.request.requestId,
-            requestKind: task.request.requestKind || prepared.requestKind,
-            taskId: task.request.taskId || task.taskRunId, taskRunId: task.taskRunId, attemptId,
-            traceId: task.request.traceId || task.request.taskId || task.taskRunId,
-            parentTaskRunId: task.request.parentTaskRunId || "", parentSessionId: task.request.parentSessionId || "",
-            signal, onEvent: record });
+          const stepInput = activeInputs && {
+            hasPending: () => activeInputs.length > 0,
+            take: () => activeInputs.splice(0).map(input => ({
+              id: input.requestId, content: host.prepareStepInput ? host.prepareStepInput(input) : input.text,
+            })),
+          };
+          try {
+            return await runtime.run({ ...prepared, stepInput, requestId: task.request.requestId,
+              requestKind: task.request.requestKind || prepared.requestKind,
+              taskId: task.request.taskId || task.taskRunId, taskRunId: task.taskRunId, attemptId,
+              traceId: task.request.traceId || task.request.taskId || task.taskRunId,
+              parentTaskRunId: task.request.parentTaskRunId || "", parentSessionId: task.request.parentSessionId || "",
+              signal, onEvent: record });
+          } finally { activeInputs = null; }
         };
         const result = host.taskScheduler
           ? await host.taskScheduler.schedule({ id: task.taskRunId, resourceKey: task.request.resourceKey || "", signal: controller.signal }, execute)
@@ -188,7 +216,9 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
             if (settledEvent && settledEvent.type) await record(settledEvent);
           } catch {}
         }
+        const settledAtMs = Date.now();
         await record({ type: result.waitingUserInteraction ? "task.paused" : "task.completed", taskRunId: activeTask,
+          durationMs: Math.max(0, settledAtMs - attemptStartedAt), endedAt: new Date(settledAtMs).toISOString(),
           result: terminal });
       } catch (error) {
         if (store.read().tasks[activeTask]?.status === "completed") {
@@ -211,9 +241,12 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
             if (settledEvent && settledEvent.type) await record(settledEvent);
           } catch {}
         }
+        const settledAtMs = Date.now();
         await record({ type: cancelled ? "task.cancelled" : "task.failed",
-          taskRunId: activeTask, error: error.message, code: error.code || "runtime_error", ...(error.result ? { result: errTerminal } : {}) });
-      } finally { activeTask = ""; activeTaskMeta = null; controller = null; }
+          taskRunId: activeTask, error: error.message, code: error.code || "runtime_error",
+          durationMs: Math.max(0, settledAtMs - attemptStartedAt), endedAt: new Date(settledAtMs).toISOString(),
+          ...(error.result ? { result: errTerminal } : {}) });
+      } finally { activeTask = ""; activeTaskMeta = null; activeInputs = null; controller = null; }
     }
   }
   function startPump() {
@@ -222,8 +255,9 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       if (host.onError) host.onError(error);
     }).finally(() => {
       pumpPromise = null;
-      notify();
-      const tasks = Object.values(store.read().tasks);
+      const state = store.read();
+      notify(state);
+      const tasks = Object.values(state.tasks);
       if (!closed && tasks.some(task => task.status === "queued" && (!task.request.runtimeEvent || !tasks.some(item => item.status === "waiting_user")))) startPump();
     });
   }
@@ -247,10 +281,16 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       try {
         const activeTransport = input.transport || transport;
         assertTransport(activeTransport);
+        // A host may restrict one invocation without mutating the session's
+        // tools. Omit capability policies (including legacy command parsing)
+        // and reject even unsolicited provider tool calls.
+        const restricted = input.allowTools === false;
+        const tools = restricted ? noTools
+          : input.toolBindings ? composition.tools.withBindings(input.toolBindings) : composition.tools;
         activeRun = runAgentLoop({
           ...defaults, ...input, transport: activeTransport,
-          runtimeHooks: hooks,
-          tools: composition.tools, policies: composition.policies,
+          runtimeHooks: restricted ? null : hooks,
+          tools, policies: restricted ? [] : composition.policies,
           signal: runController.signal,
         });
         return await activeRun;
@@ -274,12 +314,24 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       if (Array.isArray(request.attachments) && !request.attachments.length) delete request.attachments;
       if (request.requestMeta && !Object.keys(request.requestMeta).length) delete request.requestMeta;
       const fingerprint = createHash("sha256").update(stableStringify(request)).digest("hex");
-      let id;
+      let id, steering = false, inserted = false;
       const state = store.transaction((current) => {
         id = Object.prototype.hasOwnProperty.call(current.requests, request.requestId) ? current.requests[request.requestId] : "";
         if (id) {
-          if (current.tasks[id].request.fingerprint !== fingerprint) throw Object.assign(new Error("requestId reused with different content"), { code: "request_conflict" });
+          const previous = current.tasks[id];
+          steering = previous.request.requestId !== request.requestId;
+          const receipt = steering ? previous.inputs?.find(item => item.requestId === request.requestId) : previous.request;
+          if (receipt?.fingerprint !== fingerprint) throw Object.assign(new Error("requestId reused with different content"), { code: "request_conflict" });
           return [];
+        }
+        // When the addressed turn already settled, use the regular queue.
+        // Never redirect a late message into a different running task.
+        if (request.steerTaskRunId && activeInputs && !controller.signal.aborted
+          && (request.steerTaskRunId === activeTask || request.steerTaskRunId === "current")) {
+          if (activeInputs.length >= (host.maxQueuedTasks || 128)) throw Object.assign(new Error("runtime queue is full"), { code: "queue_full" });
+          id = activeTask;
+          steering = inserted = true;
+          return [{ type: "request.steered", taskRunId: id, request: { ...request, fingerprint } }];
         }
         if (Object.values(current.tasks).filter((task) => task.status === "queued").length >= (host.maxQueuedTasks || 128)) throw Object.assign(new Error("runtime queue is full"), { code: "queue_full" });
         id = `task_${randomUUID()}`;
@@ -288,8 +340,10 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
         const taskTitle = description.trim().split(/[。！？\n]/u)[0].slice(0, 72);
         return [{ type: "request.accepted", taskRunId: id, request: { ...request, taskTitle, fingerprint } }];
       });
-      startPump();
-      return { accepted: true, requestId: request.requestId, taskRunId: id, status: state.tasks[id].status, sequence: state.sequence };
+      if (inserted) activeInputs.push(state.tasks[id].inputs.at(-1));
+      if (!steering) startPump();
+      return { accepted: true, requestId: request.requestId, taskRunId: id, status: state.tasks[id].status, sequence: state.sequence,
+        ...(steering ? { steering: true } : {}) };
     },
     wake(event) {
       const original = store.read().tasks[event.ownerTaskRunId]?.request.text || "";
@@ -329,15 +383,17 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       if (!task) throw new Error("task not found");
       const targetId = task.taskRunId;
       hooks?.cancelOwner(targetId);
-      store.transaction(state => Object.values(state.tasks).filter(item => item.request.runtimeEvent && item.request.parentTaskRunId === targetId && item.status === "queued")
-        .map(item => ({ type: "task.cancelled", taskRunId: item.taskRunId, error: reason })));
-      if (controller && store.read().tasks[activeTask]?.request.runtimeEvent && store.read().tasks[activeTask]?.request.parentTaskRunId === targetId) controller.abort(reason);
-      notify();
+      const cancelAtIso = new Date().toISOString();
+      const cancelled = store.transaction(state => Object.values(state.tasks).filter(item => item.request.runtimeEvent && item.request.parentTaskRunId === targetId && item.status === "queued")
+        .map(item => ({ type: "task.cancelled", taskRunId: item.taskRunId, error: reason, durationMs: 0, endedAt: cancelAtIso })));
+      const activeRequest = cancelled.tasks[activeTask]?.request;
+      if (controller && activeRequest?.runtimeEvent && activeRequest.parentTaskRunId === targetId) controller.abort(reason);
+      notify(cancelled);
       if (terminal.has(task.status) && task.status !== "waiting_user") return { taskRunId: targetId, status: task.status };
       if (activeTask === targetId && controller) {
         store.append({ type: "task.cancel_requested", taskRunId: targetId, reason });
         controller.abort(reason);
-      } else store.append({ type: "task.cancelled", taskRunId: targetId, error: reason });
+      } else store.append({ type: "task.cancelled", taskRunId: targetId, error: reason, durationMs: 0, endedAt: cancelAtIso });
       notify();
       return { taskRunId: targetId, status: activeTask === targetId ? "cancelling" : "cancelled" };
     },

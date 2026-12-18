@@ -1,6 +1,7 @@
 "use strict";
 
 const { estimateModelInputCost } = require("./modelInputCost");
+const { buildHarnessMetrics } = require("./harnessMetrics");
 
 const CACHE_TTLS = ["5m", "1h", "30m", "12h"];
 const sumObserved = values => {
@@ -94,7 +95,9 @@ function aggregate(runs, requestsByRun) {
   const outcomes = Object.fromEntries(["completed", "failed", "cancelled", "interrupted", "running", "waiting_user", "queued", "unknown"].map(key => [key, runs.filter(r => r.status === key).length]));
   const finished = Object.entries(outcomes).filter(([key]) => terminal.has(key)).reduce((sum, [, count]) => sum + count, 0);
   const counts = {};
-  for (const run of runs) for (const [key, value] of Object.entries(run.counts)) counts[key] = (counts[key] || 0) + value;
+  for (const run of runs) for (const [key, value] of Object.entries(run.counts)) {
+    counts[key] = key === "maxEvictionLevel" ? Math.max(counts[key] || 0, value) : (counts[key] || 0) + value;
+  }
   const latency = {};
   for (const key of ["elapsedMs", "activeMs", "queueMs", "firstTextMs", "firstThinkingMs", "modelMs", "toolMs", "contextSelectMs", "waitingUserMs", "idleMs"]) latency[key] = distribution(runs.map(r => r.timings[key]));
   const tokenTotals = {};
@@ -349,6 +352,7 @@ function summarizeAgentPerformance(events, tasks = [], queues = [], options = {}
   const limit = options.includeRuns === false ? 0 : Math.min(100, Math.max(1, Math.floor(Number(options.limit) || 20)));
   return { version: 1, generatedAt: new Date(now).toISOString(), window: { since: options.since || null, until: options.until || null, selection: "run-start; until exclusive" },
     summary: aggregate(rows, requestsByRun), cohorts: [...groups.values()].sort((a, b) => b.runs.length - a.runs.length).slice(0, 100).map(g => ({ ...g.cohort, ...aggregate(g.runs, requestsByRun) })),
+    harness: buildHarnessMetrics(events, rows, options.harnessAssignments || delegated, options.missions || [], limit),
     delegations: { tasks: delegated.length, accepted, rejected, reported, awaitingAcceptance: delegated.filter(t => t.status === "reported").length,
       failed: delegated.filter(t => t.status === "failed").length, deliveryUncertain: delegated.filter(t => t.status === "delivery_uncertain").length,
       acceptedOfReviewed: rate(accepted, accepted + rejected), acceptedOfReported: rate(accepted, reported),

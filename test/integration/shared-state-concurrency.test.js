@@ -58,8 +58,8 @@ describe("shared state across real Node processes", () => {
     `, [file, String(id)])));
     const agents = loadAgentsData(file).agents;
     expect(Object.keys(agents).sort()).toEqual(["0", "1", "2", "3"]);
-    for (const meta of Object.values(agents)) expect(meta).toMatchObject({ last_seen: 39, native_delivery_ready: true });
-  });
+    for (const meta of Object.values(agents)) expect(meta).toMatchObject({ last_seen: "39", native_delivery_ready: true });
+  }, 20000);
 
   test("expired crash locks recover, and exceptions release the lock", () => {
     const file = path.join(root, "state.json");

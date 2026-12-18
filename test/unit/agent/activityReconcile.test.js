@@ -3,6 +3,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { ActivityDetector } = require("../../../src/agents/activity/activityDetector");
 const { createActivityStatePublisher } = require("../../../src/agents/activity/activityStatePublisher");
 const {
@@ -13,19 +15,17 @@ const {
 
 function makeTmpProject() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-reconcile-"));
-  const agentDir = path.join(root, ".ufoo", "agent");
-  const busDir = path.join(root, ".ufoo", "bus");
-  fs.mkdirSync(agentDir, { recursive: true });
-  fs.mkdirSync(path.join(busDir, "events"), { recursive: true });
-  const agentsFile = path.join(agentDir, "all-agents.json");
-  return { root, agentsFile };
+  const paths = getUfooPaths(root);
+  fs.mkdirSync(paths.agentDir, { recursive: true });
+  fs.mkdirSync(paths.busEventsDir, { recursive: true });
+  return { root, agentsFile: paths.agentsFile };
 }
 
 function writeAgents(agentsFile, agents) {
-  fs.writeFileSync(agentsFile, JSON.stringify({
+  saveAgentsData(agentsFile, {
     created_at: "2026-03-08T00:00:00.000Z",
     agents,
-  }, null, 2));
+  });
 }
 
 describe("activityReconcile", () => {
@@ -49,13 +49,13 @@ describe("activityReconcile", () => {
 
   test("clears inject-stamp working when detector is idle past grace", () => {
     const subscriber = "codex:stuck1";
-    const since = new Date(Date.now() - 6000).toISOString();
+    const now = Date.now();
+    const idleSince = now - 12000;
+    const since = new Date(now - 6000).toISOString();
     writeAgents(agentsFile, {
       [subscriber]: {
         status: "active",
-        activity_state: "working",
-        activity_detail: "inject",
-        activity_since: since,
+        activity_state: "starting",
       },
     });
 
@@ -71,7 +71,7 @@ describe("activityReconcile", () => {
       projectRoot: tmpDir,
     });
     // Publisher last published idle; disk still working (desync).
-    publisher.publish("idle");
+    publisher.publish("idle", { since: idleSince });
     writeAgents(agentsFile, {
       [subscriber]: {
         status: "active",
@@ -86,23 +86,25 @@ describe("activityReconcile", () => {
       publisher,
       agentsFile,
       subscriber,
+      now,
     });
     expect(result.ok).toBe(true);
     expect(result.reconciled).toBe(true);
     expect(result.reason).toBe("cleared");
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents[subscriber].activity_state).toBe("idle");
     expect(data.agents[subscriber].activity_detail).toBeUndefined();
   });
 
   test("waits for grace before clearing fresh inject stamp", () => {
     const subscriber = "codex:grace1";
-    const since = new Date().toISOString();
+    const now = Date.now();
+    const since = new Date(now).toISOString();
     writeAgents(agentsFile, {
       [subscriber]: {
         status: "active",
-        activity_state: "idle",
+        activity_state: "starting",
       },
     });
 
@@ -116,7 +118,7 @@ describe("activityReconcile", () => {
       subscriber,
       projectRoot: tmpDir,
     });
-    publisher.publish("idle");
+    publisher.publish("idle", { since: now - 1000 });
     writeAgents(agentsFile, {
       [subscriber]: {
         status: "active",
@@ -131,12 +133,12 @@ describe("activityReconcile", () => {
       publisher,
       agentsFile,
       subscriber,
-      now: Date.now(),
+      now,
     });
     expect(result.reconciled).toBe(false);
     expect(result.reason).toBe("grace");
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents[subscriber].activity_state).toBe("working");
   });
 
@@ -219,6 +221,8 @@ describe("activityStatePublisher reconcile", () => {
 
   test("reconcile republishes idle when disk disagrees despite lastState match", () => {
     const subscriber = "codex:repub1";
+    const t0 = Date.now() - 2000;
+    const t1 = Date.now() - 1000;
     writeAgents(agentsFile, {
       [subscriber]: { status: "active", activity_state: "starting" },
     });
@@ -228,7 +232,7 @@ describe("activityStatePublisher reconcile", () => {
       subscriber,
       projectRoot: tmpDir,
     });
-    expect(pub.publish("idle")).toBe(true);
+    expect(pub.publish("idle", { since: t0 })).toBe(true);
     expect(pub.publish("idle")).toBe(false);
 
     writeAgents(agentsFile, {
@@ -236,12 +240,13 @@ describe("activityStatePublisher reconcile", () => {
         status: "active",
         activity_state: "working",
         activity_detail: "inject",
+        activity_since: new Date(t1).toISOString(),
       },
     });
 
     expect(pub.publish("idle")).toBe(false);
     expect(pub.publish("idle", {}, { force: true, reconcile: true })).toBe(true);
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents[subscriber].activity_state).toBe("idle");
   });
 });

@@ -1,10 +1,14 @@
 import { t } from "../appearance";
+import { MissionSteps, missionStatus } from "./MissionSteps";
+import { HarnessMonitor } from "./HarnessMonitor";
+import { ReviewEntry } from "../reviews/ChangeReview";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowCounterClockwise,
   ArrowLeft,
   ArrowsClockwise,
+  CaretUpDown,
   Columns,
   DotsThree,
   Folder,
@@ -22,6 +26,7 @@ import type { DiffViewMode, DocFileItem, RightInspectorTab } from "../types";
 import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { MarkdownBlock } from "./MarkdownBlock";
 import { RightSidebarIcon } from "./WindowChromeIcons";
+import { badgeClass } from "./Badge";
 
 function splitFilePath(relPath: string): { name: string; dir: string } {
   const clean = String(relPath || "").replace(/\\/g, "/");
@@ -170,7 +175,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
 
   if (mode === "split") {
     return (
-      <div className="overflow-x-auto py-1 font-mono text-[11px] leading-[1.6] selectable-text">
+      <div style={{ tabSize: 4 }} className="overflow-x-auto py-1 font-mono text-[11px] leading-[1.6] selectable-text">
         {splitRows.map((row, idx) => {
           if (row.type === "banner") {
             return (
@@ -220,7 +225,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
   }
 
   return (
-    <div className="overflow-x-auto py-1 font-mono text-[11.5px] leading-[1.62] selectable-text">
+    <div style={{ tabSize: 4 }} className="min-w-full w-max py-1 font-mono text-[11.5px] leading-[1.62] selectable-text">
       {parsed.map((row, idx) => {
         if (row.kind === "hunk" || row.kind === "notice") {
           return (
@@ -251,7 +256,7 @@ function DiffViewer({ diff, mode }: { diff: string; mode: DiffViewMode }) {
               {row.newLine ?? row.oldLine ?? ""}
             </span>
             <span className={`w-3.5 shrink-0 select-none ${markerCls}`}>{marker}</span>
-            <span>{row.text || " "}</span>
+            <span className="pr-4">{row.text || " "}</span>
           </div>
         );
       })}
@@ -329,39 +334,61 @@ function ChangesPane() {
     if (res?.ok) setCommitMsg("");
   };
 
+  const formatWorktreeLabel = (wt: { isMain?: boolean; branch?: string; path: string }) => {
+    const name = wt.branch || wt.path.split("/").pop() || "main";
+    return wt.isMain ? name : `wt · ${name}`;
+  };
+
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       {/* Calm Single Summary Bar */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-3 text-[11.5px]">
-        <div className="flex items-center gap-2 min-w-0">
-          {snap && snap.worktrees.length > 1 ? (
-            <select
-              value={snap.worktreeRoot}
-              onChange={(e) => void refresh("", e.target.value)}
-              className="rounded-md border border-white/[0.08] bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-200 focus:outline-none max-w-[155px]"
+        <div className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
+          {snap && snap.worktrees.length > 1 ? (() => {
+            const currentLabel = activeWorktree
+              ? formatWorktreeLabel(activeWorktree)
+              : (snap.branch || "Working tree");
+            return (
+              <div
+                title={currentLabel}
+                className="relative inline-flex min-w-0 max-w-[155px] shrink items-center gap-1 rounded-md border border-white/[0.08] bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-200 hover:border-white/[0.14] focus-within:border-white/[0.2] transition-colors"
+              >
+                <span className="truncate">{currentLabel}</span>
+                <CaretUpDown size={11} className="shrink-0 text-zinc-500" />
+                <select
+                  aria-label="Switch worktree"
+                  value={snap.worktreeRoot}
+                  onChange={(e) => void refresh("", e.target.value)}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {snap.worktrees.map((wt) => (
+                    <option key={wt.path} value={wt.path}>
+                      {formatWorktreeLabel(wt)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })() : (
+            <span
+              title={snap?.branch || "Working tree"}
+              className="min-w-0 max-w-[155px] truncate font-mono text-[11px] text-zinc-400"
             >
-              {snap.worktrees.map((wt) => (
-                <option key={wt.path} value={wt.path}>
-                  {wt.isMain ? "main · " : "wt · "}
-                  {wt.branch || wt.path.split("/").pop()}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="font-mono text-[11px] text-zinc-400 truncate">
               {snap?.branch || "Working tree"}
             </span>
           )}
 
           {hasChanges && snap && (
-            <span className="shrink-0 font-mono text-[10.5px] text-zinc-500">
-              {snap.files.length} {snap.files.length === 1 ? "file" : "files"}
-              {(snap.totals.additions > 0 || snap.totals.deletions > 0) && (
+            <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] tabular-nums text-zinc-500">
+              {snap.totals.additions > 0 || snap.totals.deletions > 0 ? (
                 <>
-                  {" · "}
                   <span className="text-ui-emerald-400">+{snap.totals.additions}</span>{" "}
                   <span className="text-ui-rose-400">-{snap.totals.deletions}</span>
                 </>
+              ) : (
+                <span>
+                  {snap.files.length} {snap.files.length === 1 ? "file" : "files"}
+                </span>
               )}
             </span>
           )}
@@ -474,27 +501,6 @@ function ChangesPane() {
           <div className="mt-1 text-[11.5px] text-zinc-500">
             {t("File edits from ufoo or workers will appear here for review.")}
           </div>
-          {snap?.isGitRepo && (
-            <div className="mt-4 flex items-center gap-3 text-[11.5px]">
-              <button
-                type="button"
-                disabled={gitBusy}
-                onClick={() => void runGitAction("workspace.git.push", {}, "Pushed branch")}
-                className="text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
-              >
-                {t("Push branch")}
-              </button>
-              <span className="text-zinc-700">·</span>
-              <button
-                type="button"
-                disabled={gitBusy}
-                onClick={() => void runGitAction("workspace.git.create_pr", {}, "PR created")}
-                className="text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
-              >
-                {t("Create PR")}
-              </button>
-            </div>
-          )}
         </div>
       ) : (
         <>
@@ -622,71 +628,69 @@ function ChangesPane() {
           )}
 
           {/* Clean Unified / Split Diff Canvas */}
-          <div className="flex-1 min-h-0 overflow-y-auto bg-ui-canvas">
+          <div
+            className={`flex-1 min-h-0 bg-ui-canvas ${
+              state.diffViewMode === "unified" ? "overflow-auto" : "overflow-y-auto"
+            }`}
+          >
             <DiffViewer diff={snap?.diff || ""} mode={state.diffViewMode} />
           </div>
-
-          {/* Compact Contextual Commit Footer */}
-          {snap?.isGitRepo && (
-            <div className="shrink-0 border-t border-white/[0.06] bg-zinc-950/90 px-3 py-2.5 space-y-2">
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex flex-1 items-center min-w-0">
-                  <input
-                    type="text"
-                    value={commitMsg}
-                    onChange={(e) => setCommitMsg(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && commitMsg.trim()) {
-                        e.preventDefault();
-                        void handleCommit();
-                      }
-                    }}
-                    placeholder={t("Commit message (⌘⏎)…")}
-                    className="w-full rounded-lg border border-white/[0.08] bg-zinc-900 py-1.5 pl-2.5 pr-11 text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/45 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={gitBusy}
-                    onClick={() => void handleSuggestCommit()}
-                    title={t("Auto-fill commit message")}
-                    className="absolute right-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    {t("Auto")}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  disabled={gitBusy || !commitMsg.trim()}
-                  onClick={() => void handleCommit()}
-                  className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-[11.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-35 cursor-pointer"
-                >
-                  {t("Commit")}
-                </button>
-              </div>
-              <div className="flex items-center justify-end gap-3 text-[11px] text-zinc-500">
+        </>
+      )}
+      {snap?.isGitRepo && (
+        <div className="shrink-0 space-y-2 border-t border-white/[0.06] bg-zinc-950/90 px-3 py-2.5">
+          {hasChanges && (
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex flex-1 items-center min-w-0">
+                <input
+                  type="text"
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && commitMsg.trim()) {
+                      e.preventDefault();
+                      void handleCommit();
+                    }
+                  }}
+                  placeholder={t("Commit message (⌘⏎)…")}
+                  className="w-full rounded-lg border border-white/[0.08] bg-zinc-900 py-1.5 pl-2.5 pr-11 text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/45 focus:outline-none"
+                />
                 <button
                   type="button"
                   disabled={gitBusy}
-                  onClick={() => void runGitAction("workspace.git.push", {}, "Pushed branch")}
-                  className="hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
+                  onClick={() => void handleSuggestCommit()}
+                  title={t("Auto-fill commit message")}
+                  className="absolute right-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
                 >
-                  {t("Push")}
-                </button>
-                <span className="text-zinc-700">·</span>
-                <button
-                  type="button"
-                  disabled={gitBusy}
-                  onClick={() =>
-                    void runGitAction("workspace.git.create_pr", { title: commitMsg.trim() }, "PR created")
-                  }
-                  className="hover:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
-                >
-                  {t("Create PR")}
+                  {t("Auto")}
                 </button>
               </div>
+              <button
+                type="button"
+                disabled={gitBusy || !commitMsg.trim()}
+                onClick={() => void handleCommit()}
+                className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-[11.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-35 cursor-pointer"
+              >
+                {t("Commit")}
+              </button>
             </div>
           )}
-        </>
+          <div className="@container flex flex-wrap items-center justify-between gap-x-1 gap-y-1 text-[11.5px]">
+            <div className="flex items-center gap-2 text-zinc-400 @max-[292px]:gap-1 @max-[292px]:text-[11px]">
+              <button type="button" disabled={gitBusy} className="cursor-pointer py-1 hover:text-zinc-100 disabled:opacity-40"
+                onClick={() => void runGitAction("workspace.git.push", {}, "Pushed branch")}>
+                {t("Push")}
+              </button>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <button type="button" disabled={gitBusy} className="cursor-pointer py-1 hover:text-zinc-100 disabled:opacity-40"
+                onClick={() => void runGitAction("workspace.git.create_pr", { title: commitMsg.trim() }, "PR created")}>
+                {t("Create PR")}
+              </button>
+            </div>
+            <ReviewEntry worktreeRoot={snap.worktreeRoot} message={commitMsg.trim()} disabled={gitBusy || !hasChanges}
+              onCommitted={subject => setCommitMsg(prev => prev.trim() === subject ? "" : prev)} />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -818,7 +822,26 @@ function DocsPane() {
   const [query, setQuery] = useState("");
   const [browsingFiles, setBrowsingFiles] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [wrapLines, setWrapLines] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ufoo.desktop.codeWrap") === "1";
+    } catch {
+      return false;
+    }
+  });
   const anchorRef = useRef<HTMLDivElement>(null);
+
+  const toggleWrapLines = () => {
+    setWrapLines((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ufoo.desktop.codeWrap", next ? "1" : "0");
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
 
   const loadDoc = async (filePath?: string, q = query) => {
     await ufooBridge.sendCommand("workspace.docs", {
@@ -848,6 +871,7 @@ function DocsPane() {
 
   const doc = snap?.document;
   const isMarkdown = doc?.language === "markdown";
+  const isCodeView = Boolean(doc && !doc.error && !(doc.preview && doc.absolutePath) && !isMarkdown);
   const showExplorer = browsingFiles || !doc;
 
   const pinnedFiles = useMemo(
@@ -1033,8 +1057,23 @@ function DocsPane() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 text-[10.5px] text-zinc-500">
+        <div className="flex items-center gap-1.5 shrink-0 text-[10.5px] text-zinc-500">
           {doc.totalLines ? <span className="font-mono">{doc.totalLines}L</span> : null}
+          {isCodeView && (
+            <button
+              type="button"
+              aria-pressed={wrapLines}
+              onClick={toggleWrapLines}
+              title={wrapLines ? t("Disable line wrap") : t("Wrap long lines")}
+              className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                wrapLines
+                  ? "bg-white/[0.1] text-zinc-100"
+                  : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+              }`}
+            >
+              {t("Wrap")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopyPath(doc.path)}
@@ -1046,7 +1085,11 @@ function DocsPane() {
       </div>
 
       {/* Full-Height Editorial Markdown or Crisp Code Canvas */}
-      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto bg-ui-canvas">
+      <div
+        className={`flex-1 min-h-0 min-w-0 bg-ui-canvas ${
+          isCodeView && !wrapLines ? "overflow-auto" : "overflow-y-auto"
+        }`}
+      >
         {doc.error ? (
           <div className="m-3 rounded-lg border border-rose-500/25 bg-rose-500/10 p-3 text-[12px] text-ui-rose-300">
             {doc.error}
@@ -1059,7 +1102,12 @@ function DocsPane() {
             <MarkdownBlock text={doc.content || ""} onOpenFile={(p) => handleOpenFile(p)} />
           </div>
         ) : (
-          <div className="py-2.5 font-mono text-[11.5px] leading-[1.6] selectable-text">
+          <div
+            style={{ tabSize: 4 }}
+            className={`py-2.5 font-mono text-[11.5px] leading-[1.6] selectable-text ${
+              wrapLines ? "w-full min-w-0" : "min-w-full w-max"
+            }`}
+          >
             {(doc.content || "").split("\n").map((line, i) => {
               const lineNum = (doc.startLine || 1) + i;
               const isAnchor = doc.anchorLine === lineNum;
@@ -1067,16 +1115,32 @@ function DocsPane() {
                 <div
                   key={lineNum}
                   ref={isAnchor ? anchorRef : undefined}
-                  className={`flex px-2 ${
+                  className={`flex items-stretch ${
                     isAnchor
-                      ? "bg-blue-500/15 border-l-2 border-blue-400 text-[#fff]"
+                      ? "bg-blue-500/15 text-[#fff]"
                       : "text-zinc-300"
                   }`}
                 >
-                  <span className="w-9 shrink-0 select-none text-right pr-3 text-[10.5px] text-zinc-600">
-                    {lineNum}
+                  <span className="sticky left-0 z-10 shrink-0 select-none bg-ui-canvas">
+                    <span
+                      className={`block h-full min-w-[3.25rem] pl-2 pr-3 text-right tabular-nums text-[10.5px] ${
+                        isAnchor
+                          ? "border-l-2 border-blue-400 bg-blue-500/15 text-ui-blue-300"
+                          : "text-zinc-600"
+                      }`}
+                    >
+                      {lineNum}
+                    </span>
                   </span>
-                  <span className="whitespace-pre overflow-x-auto">{line || " "}</span>
+                  <span
+                    className={
+                      wrapLines
+                        ? "min-w-0 flex-1 whitespace-pre-wrap break-words pr-3"
+                        : "whitespace-pre pr-4"
+                    }
+                  >
+                    {line || " "}
+                  </span>
                 </div>
               );
             })}
@@ -1118,6 +1182,7 @@ type DecisionFilter = "all" | "open" | "resolved" | "archived";
 
 type DecisionConfirmAction =
   | { kind: "delete_one"; file: string; title: string }
+  | { kind: "cancel_mission"; id: string; title: string; projectRoot: string; revision: number }
   | { kind: "clear_closed"; count: number }
   | { kind: "clear_all"; count: number };
 
@@ -1129,9 +1194,9 @@ function decisionPillClass(status: string): string {
 }
 
 function ContextPane() {
-  const { state, notifyToast } = useWorkspace();
+  const { state, dispatch, notifyToast } = useWorkspace();
   const snap = state.contextSnapshot;
-  const [section, setSection] = useState<"decisions" | "memory">("decisions");
+  const [section, setSection] = useState<"missions" | "decisions" | "memory">("missions");
   const [statusFilter, setStatusFilter] = useState<DecisionFilter>("all");
   const [creatingDecision, setCreatingDecision] = useState(false);
   const [decTitle, setDecTitle] = useState("");
@@ -1146,6 +1211,7 @@ function ContextPane() {
   const [tidying, setTidying] = useState(false);
   const [confirmAction, setConfirmAction] = useState<DecisionConfirmAction | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  useEffect(() => { setConfirmAction(null); }, [state.activeRoot, state.scope]);
 
   const refreshContext = async () => {
     await ufooBridge.sendCommand("workspace.context", { operation: "snapshot" });
@@ -1186,6 +1252,25 @@ function ContextPane() {
   const allDecisions = snap?.decisions || [];
   const openCount = snap?.openDecisionCount ?? allDecisions.filter((d) => d.status === "open").length;
   const closedCount = allDecisions.filter((d) => d.status !== "open").length;
+  const activeMissions = snap?.missions?.active_missions || [];
+  const recentMissions = snap?.missions?.recent_terminal || snap?.missions?.recent_completed || [];
+  const automationSummary = snap?.automations;
+  const missionBadgeCount = (snap?.missions?.counts?.active || 0) + (snap?.missions?.counts?.needs_you || 0)
+    + (snap?.missions?.counts?.paused || 0);
+
+  const handleProgressionAction = async (operation: string, extra: Record<string, unknown> = {}) => {
+    try {
+      const res = await ufooBridge.sendCommand<{ ok?: boolean; error?: string }>("workspace.progression", {
+        operation,
+        projectRoot: snap?.projectRoot,
+        ...extra,
+      });
+      if (!res?.ok) throw new Error(res?.error || t("Action not confirmed. Check the mission before retrying."));
+      notifyToast(t(operation === "mission.cancel" ? "Mission ended. Existing changes were kept." : "Updated"));
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const filteredDecisions = useMemo(() => {
     if (statusFilter === "all") return allDecisions;
@@ -1250,7 +1335,11 @@ function ContextPane() {
     if (!confirmAction) return;
     setActionBusy(true);
     try {
-      if (confirmAction.kind === "delete_one") {
+      if (confirmAction.kind === "cancel_mission") {
+        await handleProgressionAction("mission.cancel", {
+          mission_id: confirmAction.id, expected_revision: confirmAction.revision, projectRoot: confirmAction.projectRoot,
+        });
+      } else if (confirmAction.kind === "delete_one") {
         const res = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>("workspace.context", {
           operation: "decision.delete",
           file: confirmAction.file,
@@ -1300,8 +1389,17 @@ function ContextPane() {
         <div className="inline-flex rounded-lg border border-white/[0.07] bg-zinc-900 p-0.5 text-[11.5px]">
           <button
             type="button"
+            onClick={() => setSection("missions")}
+            className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+              section === "missions" ? "bg-white/[0.12] text-white font-medium" : "text-zinc-400"
+            }`}
+          >
+            {t("Missions")}{missionBadgeCount > 0 && ` (${missionBadgeCount})`}
+          </button>
+          <button
+            type="button"
             onClick={() => setSection("decisions")}
-            className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+            className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
               section === "decisions" ? "bg-white/[0.12] text-white font-medium" : "text-zinc-400"
             }`}
           >
@@ -1310,7 +1408,7 @@ function ContextPane() {
           <button
             type="button"
             onClick={() => setSection("memory")}
-            className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+            className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
               section === "memory" ? "bg-white/[0.12] text-white font-medium" : "text-zinc-400"
             }`}
           >
@@ -1318,17 +1416,19 @@ function ContextPane() {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            section === "decisions"
-              ? setCreatingDecision(!creatingDecision)
-              : setCreatingMem(!creatingMem)
-          }
-          className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
-        >
-          {t("+ New")}
-        </button>
+        {section !== "missions" && (
+          <button
+            type="button"
+            onClick={() =>
+              section === "decisions"
+                ? setCreatingDecision(!creatingDecision)
+                : setCreatingMem(!creatingMem)
+            }
+            className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
+          >
+            {t("+ New")}
+          </button>
+        )}
       </div>
 
       {section === "decisions" && (
@@ -1555,7 +1655,7 @@ function ContextPane() {
               })
             )}
           </>
-        ) : (
+        ) : section === "memory" ? (
           <>
             {creatingMem && (
               <div className="rounded-xl border border-white/[0.1] bg-zinc-900/90 p-3 space-y-2">
@@ -1621,7 +1721,7 @@ function ContextPane() {
                       {mem.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                          className={badgeClass({ tone: "muted", size: "sm", mono: true })}
                         >
                           #{tag}
                         </span>
@@ -1632,6 +1732,175 @@ function ContextPane() {
               ))
             )}
           </>
+        ) : null}
+
+        {section === "missions" && (
+          <div className="space-y-3">
+            {state.scope === "project" && state.activeRoot && (
+              <HarnessMonitor key={state.activeRoot} projectRoot={state.activeRoot} />
+            )}
+            {automationSummary && automationSummary.total > 0 && (
+              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11.5px] font-medium text-zinc-200">
+                    {t("Automations")} · {automationSummary?.active ?? 0}/{automationSummary?.total ?? 0}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleProgressionAction(
+                        automationSummary?.global_paused ? "cron.resume_all" : "cron.pause_all"
+                      )
+                    }
+                    className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      automationSummary?.global_paused
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-ui-emerald-300 hover:bg-emerald-500/25"
+                        : "border-amber-500/35 bg-amber-500/15 text-ui-amber-300 hover:bg-amber-500/25"
+                    }`}
+                  >
+                    {automationSummary?.global_paused ? t("Resume All") : t("Pause All")}
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {automationSummary.tasks.map((task) => (
+                    <div
+                      key={task.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-black/20 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] text-zinc-500">{task.id}</span>
+                          <span className={badgeClass({ tone: "muted", size: "xs", mono: true })}>
+                            {task.kind}
+                          </span>
+                          <span className="truncate text-zinc-200">{task.title}</span>
+                        </div>
+                        <div className="text-[10px] text-zinc-500">
+                          {t("Runs")} · {task.tickCount}{task.maxRuns ? `/${task.maxRuns}` : ""}
+                          {task.missionId ? ` · ${task.missionId}` : ""}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleProgressionAction(
+                            task.paused ? "cron.resume" : "cron.pause",
+                            { id: task.id }
+                          )
+                        }
+                        className="shrink-0 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/[0.1] cursor-pointer"
+                      >
+                        {task.paused ? t("Resume") : t("Pause")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Active / Paused / Needs You Missions */}
+            {activeMissions.length === 0 && recentMissions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/[0.08] p-5 text-center text-[12px] text-zinc-500">
+                {t("No durable project missions yet. Ask ufoo to start a multi-step mission.")}
+              </div>
+            ) : (
+              <>
+                {activeMissions.map((mission) => (
+                  <div
+                    key={mission.id}
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={badgeClass({
+                              tone:
+                                mission.status === "needs_you"
+                                  ? "warning"
+                                  : mission.status === "paused"
+                                  ? "muted"
+                                  : "success",
+                              size: "xs",
+                              className: "uppercase",
+                            })}
+                          >
+                            {missionStatus(mission.status)}
+                          </span>
+                          <span className="font-mono text-[10.5px] text-zinc-400">{mission.progress}</span>
+                          {!!mission.counts?.skipped && (
+                            <span className="text-[10.5px] text-ui-amber-300">{t("Skipped")} {mission.counts.skipped}</span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[12.5px] font-medium text-zinc-100 leading-snug">
+                          {mission.title}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {mission.status === "needs_you" && (
+                          <button
+                            type="button"
+                            onClick={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: true })}
+                            className="rounded-md bg-emerald-500/20 border border-emerald-500/35 px-2 py-0.5 text-[10.5px] font-medium text-ui-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+                          >
+                            {t("Review decision")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleProgressionAction(
+                              mission.status === "paused" ? "mission.resume" : "mission.pause",
+                              { mission_id: mission.id, expected_revision: mission.revision }
+                            )
+                          }
+                          className="rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-zinc-300 hover:bg-white/[0.1] cursor-pointer"
+                        >
+                          {mission.status === "paused" ? t("Resume") : t("Pause")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!snap?.projectRoot}
+                          onClick={() => snap && setConfirmAction({
+                            kind: "cancel_mission", id: mission.id, title: mission.title,
+                            projectRoot: snap.projectRoot, revision: mission.revision,
+                          })}
+                          className="rounded-md px-2 py-0.5 text-[10.5px] text-zinc-400 hover:text-ui-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          {t("End mission")}
+                        </button>
+                      </div>
+                    </div>
+
+                    {mission.wake_retrying && <div role="status" className="text-[11px] text-ui-amber-300">{t("Retrying delivery to the main agent")}</div>}
+                    <MissionSteps steps={mission.steps} />
+                  </div>
+                ))}
+
+                {recentMissions.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-500">
+                      {t("Recent missions")}
+                    </div>
+                    {recentMissions.map((mission) => (
+                      <details key={mission.id} className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5 text-[11.5px] text-zinc-400">
+                        <summary className="flex cursor-pointer items-center justify-between gap-2">
+                          <span className="truncate">{mission.title}</span>
+                          {!!mission.counts?.skipped && (
+                            <span className="shrink-0 text-[10.5px] text-ui-amber-300">{t("Skipped")} {mission.counts.skipped}</span>
+                          )}
+                          <span className={"shrink-0 text-[10.5px] " + (mission.status === "completed" ? "text-ui-emerald-300" : "text-zinc-400")}>
+                            {missionStatus(mission.status)} · {mission.progress}
+                          </span>
+                        </summary>
+                        <MissionSteps steps={mission.steps} />
+                      </details>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         )}
       </div>
 
@@ -1646,20 +1915,24 @@ function ContextPane() {
             <div
               role="dialog"
               aria-modal="true"
-              aria-label={t("Confirm decision deletion")}
+              aria-label={confirmAction.kind === "cancel_mission" ? t("End mission") : t("Confirm decision deletion")}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[380px] rounded-2xl border border-white/[0.1] bg-ui-panel p-5 shadow-2xl space-y-3"
             >
               <div className="space-y-1.5">
                 <h3 className="text-[14px] font-semibold text-zinc-100">
-                  {confirmAction.kind === "delete_one"
+                  {confirmAction.kind === "cancel_mission"
+                    ? <>{t("End mission")} · {confirmAction.title}</>
+                    : confirmAction.kind === "delete_one"
                     ? `Delete “${confirmAction.title}”?`
                     : confirmAction.kind === "clear_closed"
                     ? `Clear ${confirmAction.count} closed decision(s)?`
                     : `Clear all ${confirmAction.count} decision(s)?`}
                 </h3>
                 <p className="text-[12px] leading-relaxed text-zinc-400">
-                  {confirmAction.kind === "delete_one"
+                  {confirmAction.kind === "cancel_mission"
+                    ? <><span className="block break-all mb-2">{confirmAction.projectRoot}</span>{t("New work will stop. Running commands may finish and existing changes will be kept. This mission cannot be resumed.")}</>
+                    : confirmAction.kind === "delete_one"
                     ? "This permanently removes the decision markdown file from `.ufoo/context/decisions/` and rebuilds the index."
                     : confirmAction.kind === "clear_closed"
                     ? "This permanently removes all archived, resolved, and superseded decision files. Open decisions will remain untouched."
@@ -1681,7 +1954,9 @@ function ContextPane() {
                   onClick={() => void handleRunConfirmedAction()}
                   className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-[#fff] hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  {actionBusy
+                  {confirmAction.kind === "cancel_mission"
+                    ? t("End mission")
+                    : actionBusy
                     ? "Removing…"
                     : confirmAction.kind === "delete_one"
                     ? t("Delete")
@@ -1753,7 +2028,6 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || drag.current) return;
     event.preventDefault();
-    event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
     setResizing(true);
@@ -1785,6 +2059,8 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
 
   const changedCount = state.changesSnapshot?.files.length || 0;
   const openDecisionCount = state.contextSnapshot?.openDecisionCount || 0;
+  const activeMissionBadge = (state.contextSnapshot?.missions?.counts?.active || 0)
+    + (state.contextSnapshot?.missions?.counts?.needs_you || 0);
 
   const tabs: Array<{
     id: RightInspectorTab;
@@ -1793,7 +2069,7 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
   }> = [
     { id: "changes", label: "Changes", badge: changedCount },
     { id: "docs", label: "Files" },
-    { id: "context", label: "Context", badge: openDecisionCount },
+    { id: "context", label: "Context", badge: openDecisionCount + activeMissionBadge },
   ];
 
   return (
@@ -1808,27 +2084,34 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
       }
     >
       {!mobileFullWidth && (
-        <div
-          role="separator"
-          aria-label={t("Resize workspace inspector")}
-          aria-orientation="vertical"
-          aria-controls="workspace-inspector"
-          aria-valuemin={minWidth}
-          aria-valuemax={maxWidth}
-          aria-valuenow={width}
-          tabIndex={0}
-          onPointerDown={startResize}
-          onPointerMove={resize}
-          onPointerUp={finishResize}
-          onPointerCancel={finishResize}
-          onLostPointerCapture={finishResize}
-          onKeyDown={resizeWithKeys}
-          data-resizing={resizing || undefined}
-          className="group absolute -left-1.5 top-2 bottom-2 z-10 w-3 cursor-col-resize touch-none outline-none focus-visible:ring-1 focus-visible:ring-white/20"
-        >
-          <div className="pointer-events-none absolute left-1/2 top-1 h-5 w-px rounded-full bg-white/10 group-data-[resizing=true]:bg-blue-400/60" />
-          <div className="pointer-events-none absolute left-1/2 top-11 bottom-0 w-px rounded-full bg-white/[0.07] group-data-[resizing=true]:bg-blue-400/60" />
-        </div>
+        <>
+          <div
+            role="separator"
+            aria-label={t("Resize workspace inspector")}
+            aria-orientation="vertical"
+            aria-controls="workspace-inspector"
+            aria-valuemin={minWidth}
+            aria-valuemax={maxWidth}
+            aria-valuenow={width}
+            tabIndex={0}
+            onPointerDown={startResize}
+            onPointerMove={resize}
+            onPointerUp={finishResize}
+            onPointerCancel={finishResize}
+            onLostPointerCapture={finishResize}
+            onKeyDown={resizeWithKeys}
+            data-resizing={resizing || undefined}
+            className="group absolute -left-1.5 top-0 z-10 h-[44px] w-3 cursor-col-resize touch-none outline-none focus:outline-none"
+          >
+            <div className="pointer-events-none absolute left-1/2 top-1/2 h-5 w-px -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/15 transition-all group-hover:w-[2px] group-hover:bg-white/35 group-focus-visible:w-[2px] group-focus-visible:bg-blue-400/70 group-data-[resizing=true]:w-[2px] group-data-[resizing=true]:bg-blue-400/80" />
+          </div>
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-0 top-[44px] bottom-0 w-px transition-colors ${
+              resizing ? "bg-blue-400/45" : "bg-white/[0.07]"
+            }`}
+          />
+        </>
       )}
       {/* Top Drag Bar + Segmented Tabs + Pinned Right Sidebar Toggle */}
       <div
@@ -1851,7 +2134,14 @@ export function RightInspector({ mobileFullWidth = false }: { mobileFullWidth?: 
               >
                 <span>{t(label)}</span>
                 {typeof badge === "number" && badge > 0 && (
-                  <span className="rounded-full bg-blue-500/20 px-1.5 py-0.2 font-mono text-[10px] text-ui-blue-300">
+                  <span
+                    className={badgeClass({
+                      tone: active ? "strong" : "muted",
+                      size: "sm",
+                      shape: "pill",
+                      mono: true,
+                    })}
+                  >
                     {badge}
                   </span>
                 )}

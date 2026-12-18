@@ -16,6 +16,22 @@ describe("durable runtime hooks", () => {
     services.push(service); return service;
   }
   const register = service => service.register({ id: "process-1", source: "process", ownerTaskRunId: "original", spec: {} });
+  test("idle polling does not copy the whole session or check delivery again for old events", async () => {
+    const storage = createRuntimeStore({ workspaceRoot: root, namespace: "hooks", sessionId: "narrow" });
+    const store = { ...storage, read: jest.fn(storage.read) };
+    const deliver = jest.fn();
+    const canDeliver = jest.fn(() => true);
+    const service = make({ store, deliver, canDeliver });
+    register(service);
+    await service.tick();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    canDeliver.mockClear();
+    await service.tick();
+    await service.tick();
+    expect(canDeliver).not.toHaveBeenCalled();
+    expect(store.read).not.toHaveBeenCalled();
+    expect(Object.values(service.snapshot().events)[0].status).toBe("delivered");
+  });
   test("persists matches while busy and delivers once after restart without replaying the source command", async () => {
     const deliver = jest.fn();
     const first = make({ deliver, canDeliver: () => false }); register(first);

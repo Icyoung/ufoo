@@ -13,7 +13,7 @@ Operate the project-local event bus without creating reply loops.
 
 ## Establish subscriber identity
 
-Verify `.ufoo/bus/` exists. If it does not, initialize it:
+Runtime state and event-bus queues are stored in the user-level ufoo directory (`$UFOO_HOME`, default `~/.ufoo/workspaces/<workspace-key>/`), never inside the project repo. If this project has not been initialized yet, run:
 
 ```bash
 ufoo init --targets bus --project "$(pwd)"

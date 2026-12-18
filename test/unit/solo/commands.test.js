@@ -15,10 +15,11 @@ describe("solo commands helpers", () => {
     expect(resolveSoloAgentType({}, "ufoo")).toBe("");
   });
 
-  test("resolveSoloAgentType falls back to configured provider", () => {
-    expect(resolveSoloAgentType({ agentProvider: "claude-cli" }, "")).toBe("claude");
-    expect(resolveSoloAgentType({ agentProvider: "ucode" }, "")).toBe("ucode");
-    expect(resolveSoloAgentType({ agentProvider: "codex-cli" }, "")).toBe("codex");
+  test("resolveSoloAgentType falls back to defaultWorkerAgent independently of agentProvider", () => {
+    expect(resolveSoloAgentType({ agentProvider: "claude-cli" }, "")).toBe("codex");
+    expect(resolveSoloAgentType({ agentProvider: "codex-cli", defaultWorkerAgent: "claude" }, "")).toBe("claude");
+    expect(resolveSoloAgentType({ agentProvider: "codex-cli", defaultWorkerAgent: "ucode" }, "")).toBe("ucode");
+    expect(resolveSoloAgentType({ agentProvider: "codex-cli", defaultWorkerAgent: "acp:cursor" }, "")).toBe("acp:cursor");
   });
 
   test("buildPromptProfileCandidates includes id and summary", () => {

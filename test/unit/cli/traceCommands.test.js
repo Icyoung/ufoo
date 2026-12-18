@@ -3,6 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runTraceCommand } = require("../../../src/app/cli/traceCommands");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 describe("offline trace CLI", () => {
   let root;
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-trace-cli-")); jest.spyOn(console, "log").mockImplementation(() => {}); });
@@ -16,7 +17,7 @@ describe("offline trace CLI", () => {
     jest.useFakeTimers();
     const before = process.listenerCount("SIGINT");
     const stop = runTraceCommand("", { project: root, follow: true, json: true });
-    const file = path.join(root, ".ufoo/agent/main/runtimes/main/events.jsonl");
+    const file = path.join(getUfooPaths(root).agentDir, "main", "runtimes", "main", "events.jsonl");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ eventId: "one", type: "task.started", time: "2026-10-10T00:00:00Z" }) + "\n");
     jest.advanceTimersByTime(3000);

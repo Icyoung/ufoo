@@ -21,7 +21,7 @@ function createRuntimeHooks({ store, sources = {}, deliver, canDeliver = () => t
   let timer = null;
   let ticking = null;
   let delivering = null;
-  const read = () => store.read().capabilityState[KEY]?.value || empty();
+  const read = () => (store.readCapability ? store.readCapability(KEY) : store.read().capabilityState[KEY])?.value || empty();
   const update = mutate => store.transaction(snapshot => {
     const state = snapshot.capabilityState[KEY]?.value || empty();
     if (closed && state.owner?.id !== ownerId) return [];
@@ -72,8 +72,9 @@ function createRuntimeHooks({ store, sources = {}, deliver, canDeliver = () => t
   }
   async function flush() {
     for (const event of Object.values(read().events)) {
+      if (event.status !== "pending") continue;
       if (closed || !canDeliver()) return;
-      if (event.status !== "pending" || read().events[event.id]?.status !== "pending" || typeof deliver !== "function") continue;
+      if (read().events[event.id]?.status !== "pending" || typeof deliver !== "function") continue;
       const claim = () => {
         let accepted = false;
         update(state => { if (state.events[event.id]?.status === "pending") { state.events[event.id].status = "claimed"; accepted = true; } });

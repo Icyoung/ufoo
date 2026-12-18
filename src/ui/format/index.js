@@ -33,6 +33,7 @@ const STATUS_INDICATORS = {
 const TOOL_LABELS = {
   read: "Reading file",
   read_image: "Reading image",
+  generate_image: "Generating image",
   write: "Writing file",
   edit: "Editing file",
   apply_patch: "Applying patch",
@@ -53,6 +54,7 @@ const TOOL_LABELS = {
   recall_turn: "Recalling past turn",
   browser: "Using browser",
   mac_app: "Operating Mac app",
+  mcp: "Using MCP",
   plan_graph: "Updating plan",
   task_run: "Managing task",
   ask_user: "Asking user",
@@ -347,6 +349,7 @@ function toolMessagePreview(message = {}) {
 }
 
 const FRIENDLY_TOOL_NAMES = {
+  mcp: "MCP",
   apply_patch: "Edit",
   multiedit: "Edit",
   web_search: "Web Search",
@@ -818,6 +821,19 @@ function compactSingleLine(value = "", maxChars = 72) {
   return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
+function generatedImagePreview(result) {
+  if (result?.ok !== true || result.kind !== "generated_image" || !["image/png", "image/jpeg"].includes(result.mediaType)) return null;
+  return imagePreviewMetadata(result);
+}
+
+function imagePreviewMetadata(value) {
+  const { path, width, height, bytes, revision } = value || {};
+  if (typeof path !== "string" || !/\.(png|jpe?g)$/i.test(path) || typeof revision !== "string" || !revision
+    || ![width, height, bytes].every(n => Number.isSafeInteger(n) && n > 0)
+    || width * height > 32 * 1024 * 1024 || bytes > 24 * 1024 * 1024) return null;
+  return { path, width, height, bytes, revision };
+}
+
 function normalizeToolLogDetail(tool = "", args = {}, payload = {}) {
   const rawName = String(tool || "").trim().toLowerCase();
   const parsedTool = stripMcpToolPrefix(rawName);
@@ -864,6 +880,10 @@ function normalizeToolLogDetail(tool = "", args = {}, payload = {}) {
     return [phase, summary].filter(Boolean).join(" · ");
   }
 
+  if (name === "generate_image") {
+    return compactSingleLine(resObj.path || argObj.path || "", 100);
+  }
+
   if (name === "read_image") {
     const pathText = String(argObj.path || argObj.file_path || resObj.path || resObj.fileName || "").trim();
     const base = pathText ? require("path").basename(pathText) : "image";
@@ -888,6 +908,16 @@ function normalizeToolLogDetail(tool = "", args = {}, payload = {}) {
     }
     const queryText = shortenPathDetail(String(argObj.query || argObj.topic || "").trim(), 48);
     return ["search", queryText].filter(Boolean).join(" · ");
+  }
+
+  if (name === "mcp") {
+    const op = String(argObj.operation || "").trim().toLowerCase();
+    const server = String(argObj.server || resObj.server || "").trim();
+    const mcpTool = String(argObj.tool || resObj.tool || "").trim();
+    const target = mcpTool
+      ? (server ? `${server}.${mcpTool}` : mcpTool)
+      : (server || String(argObj.uri || argObj.prompt || "").trim());
+    return compactSingleLine([op, target].filter(Boolean).join(" · "), 88);
   }
 
   if (name === "mac_app") {
@@ -1554,6 +1584,8 @@ module.exports = {
   unwrapShellCommand,
   normalizeModelLabel,
   normalizeToolLogDetail,
+  generatedImagePreview,
+  imagePreviewMetadata,
   normalizeToolMergeEntry,
   messageContentText,
   toolMessagePreview,

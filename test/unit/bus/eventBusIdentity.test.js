@@ -1,9 +1,12 @@
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const EventBus = require("../../../src/coordination/bus");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("EventBus identity behavior", () => {
-  const testProjectRoot = "/tmp/ufoo-eventbus-identity-test";
+  let testProjectRoot;
   let consoleLogSpy;
   let consoleWarnSpy;
   let consoleErrorSpy;
@@ -12,14 +15,11 @@ describe("EventBus identity behavior", () => {
 
   function readAgents(projectRoot) {
     const file = getUfooPaths(projectRoot).agentsFile;
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return loadAgentsData(file);
   }
 
   beforeEach(() => {
-    if (fs.existsSync(testProjectRoot)) {
-      fs.rmSync(testProjectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(testProjectRoot, { recursive: true });
+    testProjectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-eventbus-identity-test-"));
 
     consoleLogSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     consoleWarnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});

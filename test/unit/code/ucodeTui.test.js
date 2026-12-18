@@ -773,10 +773,15 @@ describe("ucode tui switch", () => {
         id: "nl-seg",
         thinking_id: snap.entries[1].id,
         tool_group_id: snap.entries[2].id,
+        duration_ms: expect.any(Number),
+        ended_at: expect.any(String),
+        outcome: "completed",
       },
     });
     expect(surface.snapshot()).toMatchObject({
       busy: false,
+      last_turn_duration_ms: expect.any(Number),
+      last_turn_outcome: "completed",
       entries: [snap.entries[0], snap.entries[3]],
     });
   });

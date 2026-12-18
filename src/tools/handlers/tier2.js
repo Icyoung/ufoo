@@ -4,6 +4,7 @@ const {
   extractAuditFields,
 } = require("./common");
 const { normalizeInternalAgentType } = require("../../runtime/contracts/agentMode");
+const { resolveDefaultWorkerAgent } = require("../../config");
 
 function normalizePositiveInt(value, fallback) {
   const num = Number.parseInt(value, 10);
@@ -39,7 +40,9 @@ async function runSingleOp(ctx, op, toolName) {
 async function launchAgentHandler(ctx = {}, args = {}) {
   assertControllerTier(ctx, "launch_agent");
   const audit = extractAuditFields(ctx);
-  const agent = normalizeInternalAgentType(args.agent);
+  const rawAgent = String(args.agent || "").trim();
+  const effectiveAgent = rawAgent || resolveDefaultWorkerAgent(ctx.projectRoot || null);
+  const agent = normalizeInternalAgentType(effectiveAgent);
   if (!agent) guardInvalidArgs(ctx, "launch_agent", "requires internal codex, claude, ucode, agy or acp:<id>");
 
   const op = {
@@ -111,12 +114,22 @@ async function manageCronHandler(ctx = {}, args = {}) {
     operation,
   };
   if (args.id) op.id = String(args.id).trim();
+  if (args.kind) op.kind = String(args.kind).trim();
+  if (args.cron) op.cron = String(args.cron).trim();
   if (args.every) op.every = String(args.every).trim();
   if (args.at) op.at = String(args.at).trim();
   if (args.target) op.target = String(args.target).trim();
   if (Array.isArray(args.targets)) op.targets = args.targets.slice();
   if (args.prompt) op.prompt = String(args.prompt).trim();
   if (args.title) op.title = String(args.title).trim();
+  if (args.mission_id) op.mission_id = String(args.mission_id).trim();
+  if (args.session_id) op.session_id = String(args.session_id).trim();
+  if (args.expires_at) op.expires_at = String(args.expires_at).trim();
+  if (args.expires_in) op.expires_in = String(args.expires_in).trim();
+  if (args.stop_when) op.stop_when = String(args.stop_when).trim();
+  if (args.coalesce_if_busy !== undefined) op.coalesce_if_busy = Boolean(args.coalesce_if_busy);
+  if (args.immediate !== undefined) op.immediate = Boolean(args.immediate);
+  if (Number.isFinite(Number(args.max_runs))) op.max_runs = Math.floor(Number(args.max_runs));
   if (Number.isFinite(Number(args.interval_ms))) op.interval_ms = Math.floor(Number(args.interval_ms));
   if (Number.isFinite(Number(args.once_at_ms))) op.once_at_ms = Math.floor(Number(args.once_at_ms));
 

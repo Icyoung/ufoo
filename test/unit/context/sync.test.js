@@ -4,6 +4,7 @@ const path = require("path");
 
 const SyncManager = require("../../../src/coordination/context/sync");
 const { runCtxCommand } = require("../../../src/app/cli/ctxCoreCommands");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("context sync", () => {
   let projectRoot;
@@ -33,7 +34,7 @@ describe("context sync", () => {
       next: "verify main agent runtime events",
     });
 
-    const syncFile = path.join(projectRoot, ".ufoo", "context", "sync.jsonl");
+    const syncFile = path.join(getUfooPaths(projectRoot).contextDir, "sync.jsonl");
     const lines = fs.readFileSync(syncFile, "utf8").trim().split("\n");
     const saved = JSON.parse(lines[0]);
 
@@ -53,7 +54,7 @@ describe("context sync", () => {
 
   test("lists newest entries and skips malformed lines", () => {
     const manager = new SyncManager(projectRoot);
-    const contextDir = path.join(projectRoot, ".ufoo", "context");
+    const contextDir = getUfooPaths(projectRoot).contextDir;
     fs.mkdirSync(contextDir, { recursive: true });
     fs.writeFileSync(
       path.join(contextDir, "sync.jsonl"),
@@ -88,7 +89,7 @@ describe("context sync", () => {
       { cwd: projectRoot }
     );
 
-    const syncFile = path.join(projectRoot, ".ufoo", "context", "sync.jsonl");
+    const syncFile = path.join(getUfooPaths(projectRoot).contextDir, "sync.jsonl");
     const rows = fs.readFileSync(syncFile, "utf8").trim().split("\n");
     const row = JSON.parse(rows[0]);
     expect(row.for).toBe("codex-3");

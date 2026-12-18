@@ -1,5 +1,8 @@
 "use strict";
 
+const { isAstra63, clampEffortForModel, readCodexModelsCacheMeta } = require("../modelCapabilities");
+const { astraModeGuidance } = require("../../prompts/native/astra");
+const DEADLINE_ITEMS = new Set(["reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output"]);
 const DEFAULT_RESPONSES_MAX_OUTPUT_TOKENS = 32768;
 const RESPONSES_CONTINUATION_VERSION = 1;
 
@@ -34,6 +37,10 @@ function orderedOutputItemsFromResponse(response = null) {
   const items = [];
   for (const item of output) {
     if (!item || typeof item !== "object") continue;
+    if (DEADLINE_ITEMS.has(item.type)) {
+      items.push(cloneJsonValue(item));
+      continue;
+    }
     if (
       item.type === "reasoning"
       && typeof item.encrypted_content === "string"
@@ -206,6 +213,10 @@ function messagesToResponsesInput(messages = [], request = {}) {
 
         for (const item of orderedItems) {
           if (!item || typeof item !== "object") continue;
+          if (DEADLINE_ITEMS.has(item.type)) {
+            if (request.persistent) turnBuffer.push(item);
+            continue;
+          }
           if (item.type === "reasoning" && item.encrypted_content) {
             turnBuffer.push(item);
             continue;
@@ -300,15 +311,20 @@ function buildResponsesPayload({
   toolChoice = "auto",
   maxOutputTokens = DEFAULT_RESPONSES_MAX_OUTPUT_TOKENS,
   reasoningEffort = "",
+  deadlineMs,
   provider = "",
   requestProfile = "",
   endpointKey = "",
   strategyVersion = 1,
 } = {}) {
+  const astra = isAstra63(model);
+  const requested = String(reasoningEffort || "").trim().toLowerCase();
+  const subscription = requestProfile === "codex-subscription" || (!requestProfile && provider === "codex");
+  const persistent = astra && requested === "persistent" && requestProfile === "openai-responses";
   const payload = {
     model: String(model || "").trim(),
     instructions: String(instructions || ""),
-    input: messagesToResponsesInput(messages, { model, channel: requestProfile, endpointKey }),
+    input: messagesToResponsesInput(messages, { model, channel: requestProfile, endpointKey, persistent }),
     max_output_tokens: Math.max(1, Number(maxOutputTokens) || DEFAULT_RESPONSES_MAX_OUTPUT_TOKENS),
     stream: true,
     store: false,
@@ -322,7 +338,7 @@ function buildResponsesPayload({
   }
 
   const normalizedProvider = String(provider || "").trim().toLowerCase();
-  if (strategyVersion === 2 && /^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model) && payload.instructions) {
+  if (strategyVersion === 2 && (astra || /^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model)) && payload.instructions) {
     if (requestProfile === "openai-responses") {
       payload.input.unshift({ type: "message", role: "developer", content: [{ type: "input_text", text: payload.instructions }] });
       delete payload.instructions;
@@ -343,9 +359,32 @@ function buildResponsesPayload({
     || normalizedProvider === "grok-build" || normalizedProvider === "xai") {
     payload.include = ["reasoning.encrypted_content"];
   }
-  const effort = String(reasoningEffort || "").trim();
+  let effort = !astra && requested === "persistent" ? "medium" : String(reasoningEffort || "").trim();
+  if (astra && requested) {
+    if (subscription && ["ultra", "persistent"].includes(requested)) {
+      const guidance = astraModeGuidance({ mode: requested, tools: responseTools, deadlineMs });
+      if (guidance) payload.input.push({ type: "message", role: "developer", content: [{ type: "input_text", text: guidance }] });
+    }
+    if (persistent) {
+      // The public API owns the clock and deadline. No fixed effort may be sent.
+      payload.reasoning = { experimental: { persistent: { deadline: "24h" } } };
+      payload.tools = responseTools.some(item => item.type === "clock") ? responseTools : [...responseTools, { type: "clock" }];
+      return payload;
+    }
+    if (subscription && requested === "persistent") {
+      // Codex uses a harness policy and a different wire protocol from /v1.
+      payload.reasoning = { effort: "disabled", context: "all_turns" };
+      return payload;
+    }
+    if (subscription && requested === "ultra") {
+      const multi = readCodexModelsCacheMeta()[model]?.multi_agent_reasoning_effort;
+      effort = clampEffortForModel({ provider: "openai", model, effort: multi || "xhigh" });
+    } else {
+      effort = clampEffortForModel({ provider: "openai", model, effort: requested });
+    }
+  }
   if (effort) {
-    payload.reasoning = { effort, summary: "auto" };
+    payload.reasoning = astra && subscription ? { effort, context: "all_turns" } : { effort, summary: "auto" };
   } else if (normalizedProvider === "codex") {
     payload.reasoning = { effort: "medium", summary: "auto" };
   }
@@ -495,6 +534,7 @@ function parseResponsesEvents(frames = [], { assumeCompleted = false } = {}) {
   const outputItemMap = new Map();
   let response = null;
   let terminal = assumeCompleted ? "completed" : "";
+  let streamError = null;
 
   for (const frame of Array.isArray(frames) ? frames : []) {
     const data = parseJson(frame && frame.data);
@@ -511,6 +551,29 @@ function parseResponsesEvents(frames = [], { assumeCompleted = false } = {}) {
     } else if (type === "response.function_call_arguments.delta"
       || type === "response.function_call_arguments.done") {
       mergeFunctionCall(toolMap, data, null);
+    }
+
+    if (type === "error" || type === "response.failed") {
+      const errObj = (data.error && typeof data.error === "object" ? data.error : null)
+        || (data.response?.error && typeof data.response.error === "object" ? data.response.error : null)
+        || {};
+      const message = String(
+        errObj.message
+          || data.message
+          || (typeof data.error === "string" ? data.error : "")
+          || "Responses stream error",
+      ).trim();
+      streamError = {
+        message,
+        type: String(errObj.type || data.error_type || "").trim(),
+        code: String(errObj.code || data.code || "").trim(),
+        param: String(errObj.param || data.param || "").trim(),
+      };
+      if (data.response && typeof data.response === "object") {
+        response = data.response;
+      }
+      terminal = "failed";
+      continue;
     }
 
     if (type === "response.completed" || type === "response.incomplete") {
@@ -534,6 +597,15 @@ function parseResponsesEvents(frames = [], { assumeCompleted = false } = {}) {
       }
       if (data.status === "completed" || data.status === "incomplete") {
         terminal = data.status;
+      } else if (data.status === "failed") {
+        terminal = "failed";
+        const errObj = data.error && typeof data.error === "object" ? data.error : {};
+        streamError = {
+          message: String(errObj.message || "Responses stream failed").trim(),
+          type: String(errObj.type || "").trim(),
+          code: String(errObj.code || "").trim(),
+          param: String(errObj.param || "").trim(),
+        };
       }
     }
   }
@@ -554,6 +626,10 @@ function parseResponsesEvents(frames = [], { assumeCompleted = false } = {}) {
     .map((entry) => entry.item)
     .filter(Boolean);
 
+  if (response?.incomplete_details?.reason === "reasoning_deadline_exceeded" && !streamError) {
+    streamError = { message: "Persistent reasoning deadline exceeded. Check progress before continuing.",
+      code: "reasoning_deadline_exceeded" };
+  }
   return {
     text: textParts.join(""),
     reasoning: reasoningParts.join(""),
@@ -563,6 +639,7 @@ function parseResponsesEvents(frames = [], { assumeCompleted = false } = {}) {
     responseId: String(response && response.id || "").trim(),
     usage: responseUsage(response),
     terminal,
+    error: streamError,
     incompleteDetails: response && response.incomplete_details ? response.incomplete_details : null,
     events,
   };

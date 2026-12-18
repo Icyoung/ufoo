@@ -1,7 +1,7 @@
 "use strict";
 
-const fs = require("fs");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData, updateAgentsData } = require("../../coordination/state/agentsStore");
 
 function asTrimmedString(value) {
   if (typeof value !== "string") return "";
@@ -16,7 +16,7 @@ function checkAndCleanupNickname(projectRoot, nickname, { tty = "", agentType = 
   if (!nickname) return { existing: null, cleaned: false };
   const busPath = getUfooPaths(projectRoot).agentsFile;
   try {
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     const entries = Object.entries(bus.agents || {})
       .filter(([, meta]) => meta?.nickname === nickname);
 
@@ -28,21 +28,22 @@ function checkAndCleanupNickname(projectRoot, nickname, { tty = "", agentType = 
     if (activeAgent) {
       const [existingId, existingMeta] = activeAgent;
       const sameType = agentType && existingMeta.agent_type === agentType;
-      const isStub = sameType && !existingMeta.tty && !existingMeta.activity_state;
+      const isStub = sameType && !existingMeta.tty && !existingMeta.activity_state && existingMeta.launch_mode !== "internal";
       const sameTty = tty && existingMeta.tty === tty;
       if (isStub || sameTty) {
-        delete bus.agents[existingId];
-        fs.writeFileSync(busPath, JSON.stringify(bus, null, 2));
+        updateAgentsData(busPath, (data) => {
+          if (!data.agents?.[existingId]) return false;
+          delete data.agents[existingId];
+          return true;
+        }, { source: "daemon.nicknameScope.cleanup", allowDelete: true });
         return { existing: null, cleaned: true };
       }
       return { existing: existingId, cleaned: false };
     }
 
-    for (const [agentId] of entries) {
-      delete bus.agents[agentId];
-    }
-    fs.writeFileSync(busPath, JSON.stringify(bus, null, 2));
-    return { existing: null, cleaned: true };
+    // Offline/inactive persistent sessions keep their records in SQLite;
+    // allow the new session to claim the nickname without destroying history.
+    return { existing: null, cleaned: false };
   } catch {
     return { existing: null, cleaned: false };
   }

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const DecisionsManager = require("./decisions");
+const { getWorkspacePaths } = require("../../storage/paths");
 
 /**
  * Context Doctor & Lint
@@ -9,7 +10,7 @@ const DecisionsManager = require("./decisions");
 class ContextDoctor {
   constructor(projectRoot) {
     this.projectRoot = projectRoot;
-    this.contextDir = path.join(projectRoot, ".ufoo", "context");
+    this.contextDir = getWorkspacePaths(projectRoot).contextDir;
     this.failed = false;
   }
 

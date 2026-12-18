@@ -8,6 +8,7 @@ const {
   createUfooMcpServer,
 } = require("../../../src/runtime/daemon/mcpServer");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const controlPlane = require("../../../src/runtime/daemon/controlPlaneService");
 
 const tempProjects = [];
@@ -21,10 +22,10 @@ function makeTempProject() {
   fs.mkdirSync(paths.busLogsDir, { recursive: true });
   fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
   fs.mkdirSync(paths.agentDir, { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  saveAgentsData(paths.agentsFile, {
     created_at: new Date().toISOString(),
     agents: {},
-  }, null, 2));
+  });
   return projectRoot;
 }
 
@@ -73,9 +74,9 @@ describe("MCP external integration (Phase 6)", () => {
       ...identity, agent_handle: external.agent_handle, target: external.subscriber, message: "forged",
     });
     expect(impersonation.error.data.code).toBe("invalid_agent_handle");
-    const stored = fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8");
-    expect(stored).not.toContain(managed.agent_handle);
-    expect(JSON.parse(stored).agents[managed.subscriber]).toMatchObject({ mcp_bridge: false, status: "active", activity_state: "starting" });
+    const stored = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
+    expect(JSON.stringify(stored)).not.toContain(managed.agent_handle);
+    expect(stored.agents[managed.subscriber]).toMatchObject({ mcp_bridge: false, status: "active", activity_state: "starting" });
   });
 
   test("two external agents collaborate via MCP bridge without wrappers", async () => {

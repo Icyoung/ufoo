@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const { loadInternalAgentTranscript } = require("../../../src/app/chat/internalAgentLogHistory");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function writeJsonl(filePath, events) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -12,8 +13,7 @@ function writeJsonl(filePath, events) {
 function createProject(agents) {
   const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-log-history-"));
   const paths = getUfooPaths(projectRoot);
-  fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents }), "utf8");
+  saveAgentsData(paths.agentsFile, { agents });
   return { projectRoot, paths };
 }
 

@@ -6,10 +6,15 @@ const { getNativeTransport, createNativeSseDispatcher, resolveReasoningEffort, n
 const { createAgentRuntime } = require("../agents/runtime/createAgentRuntime");
 const { createCodingCapability } = require("../agents/capabilities/coding");
 const { createPlanningCapability } = require("../agents/capabilities/planning");
+const { isDirectMissionStep } = require("./context/planMode");
 const { createSkillsCapability } = require("../agents/capabilities/skills");
 const { createTurnRecallCapability } = require("../agents/capabilities/turnRecall");
 const { createBrowserCapability } = require("../agents/capabilities/browser");
 const { createMacCapability } = require("../agents/capabilities/mac");
+const { createImageGenerationCapability } = require("../agents/capabilities/imageGeneration");
+const { createExternalMcpManager } = require("../runtime/mcp");
+const { createMcpCapability, createExternalMcpBindings } = require("../agents/capabilities/mcp");
+const { createImageBindings } = require("../agents/providers/imageGeneration");
 const codingProfile = require("../agents/profiles/coding");
 const { loadConfig, defaultAuxModelForProvider, sameModelProvider } = require("../config");
 const { runCoreToolAsync } = require("./tools/executor");
@@ -116,6 +121,7 @@ const SUPERVISED_MUTATING_PERMISSIONS = new Set([
   "workspace.execute",
   "browser.control",
   "mac.control",
+  "mcp.call",
 ]);
 
 function createPermissionAuthorizer({ permissionMode = "", authorizeTool = null } = {}) {
@@ -132,27 +138,31 @@ function createPermissionAuthorizer({ permissionMode = "", authorizeTool = null 
 
 async function runNativeLoop(options = {}) {
   const { budgetMs, deadlineAt } = options.guards;
+  const review = options.review;
   const authorizeTool = createPermissionAuthorizer({
     permissionMode: options.permissionMode,
     authorizeTool: options.authorizeTool,
   });
   const runtime = createAgentRuntime({
-    profile: codingProfile,
+    profile: review ? { id: "review-commit", capabilities: [review.id] } : codingProfile,
     transport: options.transport,
-    capabilities: [
+    capabilities: review ? [review] : [
       createCodingCapability({
         editBudget: budgetMs < DEFAULT_NATIVE_TIMEOUT_MS ? { budgetMs, deadlineAt } : null,
       }),
-      createPlanningCapability(),
+      createPlanningCapability({ directStep: isDirectMissionStep(options, options.executionState) }),
       createSkillsCapability(),
       createTurnRecallCapability({ projectRoot: options.workspaceRoot }, { defaultNamespace: "ucode" }),
       createBrowserCapability(),
       createMacCapability(),
+      createImageGenerationCapability(),
+      createMcpCapability(),
     ],
     host: {
       runtimeHooks: options.runtimeHooks,
       authorizeTool,
-      grantedPermissions: ["workspace.read", "workspace.write", "workspace.execute", "execution.control", "interaction.request", "browser.control", "mac.control"],
+      grantedPermissions: review ? review.permissions
+        : ["workspace.read", "workspace.write", "workspace.execute", "execution.control", "interaction.request", "browser.control", "mac.control", "mcp.call"],
     },
     defaults: {
       sanitizeMessages: sanitizeModelMessages,
@@ -186,6 +196,7 @@ function appendAnswerToolResult(messages = [], resume = null, answer = {}, optio
 }
 
 async function runNativeAgentTask({
+  review = null,
   workspaceRoot = process.cwd(),
   prompt = "",
   attachments = [],
@@ -208,6 +219,7 @@ async function runNativeAgentTask({
   resume = false,
   contextPolicy = {},
   runtimeContext = {},
+  stepInput = null,
   onRuntimeEvent = null,
   onConversationUpdate = null,
   logicalTurnId = "",
@@ -273,20 +285,27 @@ async function runNativeAgentTask({
   let enricher = null;
   let abortEnricherListener = null;
   let preTurnOffset = 0;
+  let mcpManager;
 
+  const taskStartedAt = Date.now();
   try {
     await observe({ type: "request.accepted", request: { ...ids, text: promptText } });
     await observe({ type: "task.started" });
     guards.ensureActive();
 
     if (!resume && !promptText) {
-      await observe({ type: "task.failed", error: "empty task" });
+      const endedMs = Date.now();
+      const durationMs = Math.max(0, endedMs - taskStartedAt);
+      const endedAt = new Date(endedMs).toISOString();
+      await observe({ type: "task.failed", error: "empty task", durationMs, endedAt });
       return {
         ok: false,
         error: "empty task",
         output: "",
         sessionId: nextSessionId,
         streamed: false,
+        durationMs,
+        endedAt,
       };
     }
 
@@ -411,7 +430,16 @@ async function runNativeAgentTask({
       ? buildUserMessageContent(effectiveNativePrompt, attachmentCtx.visionPayloads, "anthropic")
       : null;
 
+    const imageBindings = review ? undefined : createImageBindings({ ...runtime, sessionId: nextSessionId });
+    if (!review) mcpManager = createExternalMcpManager();
+    const mcpBindings = review ? undefined : createExternalMcpBindings({ workspaceRoot, manager: mcpManager });
+    const mergedToolBindings = (imageBindings || mcpBindings)
+      ? { ...(imageBindings || {}), ...(mcpBindings || {}) }
+      : undefined;
+
     const runResult = await runNativeLoop({
+      review,
+      toolBindings: mergedToolBindings,
       runtimeHooks,
       permissionMode,
       authorizeTool,
@@ -425,6 +453,7 @@ async function runNativeAgentTask({
       historyMessages: messages,
       model: runtime.model,
       requestKind,
+      managedStep: runtimeContext.managedStep,
       baseUrl: runtime.baseUrl,
       apiKey: runtime.apiKey,
       provider: runtime.provider,
@@ -439,6 +468,7 @@ async function runNativeAgentTask({
       onToolEvent,
       onArtifactPersisted,
       onConversationUpdate,
+      stepInput: review ? null : stepInput,
       onContextUsage,
       sessionId: nextSessionId,
       signal,
@@ -519,8 +549,11 @@ async function runNativeAgentTask({
         // Read-only or unavailable context storage must not fail completed turns.
       }
     }
+    const endedMs = Date.now();
+    const durationMs = Math.max(0, endedMs - taskStartedAt);
+    const endedAt = new Date(endedMs).toISOString();
     await observe({ type: signal?.aborted || runResult.stopReason === "cancelled" ? "task.cancelled" : runResult.error || runResult.stopReason ? "task.failed" : runResult.waitingUserInteraction ? "task.paused" : "task.completed",
-      error: runResult.error || runResult.stopReason || "", result: { text: runResult.finalText || outputText, usage } });
+      error: runResult.error || runResult.stopReason || "", durationMs, endedAt, result: { text: runResult.finalText || outputText, usage } });
 
     return {
       ok: !runResult.error,
@@ -542,6 +575,8 @@ async function runNativeAgentTask({
       logicalTurnId: effectiveTurnId,
       historyOffset: preTurnOffset,
       protocolLedger: runResult.protocolLedger || null,
+      durationMs,
+      endedAt,
       ...(observationWarnings.length ? { observationWarnings } : {}),
     };
   } catch (err) {
@@ -578,7 +613,10 @@ async function runNativeAgentTask({
         });
       } catch {}
     }
-    await observe({ type: cancelled ? "task.cancelled" : "task.failed", error: err.message || "native runner failed" });
+    const endedMs = Date.now();
+    const durationMs = Math.max(0, endedMs - taskStartedAt);
+    const endedAt = new Date(endedMs).toISOString();
+    await observe({ type: cancelled ? "task.cancelled" : "task.failed", error: err.message || "native runner failed", durationMs, endedAt });
     const message = err && err.message ? err.message : "native runner failed";
     const recoveredState = recovered.executionState || executionState;
     if (recoveredState && typeof recoveredState === "object") {
@@ -595,6 +633,8 @@ async function runNativeAgentTask({
       usage: recovered.usage || createUsageTotals(),
       protocolLedger: recovered.protocolLedger || null,
       executionState: recoveredState || null,
+      durationMs,
+      endedAt,
       ...(observationWarnings.length ? { observationWarnings } : {}),
     };
   } finally {
@@ -602,6 +642,7 @@ async function runNativeAgentTask({
       signal.removeEventListener("abort", abortEnricherListener);
     }
     if (enricher && (signal?.aborted || enricher.pendingCount() === 0)) enricher.close();
+    await mcpManager?.disconnectAll();
   }
 }
 

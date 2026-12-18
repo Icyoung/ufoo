@@ -34,6 +34,8 @@ const {
   persistProviderSessionId,
 } = require("../../../src/agents/internal/internalRunner");
 const { SHARED_UFOO_PROTOCOL } = require("../../../src/agents/prompts/groupBootstrap");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("agent internalRunner stream forwarding", () => {
   test.each([["codex", "codex-cli"], ["claude-code", "claude-cli"], ["ucode", "ucode"]])(
@@ -88,9 +90,8 @@ describe("agent internalRunner stream forwarding", () => {
 
   function makeProjectWithAgent(agentId = "codex:peer") {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-internal-runner-"));
-    const agentsFile = path.join(projectRoot, ".ufoo", "agent", "all-agents.json");
-    fs.mkdirSync(path.dirname(agentsFile), { recursive: true });
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    const agentsFile = getUfooPaths(projectRoot).agentsFile;
+    saveAgentsData(agentsFile, {
       agents: {
         [agentId]: {
           agent_type: "codex",
@@ -98,9 +99,32 @@ describe("agent internalRunner stream forwarding", () => {
           status: "active",
         },
       },
-    }));
+    });
     return projectRoot;
   }
+
+  test("consuming a queued task after pause and resume never reaches the worker model", async () => {
+    const projectRoot = makeProjectWithAgent("codex:worker");
+    const { createMissionEngine } = require("../../../src/runtime/daemon/missionEngine");
+    const engine = createMissionEngine({ projectRoot });
+    const sender = { report: jest.fn(), surface: jest.fn(), enqueue: jest.fn(), flush: async () => {} };
+    const runStreamed = jest.fn();
+    try {
+      engine.create({ id: "work", title: "Test", steps: [{ id: "first" }] });
+      const binding = { missionId: "work", stepId: "first", missionGeneration: 0 };
+      engine.linkDelegatedTask({ ...binding, taskId: "delegated-1" });
+      engine.pause("work");
+      await engine.resume("work");
+      const result = await handleEvent(projectRoot, "codex", "codex-cli", "test", "codex:worker", "worker",
+        { seq: 44, publisher: "ufoo-agent", data: { message: "Edit", task_id: "delegated-1", runtime_context: binding } },
+        sender, [], { enabled: true, thread: { runStreamed } });
+      expect(runStreamed).not.toHaveBeenCalled();
+      expect(sender.surface).toHaveBeenLastCalledWith(expect.objectContaining({ type: "task_cancelled", reason: "stale_mission" }));
+      expect(result).toMatchObject({ ok: false, code: "stale_mission" });
+    } finally {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+    }
+  });
 
   test.each(["initialization", "provider", "cancelled"])("%s failure reports the exact delegated task and releases the pane", async failure => {
     const projectRoot = makeProjectWithAgent("codex:worker");
@@ -1191,16 +1215,15 @@ describe("internalRunner codex thread mode", () => {
 
   test("persistProviderSessionId writes session id into active agent metadata", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ir-provider-session-"));
-    const agentsFile = path.join(projectRoot, ".ufoo", "agent", "all-agents.json");
-    fs.mkdirSync(path.dirname(agentsFile), { recursive: true });
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    const agentsFile = getUfooPaths(projectRoot).agentsFile;
+    saveAgentsData(agentsFile, {
       agents: {
         "codex:abc": { agent_type: "codex", status: "active" },
       },
-    }));
+    });
 
     expect(persistProviderSessionId(projectRoot, "codex:abc", "thread-new")).toBe(true);
-    const after = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const after = loadAgentsData(agentsFile);
     expect(after.agents["codex:abc"].provider_session_id).toBe("thread-new");
     expect(after.agents["codex:abc"].provider_session_updated_at).toBeTruthy();
 

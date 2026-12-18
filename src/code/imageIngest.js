@@ -3,6 +3,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 const { execFileSync } = require("child_process");
 const { mediaTypeFromPath, sniffMediaType, MAX_IMAGE_BYTES } = require("./tools/readImage");
 
@@ -12,7 +13,7 @@ const FILE_URL_RE = /^file:\/\//i;
 function uploadsDir(workspaceRoot = "", sessionId = "") {
   const root = path.resolve(String(workspaceRoot || process.cwd()));
   const sid = String(sessionId || "session").trim().replace(/[^a-zA-Z0-9._-]+/g, "_") || "session";
-  return path.join(root, ".ufoo", "agent", "ucode", "uploads", sid);
+  return path.join(getWorkspacePaths(root).agentDir, "ucode", "uploads", sid);
 }
 
 function safeBaseName(filePath = "") {

@@ -19,6 +19,7 @@ const { getUfooPaths } = require("../../coordination/state/paths");
 const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { isMetaActive } = require("../../coordination/bus/utils");
 const { DeliveryQueue } = require("../../coordination/bus/deliveryQueue");
+const { findActiveMissionsByGroup, buildMissionDigest } = require("../../coordination/missions");
 const { redactSecrets } = require("../privacy/redactor");
 const { loadConfig } = require("../../config");
 
@@ -131,7 +132,8 @@ function loadActiveGroupsAndAgents(projectRoot) {
     } catch {
       continue;
     }
-    if (!runtime || typeof runtime !== "object" || !runtime.group_id) continue;
+    // A fixed review has its own report consumer and retry budget.
+    if (!runtime || typeof runtime !== "object" || !runtime.group_id || runtime.kind === "review-commit") continue;
     const status = asTrimmed(runtime.status).toLowerCase();
     if (status === "stopped" || status === "archived") continue;
 
@@ -212,7 +214,24 @@ function buildGroupRollupPrompt(rollup) {
     lines.push("");
   }
 
-  if (rollup.origin === "controller") {
+  const continuousMissions = Array.isArray(rollup.missions)
+    ? rollup.missions.filter((m) => m && m.status === "active" && m.autonomy_mode === "continuous")
+    : [];
+
+  if (continuousMissions.length > 0) {
+    lines.push("Linked continuous Mission(s):");
+    for (const m of continuousMissions) {
+      const stepLine = (m.steps || [])
+        .filter((s) => ["ready", "running", "verifying", "needs_you"].includes(s.status))
+        .map((s) => `${s.id}(${s.status})`)
+        .join(", ");
+      lines.push(`- ${m.id} "${m.title}" [${m.progress}]${stepLine ? ` · active/ready: ${stepLine}` : ""}`);
+    }
+    lines.push("");
+    lines.push(
+      "Instructions: This group round is driving an active continuous Mission. Review the member outputs above, verify completed work with manage_mission(operation=\"verify_step\" / \"update_step\"), and if the next step is ready and unblocked, proceed immediately to dispatch/execute the next phase without waiting for the user. Only stop and escalate to the user if the Mission is completed, hits an approval gate, encounters a real architectural ambiguity, or exhausts verification retries. If any referenced detail is unclear, call read_agent_history(agent=...) instead of guessing."
+    );
+  } else if (rollup.origin === "controller") {
     lines.push(
       "Instructions: This round ran under your active coordinated objective. Synthesize a concise, clear summary of this round's conclusions across all participating members (key outcomes, consensus/conflicts, failures or blockers). If the user's parent objective is still incomplete and unblocked, you may proceed with verification or the next required step; if the objective is complete or blocked on a user decision, present the summary cleanly and stop. If any referenced detail is unclear, call read_agent_history(agent=...) to inspect earlier messages instead of guessing."
     );
@@ -604,6 +623,7 @@ function createGroupRoundCoordinator({
       .digest("hex")
       .slice(0, 24);
 
+    const linkedMissions = findActiveMissionsByGroup(projectRoot, groupId).map((m) => buildMissionDigest(m));
     const rollup = {
       requestId: `group-round-${roundKey}`,
       groupId,
@@ -618,6 +638,7 @@ function createGroupRoundCoordinator({
       worktreePath: groupInfo.worktreePath,
       changedFiles,
       members,
+      ...(linkedMissions.length > 0 ? { missions: linkedMissions } : {}),
     };
     rollup.prompt = buildGroupRollupPrompt(rollup);
 

@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 
 const ContextDoctor = require("../../../src/coordination/context/doctor");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("ContextDoctor", () => {
   let projectRoot;
@@ -25,9 +26,7 @@ describe("ContextDoctor", () => {
     test("sets projectRoot and contextDir", () => {
       const doctor = new ContextDoctor(projectRoot);
       expect(doctor.projectRoot).toBe(projectRoot);
-      expect(doctor.contextDir).toBe(
-        path.join(projectRoot, ".ufoo", "context")
-      );
+      expect(doctor.contextDir).toBe(getUfooPaths(projectRoot).contextDir);
       expect(doctor.failed).toBe(false);
     });
   });
@@ -116,10 +115,9 @@ describe("ContextDoctor", () => {
 
   describe("lintProject", () => {
     test("succeeds with valid context structure", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
-      fs.mkdirSync(decisionsDir, { recursive: true });
-      fs.writeFileSync(path.join(ctxDir, "decisions.jsonl"), "");
+      const paths = getUfooPaths(projectRoot);
+      fs.mkdirSync(paths.decisionsDir, { recursive: true });
+      fs.writeFileSync(path.join(paths.contextDir, "decisions.jsonl"), "");
 
       const doctor = new ContextDoctor(projectRoot);
       expect(doctor.lintProject()).toBe(true);
@@ -166,15 +164,14 @@ describe("ContextDoctor", () => {
     });
 
     test("runs in project mode with valid context", async () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
-      fs.mkdirSync(decisionsDir, { recursive: true });
-      fs.writeFileSync(path.join(ctxDir, "decisions.jsonl"), "");
+      const paths = getUfooPaths(projectRoot);
+      fs.mkdirSync(paths.decisionsDir, { recursive: true });
+      fs.writeFileSync(path.join(paths.contextDir, "decisions.jsonl"), "");
 
       const doctor = new ContextDoctor(projectRoot);
       const result = await doctor.run({
         mode: "project",
-        projectPath: ctxDir,
+        projectPath: paths.contextDir,
       });
       expect(result).toBe(true);
     });
@@ -186,7 +183,7 @@ describe("ContextDoctor", () => {
     });
 
     test("handles decisions check failure in project mode", async () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
+      const ctxDir = getUfooPaths(projectRoot).contextDir;
       fs.mkdirSync(ctxDir, { recursive: true });
       // No decisions.jsonl, no decisions dir - will fail lint but still tries decisions check
       const doctor = new ContextDoctor(projectRoot);

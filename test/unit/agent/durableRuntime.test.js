@@ -24,6 +24,70 @@ describe("durable shared runtime", () => {
     runtimes.push(runtime);
     return runtime;
   }
+  test("status reads only task metadata, pending questions and unresolved receipts across writes", () => {
+    const ctx = { workspaceRoot: root, namespace: "main", sessionId: "status" };
+    const store = createRuntimeStore(ctx);
+    const question = { id: "ask", options: ["keep", "drop"] };
+    const value = { tasks: { child: { status: "pending" } } };
+    const snapshot = store.transaction(() => [
+      { type: "request.accepted", taskRunId: "run", request: { requestId: "req", text: "private prompt" } },
+      { type: "task.paused", taskRunId: "run", result: { interactionId: "ask",
+        executionState: { pendingUserInteraction: question, messages: [{ content: "private history" }] } } },
+      { type: "command.started", commandId: "write", kind: "synchronize" },
+      { type: "command.started", commandId: "done", kind: "read" },
+      { type: "command.resolved", commandId: "done", result: { text: "private response" } },
+      { type: "capability.state_committed", capabilityId: "child", version: 1, value },
+    ]);
+    const expected = { sequence: 6, tasks: [{ taskRunId: "run", requestId: "req", status: "waiting_user",
+      interaction: { id: "ask", options: ["keep", "drop"] } }] };
+    expect(store.taskStatus()).toEqual(expected);
+    expect(store.uncertainCommands()).toEqual([{ commandId: "write", kind: "synchronize", time: expect.any(String) }]);
+    expect(store.readCapability("missing")).toBeNull();
+    question.options[0] = "changed input";
+    value.tasks.child.status = "forged";
+    snapshot.tasks.run.result.executionState.pendingUserInteraction.id = "changed receipt";
+    store.taskStatus().tasks[0].interaction.options.length = 0;
+    store.readCapability("child").value.tasks.child.status = "changed view";
+    store.transaction(state => { state.tasks.run.status = "changed no-op"; return []; });
+    expect(store.taskStatus()).toEqual(expected);
+    expect(store.readCapability("child").value.tasks.child.status).toBe("pending");
+    expect(store.events()).toEqual(createRuntimeStore(ctx).events());
+    expect(store.read()).toEqual(createRuntimeStore(ctx).read());
+    createRuntimeStore(ctx).transaction(() => [
+      { type: "task.cancelled", taskRunId: "run", error: "user_cancel" },
+      { type: "command.resolved", commandId: "write", result: { ok: true } },
+    ]);
+    expect(store.taskStatus()).toEqual({ sequence: 8, tasks: [{ taskRunId: "run", requestId: "req",
+      status: "cancelled", error: "user_cancel", interaction: null }] });
+    expect(store.uncertainCommands()).toEqual([]);
+  });
+
+  test("conversation and evidence filters preserve replay order, outcomes and the full source journal", () => {
+    const { CONVERSATION_EVENTS, replayHistory } = require("../../../src/agents/runtime/context/replayHistory");
+    const store = createRuntimeStore({ workspaceRoot: root, namespace: "main", sessionId: "filtered" });
+    const outcomes = ["completed", "failed", "interrupted", "cancelled", "cancelled"];
+    store.transaction(() => outcomes.flatMap((outcome, i) => [
+      { type: "request.accepted", taskRunId: String(i), request: { requestId: String(i), text: "question-" + i } },
+      { type: "tool.started", taskRunId: String(i), toolCallId: "check-" + i, toolName: "read" },
+      { type: "tool.completed", taskRunId: String(i), toolCallId: "check-" + i, result: { ok: true } },
+      { type: "task." + outcome, taskRunId: String(i), error: i === 4 ? "interaction_dismissed" : "",
+        ...(i === 0 ? { result: { messages: [{ role: "user", content: "question-0" },
+          { role: "tool", content: "actual evidence" }, { role: "assistant", content: "done" }], historyOffset: 0 } } : {}) },
+    ]));
+    const selected = store.events({ types: CONVERSATION_EVENTS });
+    expect(selected).toHaveLength(10);
+    expect(replayHistory(selected)).toEqual(replayHistory(store.events()));
+    expect(replayHistory(selected).map(m => m.content)).toContain("actual evidence");
+    expect(replayHistory(selected).map(m => m.content)).not.toContain("question-4");
+    const evidence = store.events({ after: 3, types: ["tool.completed"], toolCallIds: ["check-0", "check-2", "check-1"] });
+    expect(evidence.map(e => e.sequence)).toEqual([7, 11]);
+    evidence[0].result.ok = false;
+    expect(store.events()[6].result.ok).toBe(true);
+    expect(store.events({ types: [] })).toEqual([]);
+    expect(store.events({ toolCallIds: [] })).toEqual([]);
+    expect(store.events()).toHaveLength(20);
+  });
+
   test("durably deduplicates accepted requests and recovers projections from the journal", async () => {
     const runTurn = jest.fn().mockResolvedValue(answer("done"));
     const runtime = make(runTurn);
@@ -173,5 +237,33 @@ describe("durable shared runtime", () => {
     expect(Object.values(runtime.snapshot().commands)[0].status).toBe("resolved");
     await runtime.close(); await runtime.close();
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+  test("records durationMs and endedAt on completed, failed, cancelled, paused, and interrupted tasks", async () => {
+    const store = createRuntimeStore({ workspaceRoot: root, namespace: "main", sessionId: "timing-session" });
+    const runTurn = jest.fn()
+      .mockResolvedValueOnce(answer("ok"))
+      .mockRejectedValueOnce(new Error("provider down"));
+    const runtime = make(runTurn, { sessionStore: store });
+    const okReq = runtime.submit({ requestId: "t-ok", text: "first" });
+    const okTask = await runtime.wait(okReq.taskRunId);
+    expect(okTask.status).toBe("completed");
+    expect(typeof okTask.durationMs).toBe("number");
+    expect(okTask.durationMs).toBeGreaterThanOrEqual(0);
+    expect(typeof okTask.endedAt).toBe("string");
+
+    const failReq = runtime.submit({ requestId: "t-fail", text: "second" });
+    const failTask = await runtime.wait(failReq.taskRunId);
+    expect(failTask.status).toBe("failed");
+    expect(typeof failTask.durationMs).toBe("number");
+    expect(failTask.durationMs).toBeGreaterThanOrEqual(0);
+    expect(typeof failTask.endedAt).toBe("string");
+
+    const events = store.events({ types: ["task.completed", "task.failed"] });
+    expect(events).toHaveLength(2);
+    for (const evt of events) {
+      expect(typeof evt.durationMs).toBe("number");
+      expect(typeof evt.endedAt).toBe("string");
+    }
+    await runtime.close();
   });
 });

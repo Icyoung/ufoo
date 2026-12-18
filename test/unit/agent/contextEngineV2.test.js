@@ -365,6 +365,33 @@ describe("Agent Runtime Context Engine V2", () => {
     expect(serialized).not.toContain(bigToolPayload);
   });
 
+  test("recall identifies index fallback without leaking unrelated journal turns and supports backfilled turns", async () => {
+    const sessionId = "backfill";
+    const context = { workspaceRoot: root, sessionId };
+    const store = createTurnIndexStore({ ...context, namespace: "ucode" });
+    const journal = createSessionJournal({ namespace: "ucode" });
+    const tool = createTurnRecallCapability({}, { defaultNamespace: "ucode" }).tools[0];
+    const read = turnId => tool.handler({ mode: "detail", turnId }, context);
+    journal.appendTurnMessages(root, sessionId, "other-id", [
+      { role: "user", content: "Tracked user message" }, { role: "assistant", content: "Other answer" },
+    ]);
+    for (const [turnId, historyEnd] of [["missing", 0], ["stale-offset", 2]]) {
+      store.upsertTurn({ turnId, historyOffset: 0, historyEnd, rawUserText: "Known target", assistantSummary: "Summary" });
+      const page = await read(turnId);
+      expect(page).toMatchObject({ source: "index", content: expect.stringContaining("Summary") });
+      expect(page.content).not.toContain("Other answer");
+    }
+    store.upsertTurn({ turnId: "journal_turn_0000", historyOffset: 0, historyEnd: 2, rawUserText: "Tracked user message" });
+    expect(await read("journal_turn_0000")).toMatchObject({ source: "legacy", content: expect.stringContaining("Other answer") });
+    store.upsertTurn({ turnId: "journal_turn_0000", historyOffset: 0, historyEnd: 2, rawUserText: "Mismatched" });
+    expect(await read("journal_turn_0000")).toMatchObject({ source: "index" });
+    store.upsertTurn({ turnId: "other-id", historyOffset: 0, historyEnd: 2,
+      touchedFiles: Array.from({ length: 32 }, (_, n) => "source/older-module-" + n + "/report.js") });
+    expect(await tool.handler({ mode: "detail", turnId: "other-id", pageChars: 400 }, context))
+      .toMatchObject({ source: "metadata", hasMore: true });
+    expect(await read("other-id")).toMatchObject({ source: "journal" });
+  });
+
   test("turnRecall capability searches turns and paginates journal/runtime transcript with secret redaction", async () => {
     const sid = "sess-recall";
     const store = createTurnIndexStore({ workspaceRoot: root, namespace: "ucode", sessionId: sid, redact: redactSecrets });
@@ -461,16 +488,16 @@ describe("Agent Runtime Context Engine V2", () => {
 
   test("routeAgent V2 uses historical delegated tasks and reports.jsonl without mutating all-agents.json", () => {
     const { getUfooPaths } = require("../../../src/coordination/state/paths");
+    const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
     const { agentsFile } = getUfooPaths(root);
-    fs.mkdirSync(path.dirname(agentsFile), { recursive: true });
     const agentsPayload = {
       agents: {
         "worker-a": { agent_type: "codex", launch_mode: "internal", role: "developer", nickname: "Alice", activity_state: "idle", status: "active", pid: process.pid },
         "worker-b": { agent_type: "claude", launch_mode: "internal", role: "developer", nickname: "Bob", activity_state: "idle", status: "active", pid: process.pid },
       },
     };
-    const rawBefore = JSON.stringify(agentsPayload, null, 2);
-    fs.writeFileSync(agentsFile, rawBefore, "utf8");
+    saveAgentsData(agentsFile, agentsPayload);
+    const before = loadAgentsData(agentsFile);
 
     appendReport(root, {
       entry_id: "r1",
@@ -495,7 +522,7 @@ describe("Agent Runtime Context Engine V2", () => {
 
     expect(selected.target).toBe("worker-b");
     expect(selected.confidence).toBeGreaterThanOrEqual(0.8);
-    expect(fs.readFileSync(agentsFile, "utf8")).toBe(rawBefore);
+    expect(loadAgentsData(agentsFile)).toEqual(before);
   });
 
   test("contextBudget preserves atomic tool units / excludes image bytes and createAgentRuntime handles context_length_exceeded via slidingWindowManager", async () => {

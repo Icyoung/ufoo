@@ -1,0 +1,248 @@
+{
+  "date": "2026-12-13",
+  "mode": "offline-replay",
+  "providerCalls": 0,
+  "caseOrder": [
+    "ui-orders",
+    "ui-tickets",
+    "shared-currency",
+    "resume-invoices",
+    "resume-parcels",
+    "change-zone",
+    "change-unit"
+  ],
+  "latencyNode": "22.23.5",
+  "latencyWarmups": 2,
+  "before": {
+    "source": "652b430969d2ff4f630aeb4e9a1908f20fca65c8eb10334fba23c6170d249ee8",
+    "replays": [
+      {
+        "callsByCase": [15, 15, 16, 13, 13, 21, 21],
+        "mainCalls": 72,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 40763,
+        "projectionBytes": 7087241,
+        "accepted": 12,
+        "rejected": 2
+      },
+      {
+        "callsByCase": [15, 15, 16, 13, 13, 21, 21],
+        "mainCalls": 72,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 40765,
+        "projectionBytes": 7090777,
+        "accepted": 12,
+        "rejected": 2
+      },
+      {
+        "callsByCase": [15, 15, 16, 13, 13, 21, 21],
+        "mainCalls": 72,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 40765,
+        "projectionBytes": 7090778,
+        "accepted": 12,
+        "rejected": 2
+      }
+    ],
+    "history": {
+      "policies": {
+        "stable-prefix": {
+          "selected": 0,
+          "visible": 0,
+          "repeated": 7,
+          "cases": 7
+        },
+        "sliding-window": {
+          "selected": 0,
+          "visible": 0,
+          "repeated": 7,
+          "cases": 7
+        }
+      },
+      "details": [
+        {
+          "namespace": "ucode",
+          "pages": 8,
+          "firstPageReturned": 1,
+          "withId": false,
+          "byLiteral": false
+        },
+        {
+          "namespace": "main",
+          "pages": 8,
+          "firstPageReturned": 1,
+          "withId": false,
+          "byLiteral": false
+        }
+      ]
+    },
+    "latency": [
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 33,
+        "firstMs": 31.6,
+        "repeatedMs": 8.28,
+        "eventTail100Ms": 19.98
+      },
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 33,
+        "firstMs": 31.79,
+        "repeatedMs": 7.99,
+        "eventTail100Ms": 20.13
+      },
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 33,
+        "firstMs": 31.9,
+        "repeatedMs": 8.01,
+        "eventTail100Ms": 20.48
+      }
+    ],
+    "status": [
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 1.95,
+        "statusMs": 3.78,
+        "historyMs": 16.2
+      },
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 1.96,
+        "statusMs": 3.81,
+        "historyMs": 16.21
+      },
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 1.93,
+        "statusMs": 3.8,
+        "historyMs": 16.19
+      }
+    ]
+  },
+  "after": {
+    "source": "29c6233c28da587920fd4a3d1e1d84615178d04dc61f4e52d88d38bad456a191",
+    "replays": [
+      {
+        "callsByCase": [13, 13, 14, 13, 13, 21, 20],
+        "mainCalls": 65,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 31207,
+        "projectionBytes": 6119222,
+        "accepted": 12,
+        "rejected": 2
+      },
+      {
+        "callsByCase": [13, 13, 14, 13, 13, 21, 21],
+        "mainCalls": 66,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 31209,
+        "projectionBytes": 6209361,
+        "accepted": 12,
+        "rejected": 2
+      },
+      {
+        "callsByCase": [13, 13, 14, 13, 13, 21, 21],
+        "mainCalls": 66,
+        "workerCalls": 42,
+        "averageWorkerSystemAndToolsBytes": 31209,
+        "projectionBytes": 6209361,
+        "accepted": 12,
+        "rejected": 2
+      }
+    ],
+    "history": {
+      "policies": {
+        "stable-prefix": {
+          "selected": 7,
+          "visible": 7,
+          "repeated": 7,
+          "cases": 7
+        },
+        "sliding-window": {
+          "selected": 7,
+          "visible": 7,
+          "repeated": 7,
+          "cases": 7
+        }
+      },
+      "details": [
+        {
+          "namespace": "ucode",
+          "pages": 8,
+          "firstPageReturned": 8,
+          "withId": true,
+          "byLiteral": true
+        },
+        {
+          "namespace": "main",
+          "pages": 8,
+          "firstPageReturned": 8,
+          "withId": true,
+          "byLiteral": true
+        }
+      ]
+    },
+    "latency": [
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 0,
+        "firstMs": 21.04,
+        "repeatedMs": 0.88,
+        "eventTail100Ms": 0.24
+      },
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 0,
+        "firstMs": 20.56,
+        "repeatedMs": 0.79,
+        "eventTail100Ms": 0.23
+      },
+      {
+        "turns": 1000,
+        "events": 40000,
+        "samples": 11,
+        "indexReads": 0,
+        "firstMs": 20.85,
+        "repeatedMs": 0.94,
+        "eventTail100Ms": 0.26
+      }
+    ],
+    "status": [
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 0.1,
+        "statusMs": 0.11,
+        "historyMs": 0.99
+      },
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 0.11,
+        "statusMs": 0.12,
+        "historyMs": 1.02
+      },
+      {
+        "turns": 200,
+        "samples": 11,
+        "listMs": 0.1,
+        "statusMs": 0.11,
+        "historyMs": 0.99
+      }
+    ]
+  }
+}

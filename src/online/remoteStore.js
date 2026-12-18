@@ -10,6 +10,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooHome } = require("../storage/home");
 const {
   generateEcdhKeyPair,
   randomHex,
@@ -23,7 +24,7 @@ function defaultRemoteDir() {
   if (process.env.UFOO_REMOTE_DIR && process.env.UFOO_REMOTE_DIR.trim()) {
     return path.resolve(process.env.UFOO_REMOTE_DIR.trim());
   }
-  return path.join(os.homedir(), ".ufoo", "remote");
+  return path.join(getUfooHome(), "remote");
 }
 
 function ensureRemoteDir(remoteDir = defaultRemoteDir()) {

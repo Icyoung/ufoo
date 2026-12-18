@@ -70,8 +70,11 @@ function createInputSubmitHandler(options = {}) {
   async function handleSubmit(value, submitOptions = {}) {
     const rawText = decodeEscapedNewlines(value).trim();
     const attachments = normalizeAttachmentList(submitOptions.attachments || []);
+    // A queued main message keeps its original destination even if the user
+    // selected a worker while the previous step was running.
+    const targetAgent = submitOptions.inputTarget === "main" ? null : state.targetAgent;
     const skill = rawText.startsWith("/") ? resolveSkill(rawText) : null;
-    if (skill?.error || (skill?.prompt && state.targetAgent)) {
+    if (skill?.error || (skill?.prompt && targetAgent)) {
       logMessage("error", skill.error || "Use this skill in the main project conversation.");
       focusInput();
       return;
@@ -79,8 +82,8 @@ function createInputSubmitHandler(options = {}) {
     const text = skill?.prompt || rawText;
 
     if (!text && attachments.length === 0) {
-      if (state.targetAgent) {
-        const handled = await tryActivateTargetAgent(state.targetAgent);
+      if (targetAgent) {
+        const handled = await tryActivateTargetAgent(targetAgent);
         if (handled) return;
       }
       focusInput();
@@ -120,25 +123,27 @@ function createInputSubmitHandler(options = {}) {
       return;
     }
 
-    if (state.targetAgent) {
-      if (requireKnownTarget && !resolveAgentId(state.targetAgent)) {
+    if (targetAgent) {
+      if (requireKnownTarget && !resolveAgentId(targetAgent)) {
         clearTargetAgent();
         logMessage("error", "Unknown or inactive @target");
         focusInput();
         return;
       }
-      const label = getAgentLabel(state.targetAgent);
+      const label = getAgentLabel(targetAgent);
       const effectiveMessage = formatAttachmentPromptSummary(text, attachments);
       logMessage(
         "user",
         userEcho(formatEchoWithAttachments(text, attachments), label)
       );
       renderScreen();  // Immediately render the user message
-      markPendingDelivery(state.targetAgent);
+      markPendingDelivery(targetAgent);
+      const runId = submitOptions.workerStepTarget?.(targetAgent);
       send({
         type: IPC_REQUEST_TYPES.BUS_SEND,
-        target: state.targetAgent,
+        target: targetAgent,
         message: effectiveMessage,
+        ...(runId ? { steer_task_run_id: runId } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
         injection_mode: "immediate",
         source: "chat-direct",
@@ -175,10 +180,12 @@ function createInputSubmitHandler(options = {}) {
       );
       renderScreen();  // Immediately render the user message
       markPendingDelivery(resolvedTarget);
+      const runId = submitOptions.workerStepTarget?.(resolvedTarget);
       send({
         type: IPC_REQUEST_TYPES.BUS_SEND,
         target: resolvedTarget,
         message,
+        ...(runId ? { steer_task_run_id: runId } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
         injection_mode: "immediate",
         source: "chat-direct",
@@ -226,14 +233,17 @@ function createInputSubmitHandler(options = {}) {
       }
     } else {
       const effectiveText = formatAttachmentPromptSummary(text, attachments);
-      state.pending = { original: effectiveText };
-      queueStatusLine("ufoo-agent processing");
+      if (!submitOptions.steerTaskRunId) {
+        state.pending = { original: effectiveText };
+        queueStatusLine("ufoo-agent processing");
+      }
       send({
         type: IPC_REQUEST_TYPES.PROMPT,
         text: effectiveText,
         ...(attachments.length > 0 ? { attachments } : {}),
         request_meta: {
           source: "chat-dialog",
+          ...(submitOptions.steerTaskRunId ? { steer_task_run_id: submitOptions.steerTaskRunId } : {}),
           dispatch_default_injection_mode: "immediate",
           allow_relevance_queue: true,
         },

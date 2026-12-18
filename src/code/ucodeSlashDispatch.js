@@ -65,9 +65,28 @@ async function dispatchUcodeSlashCommand(result, ports = {}) {
       }
       return { handled: true };
     }
+    case "mcp_test": {
+      try {
+        const { probeExternalMcpServer } = require("../runtime/mcp");
+        const res = await probeExternalMcpServer(workspaceRoot, result.server);
+        if (res.ok) {
+          const lines = [
+            `Connected to "${res.serverId}" (${res.scope}, ${res.transport}) in ${res.latencyMs}ms — ${res.tools.length} tool(s)`,
+            ...res.tools.slice(0, 15).map((tool) => `  • ${tool.name}${tool.description ? ` — ${tool.description.slice(0, 90)}` : ""}`),
+          ];
+          appendLog(lines.join("\n"), "system");
+        } else {
+          appendLog(res.error || "MCP test failed", "error");
+        }
+      } catch (error) {
+        appendLog(error.message, "error");
+      }
+      return { handled: true };
+    }
     case "help":
     case "error":
     case "skills":
+    case "mcp":
     case "legacy_ufoo_marker":
       if (result.output) {
         appendLog(result.output, result.kind === "error" ? "error" : "system");

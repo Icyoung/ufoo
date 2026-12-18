@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { getArtifactsDir, loadArtifact, saveArtifact } = require("./artifacts");
 
 const DEFAULT_MAX_ARTIFACTS = 200;
@@ -257,9 +258,7 @@ function deleteSessionCommitLog(workspaceRoot = process.cwd(), sessionId = "") {
   const id = String(sessionId || "").trim();
   if (!id) return { ok: false, error: "invalid session id" };
   const filePath = path.join(
-    path.resolve(workspaceRoot || process.cwd()),
-    ".ufoo",
-    "agent",
+    getWorkspacePaths(workspaceRoot || process.cwd()).agentDir,
     "ucode",
     "commits",
     `${id}.jsonl`,

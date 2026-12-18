@@ -393,6 +393,17 @@ fn apply_named_payload(
             if let Some(status) = payload.get("status").and_then(|v| v.as_str()) {
                 state.status = status.to_string();
             }
+            if let Some(ms) = payload.get("last_turn_duration_ms").and_then(|v| v.as_u64()) {
+                state.last_turn_duration_ms = Some(ms);
+                state.last_turn_outcome = payload
+                    .get("last_turn_outcome")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("completed")
+                    .to_string();
+            } else if payload.get("active_root").is_some() {
+                state.last_turn_duration_ms = None;
+                state.last_turn_outcome.clear();
+            }
             if let Some(footer) = payload.get("footer").and_then(|v| v.as_str()) {
                 state.footer = footer.to_string();
             }
@@ -557,6 +568,9 @@ fn apply_named_payload(
         }
         "stream.done" => {
             state.flush_pending_delta();
+            if payload.get("continuing").and_then(|v| v.as_bool()) == Some(true) {
+                return Vec::new();
+            }
             let tool_group_id = payload.get("tool_group_id").and_then(|value| value.as_str());
             let thinking_id = payload.get("thinking_id").and_then(|value| value.as_str());
             if tool_group_id.is_some() || thinking_id.is_some() {
@@ -566,7 +580,36 @@ fn apply_named_payload(
                     _ => true,
                 });
             }
-            state.status = "ready".into();
+            let outcome = payload
+                .get("outcome")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| match payload.get("reason").and_then(|v| v.as_str()) {
+                    Some("error") => "failed".into(),
+                    Some("cancelled") => "cancelled".into(),
+                    Some("paused") => "paused".into(),
+                    Some("interrupted") => "interrupted".into(),
+                    _ => "completed".into(),
+                });
+            let duration_ms = payload
+                .get("duration_ms")
+                .and_then(|v| v.as_u64())
+                .or_else(|| {
+                    state
+                        .status_started
+                        .map(|started| started.elapsed().as_millis() as u64)
+                });
+            if let Some(ms) = duration_ms {
+                state.last_turn_duration_ms = Some(ms);
+                state.last_turn_outcome = outcome.clone();
+            }
+            state.status = match outcome.as_str() {
+                "cancelled" => "cancelled".into(),
+                "failed" => "error".into(),
+                "paused" => "waiting for reply…".into(),
+                "interrupted" => "interrupted".into(),
+                _ => "ready".into(),
+            };
             state.busy = false;
             state.status_started = None;
             state.status_clear_at = None;
@@ -586,14 +629,37 @@ fn apply_named_payload(
                 }
                 state.status = status.to_string();
             }
+            let explicit_duration = payload.get("last_turn_duration_ms").and_then(|v| v.as_u64());
+            let explicit_outcome = payload
+                .get("last_turn_outcome")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty());
             if let Some(busy) = payload.get("busy").and_then(|v| v.as_bool()) {
                 let was_busy = state.busy;
                 state.busy = busy;
                 if busy && (!was_busy || state.status_started.is_none()) {
                     state.status_started = Some(Instant::now());
                 } else if !busy {
+                    if let Some(ms) = explicit_duration {
+                        state.last_turn_duration_ms = Some(ms);
+                        state.last_turn_outcome = explicit_outcome
+                            .map(str::to_string)
+                            .unwrap_or_else(|| infer_turn_outcome(&state.status));
+                    } else if was_busy {
+                        if let Some(started) = state.status_started {
+                            state.last_turn_duration_ms = Some(started.elapsed().as_millis() as u64);
+                            state.last_turn_outcome = explicit_outcome
+                                .map(str::to_string)
+                                .unwrap_or_else(|| infer_turn_outcome(&state.status));
+                        }
+                    }
                     state.status_started = None;
                 }
+            } else if let Some(ms) = explicit_duration {
+                state.last_turn_duration_ms = Some(ms);
+                state.last_turn_outcome = explicit_outcome
+                    .map(str::to_string)
+                    .unwrap_or_else(|| infer_turn_outcome(&state.status));
             }
             let lower = state.status.to_lowercase();
             let terminal = !state.busy
@@ -1056,16 +1122,37 @@ fn apply_task_queue_payload(state: &mut AppState, payload: &serde_json::Value) {
     if queue_busy && (!was_busy || state.status_started.is_none()) {
         state.status_started = Some(Instant::now());
     } else if !queue_busy {
+        if was_busy {
+            if let Some(started) = state.status_started {
+                state.last_turn_duration_ms = Some(started.elapsed().as_millis() as u64);
+                state.last_turn_outcome = infer_turn_outcome(&state.status);
+            }
+        }
         state.status_started = None;
         if state.status == "sending…"
             || state.status == "working…"
             || state.status == "cancelling…"
-            || state.status == "injecting…"
+            || state.status == "Will insert after the current step…"
         {
             state.status = "ready".into();
         }
     }
     state.rebuild_footer();
+}
+
+fn infer_turn_outcome(status: &str) -> String {
+    let lower = status.to_lowercase();
+    if lower.contains("cancel") {
+        "cancelled".into()
+    } else if lower.contains("waiting") {
+        "paused".into()
+    } else if lower.contains("interrupt") {
+        "interrupted".into()
+    } else if lower.contains("error") || lower.contains("fail") {
+        "failed".into()
+    } else {
+        "completed".into()
+    }
 }
 
 fn apply_window_set(state: &mut AppState, payload: &serde_json::Value) -> Vec<Effect> {
@@ -1297,6 +1384,14 @@ fn apply_multi_frame(state: &mut AppState, payload: &serde_json::Value) {
                 .get("started_at")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0),
+            last_turn_duration_ms: payload
+                .get("last_turn_duration_ms")
+                .and_then(|v| v.as_u64()),
+            last_turn_outcome: payload
+                .get("last_turn_outcome")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
             rendered_rows,
             scroll_max_off,
             source_scroll_offset,
@@ -1627,7 +1722,10 @@ fn dispatch_key(state: &mut AppState, key: KeyEvent) -> Vec<Effect> {
                         && (!state.prompt.text.trim().is_empty()
                             || state.attachment_count > 0)))
             {
-                return inject_prompt_immediately(state);
+                if state.surface == "chat" {
+                    return submit_prompt_with_mode(state, true);
+                }
+                return insert_after_step(state);
             }
             state.prompt.insert_newline();
             maybe_request_completions(state)
@@ -2520,7 +2618,7 @@ fn maybe_request_completions(state: &mut AppState) -> Vec<Effect> {
     }]
 }
 
-fn inject_prompt_immediately(state: &mut AppState) -> Vec<Effect> {
+fn insert_after_step(state: &mut AppState) -> Vec<Effect> {
     let text = state.prompt.text.clone();
     let has_text = !text.trim().is_empty();
     let attachment_count = state.attachment_count;
@@ -2540,7 +2638,7 @@ fn inject_prompt_immediately(state: &mut AppState) -> Vec<Effect> {
     state.queued_count = 0;
     state.queue_depth = usize::from(!state.active_task_id.is_empty());
     state.focus = FocusPane::Input;
-    state.status = "injecting…".into();
+    state.status = "Will insert after the current step…".into();
     state.rebuild_footer();
     let request_id = state.alloc_request_id();
     vec![Effect::SendCommand {
@@ -2554,6 +2652,10 @@ fn inject_prompt_immediately(state: &mut AppState) -> Vec<Effect> {
 }
 
 fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
+    submit_prompt_with_mode(state, false)
+}
+
+fn submit_prompt_with_mode(state: &mut AppState, insert: bool) -> Vec<Effect> {
     let text = state.prompt.text.clone();
     let has_target = state.prompt_prefix.contains('@');
     // Capture before clearing ›@ lock / selected_agent.
@@ -2624,6 +2726,7 @@ fn submit_prompt(state: &mut AppState) -> Vec<Effect> {
             "text": text,
             "attachment_count": attachment_count,
             "target_agent": target_agent_id,
+            "force_send": insert,
             "has_target": has_target,
             "input_target": if has_target { "agent" } else { "main" },
         }),
@@ -4400,7 +4503,35 @@ mod tests {
     }
 
     #[test]
-    fn alt_enter_injects_queued_prompts_immediately() {
+    fn alt_enter_in_chat_steers_without_stopping_the_current_turn() {
+        let mut state = AppState::new("ufoo", "chat");
+        state.busy = true;
+        state.prompt.text = "preserve the fixtures".into();
+        let effects = dispatch(
+            &mut state,
+            Action::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        );
+        assert!(matches!(effects.as_slice(),
+            [Effect::SendCommand { name, payload, .. }] if name == "input.submit"
+                && payload["force_send"] == true && payload["input_target"] == "main"
+                && payload["text"] == "preserve the fixtures"
+        ));
+        dispatch(
+            &mut state,
+            Action::Host(Envelope {
+                protocol: PROTOCOL.into(),
+                kind: "event".into(),
+                name: "stream.done".into(),
+                request_id: None,
+                seq: None,
+                payload: json!({ "continuing": true }),
+            }),
+        );
+        assert!(state.busy);
+    }
+
+    #[test]
+    fn alt_enter_inserts_queued_prompts_after_this_step() {
         let mut state = AppState::new("ufoo", "ucode");
         dispatch(
             &mut state,
@@ -4418,7 +4549,7 @@ mod tests {
                 }),
             }),
         );
-        assert!(state.footer.contains("queued 3 · Alt+Enter immediately"));
+        assert!(state.footer.contains("queued 3 · Alt+Enter after this step"));
 
         let effects = dispatch(
             &mut state,
@@ -4476,5 +4607,79 @@ mod tests {
                     && payload["text"] == "prd"
                     && payload["label"] == "以 PRD 为准"
         )));
+    }
+
+    #[test]
+    fn settled_turn_timing_survives_status_clear_and_restores_from_snapshot_and_multi_frames() {
+        let mut state = AppState::new("ufoo", "chat");
+        dispatch(
+            &mut state,
+            Action::Host(Envelope {
+                protocol: PROTOCOL.into(),
+                kind: "snapshot".into(),
+                name: "app.snapshot".into(),
+                request_id: None,
+                seq: None,
+                payload: json!({
+                    "status": "ready",
+                    "last_turn_duration_ms": 14_000,
+                    "last_turn_outcome": "completed",
+                }),
+            }),
+        );
+        assert_eq!(state.last_turn_duration_ms, Some(14_000));
+        assert_eq!(state.last_turn_outcome, "completed");
+
+        dispatch(
+            &mut state,
+            Action::Host(Envelope {
+                protocol: PROTOCOL.into(),
+                kind: "event".into(),
+                name: "status.set".into(),
+                request_id: None,
+                seq: None,
+                payload: json!({
+                    "text": "cancelled",
+                    "busy": false,
+                    "last_turn_duration_ms": 8_200,
+                    "last_turn_outcome": "cancelled",
+                }),
+            }),
+        );
+        assert_eq!(state.status, "cancelled");
+        assert_eq!(state.last_turn_duration_ms, Some(8_200));
+        assert_eq!(state.last_turn_outcome, "cancelled");
+        // Simulating the 5s auto-reset back to ready must preserve the last-turn duration
+        state.status_clear_at = Some(Instant::now() - Duration::from_secs(1));
+        dispatch(&mut state, Action::Tick);
+        assert_eq!(state.status, "ready");
+        assert_eq!(state.last_turn_duration_ms, Some(8_200));
+        assert_eq!(state.last_turn_outcome, "cancelled");
+
+        // Multi-pane frames also retain settled turn timing
+        state.multi.active = true;
+        state.multi.session_id = "multi-1".into();
+        dispatch(
+            &mut state,
+            Action::Host(Envelope {
+                protocol: PROTOCOL.into(),
+                kind: "event".into(),
+                name: "multi.pane.frame".into(),
+                request_id: None,
+                seq: None,
+                payload: json!({
+                    "session_id": "multi-1",
+                    "agent_id": "codex:1",
+                    "status": "ready",
+                    "busy": false,
+                    "entries": [],
+                    "last_turn_duration_ms": 9_500,
+                    "last_turn_outcome": "completed",
+                }),
+            }),
+        );
+        let pane = state.multi.frames.get("codex:1").expect("pane frame");
+        assert_eq!(pane.last_turn_duration_ms, Some(9_500));
+        assert_eq!(pane.last_turn_outcome, "completed");
     }
 }

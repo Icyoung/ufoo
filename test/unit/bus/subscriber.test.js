@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const SubscriberManager = require('../../../src/coordination/bus/subscriber');
+const { getUfooPaths } = require('../../../src/coordination/state/paths');
 
 describe('SubscriberManager', () => {
   let busData;
@@ -50,18 +51,13 @@ describe('SubscriberManager', () => {
         expect(JSON.stringify(meta)).not.toContain('sender-secret');
         expect(cleanup).not.toHaveBeenCalled();
 
-        const stored = JSON.parse(fs.readFileSync(
-          path.join(projectRoot, '.ufoo', 'agent', 'wake-endpoints.json'),
-          'utf8'
-        ));
+        const wakeEndpointsFile = getUfooPaths(projectRoot).wakeEndpointsFile;
+        const stored = JSON.parse(fs.readFileSync(wakeEndpointsFile, 'utf8'));
         expect(stored.endpoints[result.subscriber].key).toBe('sender-secret');
 
         await manager.leave(result.subscriber, { projectRoot });
         expect(busData.agents[result.subscriber].status).toBe('inactive');
-        const after = JSON.parse(fs.readFileSync(
-          path.join(projectRoot, '.ufoo', 'agent', 'wake-endpoints.json'),
-          'utf8'
-        ));
+        const after = JSON.parse(fs.readFileSync(wakeEndpointsFile, 'utf8'));
         expect(after.endpoints[result.subscriber]).toBeUndefined();
       } finally {
         fs.rmSync(projectRoot, { recursive: true, force: true });

@@ -3,6 +3,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooHome } = require("../../storage/home");
+const { getWorkspacePaths, getProjectDeclarativeDir } = require("../../storage/paths");
 
 const PROMPT_PROFILE_SOURCE = {
   BUILTIN: "builtin",
@@ -508,11 +510,14 @@ function isPlainObject(value) {
 }
 
 function defaultGlobalPromptProfilesDir() {
-  return path.join(os.homedir(), ".ufoo", "prompt-profiles");
+  return path.join(getUfooHome(), "prompt-profiles");
 }
 
 function defaultProjectPromptProfilesDir(projectRoot) {
-  return path.join(projectRoot, ".ufoo", "prompt-profiles");
+  const declarativeDir = getProjectDeclarativeDir(projectRoot);
+  const repoProfiles = declarativeDir ? path.join(declarativeDir, "prompt-profiles") : "";
+  if (repoProfiles && fs.existsSync(repoProfiles)) return repoProfiles;
+  return getWorkspacePaths(projectRoot).promptProfilesDir;
 }
 
 function getPromptProfileDirs(projectRoot, options = {}) {

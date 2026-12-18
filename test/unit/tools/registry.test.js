@@ -41,6 +41,7 @@ describe("shared tool registry", () => {
       "accept_task",
       "resume_agents",
       "manage_group",
+      "manage_mission",
     ]);
 
     expect(getToolDefinition("read_bus_summary")).toMatchObject({
@@ -150,6 +151,7 @@ describe("shared tool registry", () => {
       "accept_task",
       "resume_agents",
       "manage_group",
+      "manage_mission",
     ]);
     expect(listToolsForCallerTier(CALLER_TIERS.WORKER).map((tool) => tool.name)).toEqual([
       "read_agent_metrics",
@@ -183,7 +185,7 @@ describe("shared tool registry", () => {
     copy.pop();
 
     expect(copy).toHaveLength(SHARED_TOOL_REGISTRY.length - 1);
-    expect(SHARED_TOOL_REGISTRY).toHaveLength(27);
+    expect(SHARED_TOOL_REGISTRY).toHaveLength(28);
   });
 
   test("exports Phase 0 schema fixtures for translator validation", () => {
@@ -287,7 +289,7 @@ describe("shared tool registry", () => {
       schema_version: "1.0",
       allowed_tiers: [CALLER_TIERS.CONTROLLER],
       input_schema: expect.objectContaining({
-        required: ["agent"],
+        required: [],
       }),
       output_schema: expect.objectContaining({
         required: ["ok"],

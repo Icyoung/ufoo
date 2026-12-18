@@ -50,6 +50,7 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 interface MultiWorkflowCanvasProps {
+  projectRoot: string;
   workers: WorkerSummary[];
   workerColorMap?: Record<string, string>;
   paneFrames: Record<string, MultiPaneFrame>;
@@ -200,6 +201,7 @@ function buildBezierPath(
 }
 
 export function MultiWorkflowCanvas({
+  projectRoot,
   workers,
   workerColorMap,
   paneFrames,
@@ -960,7 +962,7 @@ export function MultiWorkflowCanvas({
                       className="pointer-events-none overflow-visible"
                     >
                       <div className="flex justify-center">
-                        <span className="rounded-full border border-white/[0.08] bg-ui-panel/95 px-2 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md bg-ui-raised px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-medium text-zinc-400">
                           {edge.kind}
                         </span>
                       </div>
@@ -1161,8 +1163,10 @@ export function MultiWorkflowCanvas({
               >
                 <TranscriptStream
                   entries={frame?.entries || []}
+                  imageRoot={worker.worktree_root || projectRoot}
                   planLines={frame?.plan || []}
                   busy={isBusy}
+                  busyStartedAt={frame?.started_at || 0}
                   statusText={frame?.status || worker.activity_detail || ""}
                   changedFiles={frame?.changed_files || []}
                   defaultSpeaker={worker.label}

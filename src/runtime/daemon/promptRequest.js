@@ -104,6 +104,8 @@ async function handlePromptRequest({
       throw Object.assign(new Error(handled?.error || "agent failed"), { code: handled?.code });
     }
     let payload = handled.payload && typeof handled.payload === "object" ? { ...handled.payload } : {};
+    // A steering receipt is not a completed controller turn or a new route.
+    if (payload.runtime?.steering) return respond(payload);
     let opsResults = handled.opsResults || [];
     if (global) {
       const route = normalizeProjectRoute(payload.project_route);

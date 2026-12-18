@@ -1,5 +1,6 @@
 const fs = require("fs");
 const { getUfooPaths } = require("../state/paths");
+const { loadAgentsData } = require("../state/agentsStore");
 const { spawn, spawnSync } = require("child_process");
 const { createTerminalAdapterRouter } = require("../../runtime/terminal/adapterRouter");
 
@@ -23,11 +24,7 @@ class AgentActivator {
    */
   getAgentInfo(agentId) {
     try {
-      if (!fs.existsSync(this.agentsFile)) {
-        throw new Error("Bus not initialized");
-      }
-
-      const busData = JSON.parse(fs.readFileSync(this.agentsFile, "utf8"));
+      const busData = loadAgentsData(this.agentsFile);
       const meta = busData.agents?.[agentId];
 
       if (!meta) {

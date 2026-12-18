@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { randomUUID, createHash } = require("crypto");
 const { stripVisionBase64, degradeVisionContent } = require("../../providers/transports/visionBlocks");
+const { getWorkspacePaths } = require("../../../storage/paths");
 
 function createSessionJournal({ namespace = "runtime" } = {}) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(namespace)) {
@@ -12,7 +13,7 @@ function createSessionJournal({ namespace = "runtime" } = {}) {
   const JOURNAL_VERSION = 3;
 
   function getJournalDir(workspaceRoot = process.cwd()) {
-    return path.join(path.resolve(workspaceRoot || process.cwd()), ".ufoo", "agent", namespace, "journal");
+    return path.join(getWorkspacePaths(workspaceRoot || process.cwd()).agentDir, namespace, "journal");
   }
 
   function getJournalPath(workspaceRoot = process.cwd(), sessionId = "") {
@@ -25,7 +26,7 @@ function createSessionJournal({ namespace = "runtime" } = {}) {
     const rawId = String(sessionId || "").trim();
     const id = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(rawId) ? rawId : "";
     return id
-      ? path.join(path.resolve(workspaceRoot || process.cwd()), ".ufoo", "agent", namespace, "transcripts", `${id}.jsonl`)
+      ? path.join(getWorkspacePaths(workspaceRoot || process.cwd()).agentDir, namespace, "transcripts", `${id}.jsonl`)
       : "";
   }
 

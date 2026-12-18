@@ -1,10 +1,11 @@
 const fs = require("fs");
 const path = require("path");
+const { getUfooHome } = require("../storage/home");
 const os = require("os");
 const crypto = require("crypto");
 
 function defaultTokensPath() {
-  return path.join(os.homedir(), ".ufoo", "online", "tokens.json");
+  return path.join(getUfooHome(), "online", "tokens.json");
 }
 
 function normalizeTokensData(raw) {

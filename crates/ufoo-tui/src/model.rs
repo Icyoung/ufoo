@@ -379,6 +379,8 @@ pub struct MultiPaneFrame {
     pub usage: String,
     pub plan: Vec<String>,
     pub started_at: u64,
+    pub last_turn_duration_ms: Option<u64>,
+    pub last_turn_outcome: String,
     pub rendered_rows: usize,
     pub scroll_max_off: usize,
     pub source_scroll_offset: usize,
@@ -486,6 +488,8 @@ pub struct AppState {
     pub dirty: bool,
     pub last_seq: Option<u64>,
     pub status_started: Option<Instant>,
+    pub last_turn_duration_ms: Option<u64>,
+    pub last_turn_outcome: String,
     pub spinner_ticks: u64,
     pub interaction: Option<InteractionPrompt>,
     pub settings_draft: Option<PromptState>,
@@ -546,6 +550,8 @@ impl AppState {
             dirty: true,
             last_seq: None,
             status_started: None,
+            last_turn_duration_ms: None,
+            last_turn_outcome: String::new(),
             spinner_ticks: 0,
             interaction: None,
             settings_draft: None,
@@ -799,7 +805,7 @@ impl AppState {
         }
         if self.surface == "ucode" && self.queued_count > 0 {
             base = format!(
-                "{base} · queued {} · Alt+Enter immediately · /queue",
+                "{base} · queued {} · Alt+Enter after this step · /queue",
                 self.queued_count
             );
         }

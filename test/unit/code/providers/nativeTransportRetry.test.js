@@ -32,6 +32,22 @@ test("retries transient connections with bounded backoff and identical request i
   ]);
 });
 
+test.each(["openai-chat", "openai-responses", "anthropic-messages"])("%s single-attempt requests reject redirects and never replay a lost response", async transport => {
+  global.fetch.mockRejectedValueOnce(resetError()).mockResolvedValueOnce(success());
+  const pending = getNativeTransport(transport).runTurn({
+    url: "https://example.test/v1/test", model: "test", provider: "openai",
+    systemPrompt: "Review only", messages: [{ role: "user", content: "selected patch" }],
+    tools: [], singleAttempt: true,
+  }).then(() => "sent", () => "failed");
+  await jest.advanceTimersByTimeAsync(10000);
+  expect(await pending).toBe("failed");
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  const options = global.fetch.mock.calls[0][1];
+  expect(options.redirect).toBe("error");
+  expect(options.body).toContain("Review only");
+  expect(JSON.parse(options.body).tools || []).toEqual([]);
+});
+
 test("honors Retry-After for rate limits", async () => {
   global.fetch.mockResolvedValueOnce(new Response("busy", { status: 429, headers: { "retry-after": "3" } })).mockResolvedValueOnce(success());
   const pending = run();
@@ -95,4 +111,44 @@ test("a non-settling stream cancellation cannot hold a completed request", async
   } });
   await expect(run()).resolves.toMatchObject({ text: "done" });
   expect(releaseLock).toHaveBeenCalledTimes(1);
+});
+
+test("openai-responses surfaces SSE validation errors without retry and retries metadata-only stream resets", async () => {
+  const runResponses = (options = {}) => getNativeTransport("openai-responses").runTurn({
+    url: "https://example.test/v1/responses", model: "gpt-6.2-sol", provider: "codex", messages: [{ role: "user", content: "hi" }], ...options,
+  });
+
+  // Validation error frame should surface exact message immediately without retrying
+  global.fetch.mockResolvedValueOnce(new Response(
+    'event: error\ndata: {"type":"error","error":{"message":"No tool output found for function call call_x.","type":"invalid_request_error","code":"validation_error"}}\n\n',
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+  await expect(runResponses()).rejects.toThrow("No tool output found for function call call_x.");
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+
+  // Metadata-only response.created followed by ECONNRESET should retry cleanly with reset frame buffer
+  let reads = 0;
+  global.fetch
+    .mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (reads++ === 0) return { done: false, value: new TextEncoder().encode('event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}\n\n') };
+            throw resetError();
+          },
+          cancel: async () => {},
+          releaseLock: () => {},
+        }),
+      },
+    })
+    .mockResolvedValueOnce(new Response(
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"recovered"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_2","status":"completed","output":[]}}\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+  const pending = runResponses();
+  await jest.advanceTimersByTimeAsync(1500);
+  await expect(pending).resolves.toMatchObject({ text: "recovered", responseId: "resp_2" });
+  expect(global.fetch).toHaveBeenCalledTimes(3);
 });

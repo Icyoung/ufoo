@@ -1,5 +1,7 @@
 const fs = require("fs");
 const path = require("path");
+const { getUfooHome } = require("../storage/home");
+const { getWorkspacePaths } = require("../storage/paths");
 const crypto = require("crypto");
 const OnlineClient = require("./client");
 const {
@@ -107,11 +109,7 @@ function autoSubscriberId(nickname) {
 // --- Inbox / Outbox paths ---
 
 function onlineDir() {
-  return path.join(
-    process.env.HOME || process.env.USERPROFILE,
-    ".ufoo",
-    "online"
-  );
+  return path.join(getUfooHome(), "online");
 }
 
 function inboxDir() {
@@ -206,7 +204,7 @@ class OnlineConnect {
     this.syncEnabled = this.privateMode && (this.trustRemote || this.allowFrom.size > 0);
 
     // State for bus/decisions sync (only used in private mode)
-    this.stateFile = path.join(this.projectRoot, ".ufoo", "online", "bridge-state.json");
+    this.stateFile = path.join(getWorkspacePaths(this.projectRoot).ufooDir, "online", "bridge-state.json");
     this.state = this.privateMode ? readState(this.stateFile) : defaultState();
 
     this.eventBus = null;
@@ -515,7 +513,7 @@ class OnlineConnect {
   }
 
   syncLocalToOnline(client) {
-    const eventsDir = path.join(this.projectRoot, ".ufoo", "bus", "events");
+    const eventsDir = getWorkspacePaths(this.projectRoot).busEventsDir;
     if (!fs.existsSync(eventsDir)) return true;
     const files = fs.readdirSync(eventsDir)
       .filter((f) => f.endsWith(".jsonl"))
@@ -568,7 +566,7 @@ class OnlineConnect {
   }
 
   syncDecisionsToOnline(client) {
-    const decisionsDir = path.join(this.projectRoot, ".ufoo", "context", "decisions");
+    const decisionsDir = getWorkspacePaths(this.projectRoot).decisionsDir;
     if (!fs.existsSync(decisionsDir)) return true;
 
     const files = fs.readdirSync(decisionsDir)
@@ -641,7 +639,7 @@ class OnlineConnect {
     const nickname = decision.nickname || parsed.nickname || "";
     const num = decision.num || parsed.num || 0;
 
-    const decisionsDir = path.join(this.projectRoot, ".ufoo", "context", "decisions");
+    const decisionsDir = getWorkspacePaths(this.projectRoot).decisionsDir;
     fs.mkdirSync(decisionsDir, { recursive: true });
 
     // Step 8: Path traversal defense (3 layers)

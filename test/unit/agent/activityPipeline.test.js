@@ -6,6 +6,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const { saveAgentsData, loadAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { writeActivityState } = require("../../../src/agents/activity/activityStateWriter");
 const { buildStatus } = require("../../../src/runtime/daemon/status");
@@ -14,24 +15,18 @@ const { buildAgentMaps } = require("../../../src/app/chat/agentDirectory");
 
 function makeTmpProject() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-e2e-activity-"));
-  const ufooDir = path.join(root, ".ufoo");
-  const agentDir = path.join(ufooDir, "agent");
-  const busDir = path.join(ufooDir, "bus");
-  const contextDir = path.join(ufooDir, "context");
-  const decisionsDir = path.join(contextDir, "decisions");
-  const reportsDir = path.join(ufooDir, "reports");
-  fs.mkdirSync(agentDir, { recursive: true });
-  fs.mkdirSync(busDir, { recursive: true });
-  fs.mkdirSync(decisionsDir, { recursive: true });
-  fs.mkdirSync(reportsDir, { recursive: true });
-  fs.mkdirSync(path.join(busDir, "queues"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "events"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "logs"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "offsets"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "daemon"), { recursive: true });
-  fs.mkdirSync(path.join(busDir, "daemon", "counts"), { recursive: true });
-  const agentsFile = path.join(agentDir, "all-agents.json");
-  return { root, agentsFile };
+  const paths = getUfooPaths(root);
+  fs.mkdirSync(paths.agentDir, { recursive: true });
+  fs.mkdirSync(paths.busDir, { recursive: true });
+  fs.mkdirSync(paths.decisionsDir, { recursive: true });
+  fs.mkdirSync(paths.reportsDir, { recursive: true });
+  fs.mkdirSync(paths.busQueuesDir, { recursive: true });
+  fs.mkdirSync(paths.busEventsDir, { recursive: true });
+  fs.mkdirSync(paths.busLogsDir, { recursive: true });
+  fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
+  fs.mkdirSync(paths.busDaemonDir, { recursive: true });
+  fs.mkdirSync(paths.busDaemonCountsDir, { recursive: true });
+  return { root, agentsFile: paths.agentsFile };
 }
 
 describe("activity_state end-to-end pipeline", () => {
@@ -50,7 +45,7 @@ describe("activity_state end-to-end pipeline", () => {
 
   test("Step 1: writeActivityState writes to disk", () => {
     // Setup: agent joined with starting state
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    saveAgentsData(agentsFile, {
       created_at: "2026-03-08T00:00:00.000Z",
       agents: {
         "claude-code:abc123": {
@@ -63,7 +58,7 @@ describe("activity_state end-to-end pipeline", () => {
           last_seen: "2026-03-08T00:00:00.000Z",
         },
       },
-    }, null, 2));
+    });
 
     // agent runner marks working
     const changed = writeActivityState(agentsFile, "claude-code:abc123", "working", {
@@ -72,13 +67,13 @@ describe("activity_state end-to-end pipeline", () => {
     });
     expect(changed).toBe(true);
 
-    const data = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const data = loadAgentsData(agentsFile);
     expect(data.agents["claude-code:abc123"].activity_state).toBe("working");
   });
 
   test("Step 2: daemon saveBusData does NOT overwrite newer disk activity_state", () => {
     // Disk has working state (written by agent runner)
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    saveAgentsData(agentsFile, {
       created_at: "2026-03-08T00:00:00.000Z",
       agents: {
         "claude-code:abc123": {
@@ -91,7 +86,7 @@ describe("activity_state end-to-end pipeline", () => {
           last_seen: "2026-03-08T00:05:00.000Z",
         },
       },
-    }, null, 2));
+    });
 
     // Daemon's in-memory busData has stale starting state from join()
     const daemonMemory = {
@@ -113,13 +108,13 @@ describe("activity_state end-to-end pipeline", () => {
     saveAgentsData(agentsFile, daemonMemory);
 
     // activity_state should still be "working" (disk was newer)
-    const after = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const after = loadAgentsData(agentsFile);
     expect(after.agents["claude-code:abc123"].activity_state).toBe("working");
     expect(after.agents["claude-code:abc123"].activity_since).toBe("2026-03-08T00:05:00.000Z");
   });
 
   test("Step 3: buildStatus includes activity_state in active_meta", () => {
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    saveAgentsData(agentsFile, {
       created_at: "2026-03-08T00:00:00.000Z",
       agents: {
         "claude-code:abc123": {
@@ -133,7 +128,7 @@ describe("activity_state end-to-end pipeline", () => {
           pid: process.pid,
         },
       },
-    }, null, 2));
+    });
 
     const status = buildStatus(tmpDir);
     expect(status.active_meta).toHaveLength(1);

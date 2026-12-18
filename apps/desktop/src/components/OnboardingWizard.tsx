@@ -6,17 +6,17 @@ import { useWorkspace } from "../store/workspaceStore";
 import { ufooBridge } from "../bridge/ufooClient";
 import type { OnboardingEngineStatus, OnboardingProbeState } from "../types";
 import { BrandIcon } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 
 const STEPS = [
   { id: 1, title: "Engines & Auth" },
-  { id: 2, title: "CLI & Tools" },
-  { id: 3, title: "Workspace" },
+  { id: 2, title: "Workspace" },
 ] as const;
 
 function StatusBadge({ engine }: { engine: OnboardingEngineStatus }) {
   if (engine.status === "ready") {
     return (
-      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-ui-emerald-300">
+      <span className={badgeClass({ tone: "success", size: "md", className: "gap-1.5" })}>
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
         <span>{t("Ready")}</span>
       </span>
@@ -24,22 +24,25 @@ function StatusBadge({ engine }: { engine: OnboardingEngineStatus }) {
   }
   if (engine.status === "needs_auth") {
     return (
-      <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-ui-amber-300">
+      <span className={badgeClass({ tone: "warning", size: "md", className: "gap-1.5" })}>
         <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
         <span>{t("Needs Login")}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex shrink-0 whitespace-nowrap items-center rounded-md bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-500">
+    <span className={badgeClass({ tone: "muted", size: "md" })}>
       {t("Not installed")}
     </span>
   );
 }
 
 export function OnboardingWizard() {
-  const { state, dispatch, selectProjectMain, notifyToast } = useWorkspace();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const { state, dispatch, notifyToast } = useWorkspace();
+  const [step, setStep] = useState<1 | 2>(1);
+  const [setupError, setSetupError] = useState("");
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [explicitChoice, setExplicitChoice] = useState(false);
   const [probing, setProbing] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState("");
   const [busyAction, setBusyAction] = useState("");
@@ -56,34 +59,44 @@ export function OnboardingWizard() {
       );
       if (res?.ok && res.data) {
         dispatch({ type: "SET_ONBOARDING_PROBE", probe: res.data });
-        setSelectedProvider((prev) => prev || res.data!.recommended_provider || "claude-cli");
-      }
+        const ready = res.data.primary_engines.filter(item => item.status === "ready");
+        setSelectedProvider(prev => ready.some(item => item.id === prev) ? prev
+          : ready.find(item => item.id === res.data!.current_provider)?.id
+            || ready.find(item => item.id === res.data!.recommended_provider)?.id || "");
+        setSetupError("");
+      } else setSetupError(t("Engine scan failed. Re-scan or continue to the workspace."));
     } catch {
-      // ignore probe errors
+      setSetupError(t("Engine scan failed. Re-scan or continue to the workspace."));
     } finally {
       setProbing(false);
     }
   }, [dispatch]);
 
   useEffect(() => {
+    let disposed = false;
     if (state.onboardingOpen) {
       setStep(1);
       setSelectedFolder("");
-      void runProbe();
+      setSetupError("");
+      setToolsOpen(false);
+      setExplicitChoice(false);
+      setSelectedProvider("");
+      queueMicrotask(() => { if (!disposed) void runProbe(); });
     }
+    return () => { disposed = true; };
   }, [state.onboardingOpen, runProbe]);
 
   useEffect(() => {
     if (!state.onboardingOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && busyAction !== "finish") {
         e.preventDefault();
         void handleSkip();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state.onboardingOpen]);
+  }, [state.onboardingOpen, busyAction]);
 
   if (!state.onboardingOpen) return null;
 
@@ -152,28 +165,33 @@ export function OnboardingWizard() {
   };
 
   const handleSkip = async () => {
+    if (busyAction === "finish") return;
     await ufooBridge.sendCommand("onboarding.complete", { skipped: true }).catch(() => {});
     dispatch({ type: "SET_ONBOARDING_OPEN", open: false });
   };
 
-  const handleFinish = async (explicitFolder?: string) => {
+  const handleFinish = async () => {
+    if (busyAction || !selectedFolder) return;
     setBusyAction("finish");
+    setSetupError("");
     try {
-      const folder = explicitFolder || selectedFolder;
-      await ufooBridge.sendCommand("onboarding.complete", {
-        skipped: false,
-        ...(selectedProvider ? { agent_provider: selectedProvider } : {}),
-      });
-      if (folder) {
-        const added = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>("project.add", {
-          root: folder,
-        });
-        if (!added?.ok && added?.error) {
-          await selectProjectMain(folder);
-        }
+      const added = await ufooBridge.sendCommand<{ ok: boolean; error?: string; project_root?: string; superseded?: boolean }>(
+        "project.add", { root: selectedFolder }
+      );
+      if (!added?.ok || added.superseded || !added.project_root) {
+        throw new Error(added?.error || t("Could not open the selected workspace."));
       }
+      const chosen = probe?.primary_engines.find(engine => engine.id === selectedProvider && engine.status === "ready");
+      const result = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>("onboarding.complete", {
+        skipped: false,
+        project_root: added.project_root,
+        ...(chosen && { agent_provider: chosen.id, explicit_choice: explicitChoice }),
+      });
+      if (!result?.ok) throw new Error(result?.error || t("Could not save the selected engine."));
       dispatch({ type: "SET_ONBOARDING_OPEN", open: false });
-      notifyToast("Workspace ready");
+      notifyToast(t("Workspace ready"));
+    } catch (err) {
+      setSetupError(err instanceof Error ? err.message : t("Could not open the selected workspace."));
     } finally {
       setBusyAction("");
     }
@@ -192,7 +210,7 @@ export function OnboardingWizard() {
               {t("Setup Ufoo")}
             </h2>
             <p className="mt-0.5 text-[11.5px] text-zinc-500">
-              {t("Local-first multi-agent workspace · SDK, ACP & MCP")}
+              {t("Choose an engine and a project folder to get started.")}
             </p>
           </div>
 
@@ -255,7 +273,7 @@ export function OnboardingWizard() {
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 text-[11.5px] text-zinc-300 hover:bg-white/[0.08] disabled:opacity-50 cursor-pointer"
                 >
                   <ArrowsClockwise size={12} className={probing ? "animate-spin" : ""} />
-                  <span>{probing ? "Scanning" : "Re-scan"}</span>
+                  <span>{t(probing ? "Scanning" : "Re-scan")}</span>
                 </button>
               </div>
 
@@ -269,21 +287,16 @@ export function OnboardingWizard() {
                     return (
                       <div
                         key={eng.id}
-                        onClick={() => setSelectedProvider(eng.id)}
-                        className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors cursor-pointer ${
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 transition-colors ${
                           isSelected
                             ? "border-blue-400/40 bg-blue-500/[0.07]"
                             : "border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.04]"
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                              isSelected ? "border-blue-400 bg-blue-500" : "border-zinc-600"
-                            }`}
-                          >
-                            {isSelected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                          </div>
+                        <label className={`flex flex-1 items-center gap-3 min-w-0 py-3.5 ${eng.status === "ready" ? "cursor-pointer" : ""}`}>
+                          <input type="radio" name="onboarding-engine" disabled={eng.status !== "ready"}
+                            className="h-4 w-4 shrink-0 accent-blue-500 enabled:cursor-pointer" checked={isSelected}
+                            onChange={() => { setSelectedProvider(eng.id); setExplicitChoice(true); }} />
                           <BrandIcon brand={eng.id} size={18} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
@@ -291,17 +304,17 @@ export function OnboardingWizard() {
                                 {eng.label}
                               </span>
                               <StatusBadge engine={eng} />
-                              {isSelected && (
-                                <span className="shrink-0 whitespace-nowrap rounded bg-white/[0.08] px-1.5 py-0.2 text-[10px] text-zinc-300">
-                                  {t("Default")}
+                              {isSelected && !explicitChoice && (
+                                <span className={badgeClass({ tone: "neutral", size: "sm" })}>
+                                  {t("For new projects")}
                                 </span>
                               )}
                             </div>
                             <div className="mt-0.5 text-[11.5px] text-zinc-500 truncate">{eng.detail}</div>
                           </div>
-                        </div>
+                        </label>
 
-                        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           {eng.status === "needs_auth" && eng.loginCommand && (
                             <button
                               type="button"
@@ -357,115 +370,17 @@ export function OnboardingWizard() {
               {readyPrimaryCount === 0 && !probing && (
                 <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-[12px] text-ui-amber-200">
                   {t("No signed-in primary engine detected yet. Sign in above and re-scan, or configure a Custom Gateway in Settings later.")}
+                  <button type="button" className="ml-2 cursor-pointer text-ui-blue-300 underline"
+                    onClick={() => {
+                      dispatch({ type: "SET_ONBOARDING_OPEN", open: false });
+                      dispatch({ type: "SET_SETTINGS_MODAL", open: true, tab: "models" });
+                    }}>{t("Model settings")}</button>
                 </div>
               )}
             </>
           )}
 
           {step === 2 && (
-            <>
-              <MacPermissions optional />
-              <div>
-                <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                  {t("CLI Handoff & MCP Cooperation")}
-                </h3>
-                <p className="text-[12px] text-zinc-500 mt-0.5">
-                  {t("Optional integrations for terminal handoff and external native CLI collaboration.")}
-                </p>
-              </div>
-
-              <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-white/[0.02]">
-                <div className="flex items-center justify-between gap-4 p-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-zinc-100">
-                        {t("CLI Shims (`ufoo` & `ucode`)")}
-                      </span>
-                      {probe?.cli.installed && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-ui-emerald-300">
-                          {t("Installed")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      {t("Link")} <code className="text-zinc-300">ufoo</code> {t("and")}{" "}
-                      <code className="text-zinc-300">ucode</code> {t("into")}{" "}
-                      <code className="text-zinc-300">~/.ufoo/bin</code> {t("using the bundled Node runtime.")} </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyAction === "cli"}
-                    onClick={() => void handleInstallCli()}
-                    className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.12] disabled:opacity-40 transition-colors cursor-pointer"
-                  >
-                    {busyAction === "cli" ? "Installing…" : probe?.cli.installed ? "Reinstall" : "Install"}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 p-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <BrandIcon brand="codex" size={14} />
-                      <span className="text-[13px] font-medium text-zinc-100">
-                        {t("External CLI MCP Cooperation (Codex)")}
-                      </span>
-                      {probe?.mcp.codex_configured && !probe?.mcp.codex_needs_update && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[10.5px] text-ui-emerald-300">
-                          {t("Synced")}
-                        </span>
-                      )}
-                      {probe?.mcp.codex_needs_update && (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/12 px-2 py-0.5 text-[10.5px] text-ui-amber-300">
-                          {t("Update available")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      {t("Let native")} <code className="text-zinc-300">codex</code> {t("share Decisions, Memory, and Event Bus directly over MCP.")} </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyAction === "mcp"}
-                    onClick={() => void handleConfigureMcp()}
-                    className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.12] disabled:opacity-40 transition-colors cursor-pointer"
-                  >
-                    {busyAction === "mcp"
-                      ? "Configuring…"
-                      : probe?.mcp.codex_needs_update
-                      ? "Update MCP"
-                      : probe?.mcp.codex_configured
-                      ? "Re-sync"
-                      : "Configure"}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 p-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-zinc-100">
-                        {t("ufoo Browser (Optional)")}
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap rounded-md bg-white/[0.05] px-2 py-0.5 font-mono text-[10.5px] text-zinc-400">
-                        {probe?.browser.state || "not_installed"}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                      {t("Automate your logged-in Chrome tabs via")} <code className="text-zinc-300">ufoo browser install</code>.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy("ufoo browser install")}
-                    className="shrink-0 rounded-lg border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-[11.5px] text-zinc-300 hover:bg-white/[0.09] cursor-pointer"
-                  >
-                    {t("Copy cmd")}
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          {step === 3 && (
             <>
               <div>
                 <h3 className="text-[13.5px] font-semibold text-zinc-100">
@@ -520,17 +435,124 @@ export function OnboardingWizard() {
                   </div>
                 </div>
               )}
+              <details className="border-t border-white/[0.08] pt-3" open={toolsOpen}
+                onToggle={event => setToolsOpen(event.currentTarget.open)}>
+                <summary className="cursor-pointer text-xs font-medium text-zinc-400">{t("Optional setup · CLI, MCP, Chrome and Mac permissions")}</summary>
+                {toolsOpen && (
+                  <div className="mt-4 space-y-4">
+                    <MacPermissions optional />
+                    <div>
+                      <h3 className="text-[13.5px] font-semibold text-zinc-100">
+                        {t("CLI Handoff & MCP Cooperation")}
+                      </h3>
+                      <p className="text-[12px] text-zinc-500 mt-0.5">
+                        {t("Optional integrations for terminal handoff and external native CLI collaboration.")}
+                      </p>
+                    </div>
+
+                    <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-white/[0.02]">
+                      <div className="flex items-center justify-between gap-4 p-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-medium text-zinc-100">
+                              {t("CLI Shims (`ufoo` & `ucode`)")}
+                            </span>
+                            {probe?.cli.installed && (
+                              <span className={badgeClass({ tone: "success", size: "md" })}>
+                                {t("Installed")}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] text-zinc-500">
+                            {t("Link")} <code className="text-zinc-300">ufoo</code> {t("and")}{" "}
+                            <code className="text-zinc-300">ucode</code> {t("into")}{" "}
+                            <code className="text-zinc-300">~/.ufoo/bin</code> {t("using the bundled Node runtime.")} </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyAction === "cli"}
+                          onClick={() => void handleInstallCli()}
+                          className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.12] disabled:opacity-40 transition-colors cursor-pointer"
+                        >
+                          {busyAction === "cli" ? "Installing…" : probe?.cli.installed ? "Reinstall" : "Install"}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 p-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <BrandIcon brand="codex" size={14} />
+                            <span className="text-[13px] font-medium text-zinc-100">
+                              {t("External CLI MCP Cooperation (Codex)")}
+                            </span>
+                            {probe?.mcp.codex_configured && !probe?.mcp.codex_needs_update && (
+                              <span className={badgeClass({ tone: "success", size: "md" })}>
+                                {t("Synced")}
+                              </span>
+                            )}
+                            {probe?.mcp.codex_needs_update && (
+                              <span className={badgeClass({ tone: "warning", size: "md" })}>
+                                {t("Update available")}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] text-zinc-500">
+                            {t("Let native")} <code className="text-zinc-300">codex</code> {t("share Decisions, Memory, and Event Bus directly over MCP.")} </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyAction === "mcp"}
+                          onClick={() => void handleConfigureMcp()}
+                          className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.12] disabled:opacity-40 transition-colors cursor-pointer"
+                        >
+                          {busyAction === "mcp"
+                            ? "Configuring…"
+                            : probe?.mcp.codex_needs_update
+                            ? "Update MCP"
+                            : probe?.mcp.codex_configured
+                            ? "Re-sync"
+                            : "Configure"}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 p-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-medium text-zinc-100">
+                              {t("ufoo Browser (Optional)")}
+                            </span>
+                            <span className={badgeClass({ tone: "muted", size: "md", mono: true })}>
+                              {probe?.browser.state || "not_installed"}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] text-zinc-500">
+                            {t("Automate your logged-in Chrome tabs via")} <code className="text-zinc-300">ufoo browser install</code>.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy("ufoo browser install")}
+                          className="shrink-0 rounded-lg border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-[11.5px] text-zinc-300 hover:bg-white/[0.09] cursor-pointer"
+                        >
+                          {t("Copy cmd")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </details>
             </>
           )}
         </div>
 
+        {setupError && <p role="alert" className="px-6 pb-3 text-xs text-ui-amber-300">{setupError}</p>}
         {/* Bottom Wizard Navigation */}
         <footer className="flex shrink-0 items-center justify-between border-t border-white/[0.07] bg-zinc-950/70 px-6 py-3.5">
           <div>
             {step > 1 ? (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+                onClick={() => setStep(1)}
                 className="rounded-lg px-3 py-1.5 text-[12.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-white cursor-pointer"
               >
                 {t("Back")}
@@ -550,10 +572,10 @@ export function OnboardingWizard() {
             >
               {t("Skip")}
             </button>
-            {step < 3 ? (
+            {step < 2 ? (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
+                onClick={() => setStep(2)}
                 className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 transition-colors cursor-pointer"
               >
                 {t("Continue")}
@@ -561,11 +583,11 @@ export function OnboardingWizard() {
             ) : (
               <button
                 type="button"
-                disabled={busyAction === "finish"}
+                disabled={Boolean(busyAction) || !selectedFolder}
                 onClick={() => void handleFinish()}
                 className="rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {busyAction === "finish" ? "Opening…" : "Start Coding"}
+                {t(busyAction === "finish" ? "Opening…" : "Open workspace")}
               </button>
             )}
           </div>

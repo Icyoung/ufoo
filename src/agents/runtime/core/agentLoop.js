@@ -8,6 +8,7 @@ const { ToolErrorGuard } = require("./toolErrorGuard");
 const { ToolLoopGuard } = require("./toolLoopGuard");
 const { buildContextMeter, contextTokensFromUsage, isContextOverflow } = require("../context/contextWindow");
 const { buildRunObservation, observationFingerprint } = require("../protocol/runObservation");
+const { describeRead, projectedReads } = require("../protocol/historyObservation");
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 function clonePreservingSymbols(value) {
@@ -46,7 +47,7 @@ async function runAgentLoop({
   traceId = "", parentTaskRunId = "", parentSessionId = "",
   artifactNamespace = "ucode",
   contextManager = null, historyOffset: restoredHistoryOffset = null,
-  onConversationUpdate = null,
+  onConversationUpdate = null, stepInput = null,
   runtimeHooks = null,
 } = {}) {
   const requestModel = String(model || "").trim();
@@ -54,6 +55,7 @@ async function runAgentLoop({
   if (!tools || typeof tools.execute !== "function") throw new Error("agent tool registry is required");
   const requestUrl = transport.resolveUrl(baseUrl);
   if (!requestUrl) throw new Error("agent baseUrl is not configured");
+  const deadlineMs = Date.now() + timeoutMs;
   const signalGuards = createExecutionGuards({ signal, timeoutMs });
   const activeGuards = guards ? { ensureActive() { signalGuards.ensureActive(); guards.ensureActive(); } } : signalGuards;
   const messages = sanitizeMessages(clone(historyMessages));
@@ -98,6 +100,7 @@ async function runAgentLoop({
   let forceCompaction = false;
   let contextRetry = false;
   const context = () => ({ executionState, messages, loopGuard, usage, toolCallsExecuted, toolErrors, turnId });
+  const inputPending = () => stepInput?.hasPending() || policies.some(policy => policy.hasPendingUserInput?.(executionState));
   const event = async (type, data = {}) => {
     if (onEvent) await onEvent({ type, time: new Date().toISOString(), projectId, agentId, sessionId, taskId, taskRunId, attemptId, requestId, turnId,
       traceId: traceId || taskId || taskRunId, parentTaskRunId, parentSessionId, ...data });
@@ -160,7 +163,7 @@ async function runAgentLoop({
     }
     return null;
   };
-  const toolContext = (extra = {}) => ({ workspaceRoot, runtimeHooks, onToolEvent: typeof onToolEvent === "function" ? event => onToolEvent({ ...event,
+  const toolContext = (extra = {}) => ({ workspaceRoot, runtimeHooks, deadlineMs, onToolEvent: typeof onToolEvent === "function" ? event => onToolEvent({ ...event,
     ...(event.origin ? { parentToolCallId: extra.toolCallId } : { toolCallId: extra.toolCallId }) }) : null, sessionId, onArtifactPersisted, executionState, signal,
     projectId, agentId, taskId, taskRunId, attemptId, requestId, turnId, traceId: traceId || taskId || taskRunId, parentTaskRunId, parentSessionId, artifactNamespace, ...extra });
   if (onEvent) await event("run.config", { configuration: buildRunObservation({ provider, model: requestModel,
@@ -170,7 +173,7 @@ async function runAgentLoop({
 
   try { while (true) {
     activeGuards.ensureActive();
-    const turnStop = errorStop ? null : await policyStop("beforeTurn");
+    const turnStop = errorStop ? null : await policyStop("beforeTurn", { inputPending: inputPending() });
     if (turnStop) return finish(turnStop);
     if (usage.turns >= maxRounds) return finish(errorStop || { stopReason: "budget_exceeded" });
     turnId = `turn_${randomUUID()}`;
@@ -184,6 +187,25 @@ async function runAgentLoop({
       if (providerTurnGate) providerTurnGate(activeLedger);
       else if (ledgerApi.listUnresolved(activeLedger).length || ledgerApi.listDeferred(activeLedger).length) {
         throw new Error("unresolved tool calls before provider turn");
+      }
+    }
+    // Do not insert a user message between a model's tool calls and their
+    // results. This is also the boundary for isolated task-focus windows.
+    if (!errorStop && stepInput?.hasPending()) {
+      const inputs = stepInput.take();
+      if (inputs.length) {
+        loopGuard.reset();
+        emptyContinues = 0;
+        for (const { content } of inputs) {
+          // Reuse the transport's normal image/text normalization.
+          transport.prepareMessages({ messages: providerMessages,
+            ...(Array.isArray(content) ? { userContent: content } : { prompt: content }) });
+          providerMessages.at(-1).durableUserPrompt = true;
+        }
+        mirror();
+        await commitConversation();
+        await event("input.applied", { requestIds: inputs.map(input => input.id) });
+        stepInput.acknowledge?.(inputs);
       }
     }
     const action = errorStop ? null : loopGuard.nextAction();
@@ -203,6 +225,8 @@ async function runAgentLoop({
     let contextWindow;
     let compressionReason = null;
     let strategyVersion = 1;
+    let historyInput;
+    let turnLocation;
     if (contextManager) {
       let sysPrefix = 0;
       while (sysPrefix < providerMessages.length && String(providerMessages[sysPrefix]?.role || "").toLowerCase() === "system") sysPrefix += 1;
@@ -223,6 +247,10 @@ async function runAgentLoop({
         return finish(errorStop || { error: error.message, stopReason: error.code || "context_compression_failed" });
       }
       providerMessages = prepared.messages;
+      if (onEvent && prepared.historyInput) {
+        historyInput = { ...prepared.historyInput, reads: projectedReads(providerMessages, prepared.historyOffset) };
+        turnLocation = prepared.turnLocation;
+      }
       isolatedPrefix = providerMessages.length;
       lastContextEstimate = prepared.estimatedTokens;
       maxOutputTokens = prepared.maxOutputTokens;
@@ -236,11 +264,14 @@ async function runAgentLoop({
 
     try { activeGuards.ensureActive(); }
     catch (error) { return finish({ error: error.message, stopReason: error.code || "runtime_error" }); }
+    // Window preparation can itself await work. Rebuild it if input arrived
+    // during that step instead of sending a stale request to the provider.
+    if (!errorStop && inputPending()) continue;
     const modelStarted = Date.now();
     const transportName = transport.name || transport.id || "";
     const modelRequest = { modelRequestId: randomUUID(), purpose: "foreground", provider, model: requestModel,
       transport: transportName, channel: requestProfile || transportName, compressionReason, strategyVersion };
-    await event("model.started", { ...modelRequest, estimatedInputTokens: lastContextEstimate });
+    await event("model.started", { ...modelRequest, estimatedInputTokens: lastContextEstimate, ...(historyInput && { historyInput }) });
     const streamEvents = [];
     let streamEventError = null;
     let turnResult;
@@ -255,7 +286,7 @@ async function runAgentLoop({
       url: requestUrl, apiKey, model: requestModel, provider, accountId, requestHeaders, requestProfile, thinkingLevel,
       systemPrompt, systemBlocks, messages: providerMessages, tools: requestTools,
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
-      sessionId, signal, timeoutMs,
+      sessionId, signal, timeoutMs, deadlineMs,
       requestScope: workspaceRoot, requestPurpose: "foreground", strategyVersion,
       onRequest(value) { cacheRequest = value; },
       onPhase(phase) {
@@ -334,6 +365,7 @@ async function runAgentLoop({
     if (!calls.length) {
       loopGuard.reset();
       const text = String(turnResult.text || "").trim();
+      if (!text && inputPending()) continue;
       if (!text && toolCallsExecuted > 0) {
         if (emptyRetries >= 2) throw new Error("model returned an empty response after tool execution");
         emptyRetries += 1;
@@ -347,7 +379,7 @@ async function runAgentLoop({
       let legacy = null;
       for (const policy of policies) if (policy.legacyCommand) { legacy = policy.legacyCommand(text); if (legacy) break; }
       transport.appendFinalAssistantMessage({ messages: providerMessages, turnResult });
-      if (legacy) {
+      if (legacy && !inputPending()) {
         activeGuards.ensureActive();
         const result = await tools.execute(legacy.tool, legacy.args, toolContext({ origin: legacy.origin }));
         activeGuards.ensureActive();
@@ -360,6 +392,7 @@ async function runAgentLoop({
       }
       mirror();
       await commitConversation();
+      if (inputPending()) continue;
       if (!aggregated.trim() && text) aggregated = text;
       let continuation = false;
       if (autoContinues < maxAutoContinues) {
@@ -399,6 +432,7 @@ async function runAgentLoop({
     for (const policy of policies) if (policy.validateBatch) { batchError = policy.validateBatch(pending); if (batchError) break; }
     let deferred = null;
     let toolStop = null;
+    let yieldingToUser = false;
     for (const call of pending) {
       const name = String(call.name || "").trim().toLowerCase();
       if (errorStop) {
@@ -409,6 +443,14 @@ async function runAgentLoop({
         continue;
       }
       const before = toolStop || await policyStop("beforeTool", { call });
+      // A step already in tools.execute always settles. Pair every *unstarted*
+      // call from the stale batch without starting it or charging an error.
+      if (!before && !deferred && (yieldingToUser || inputPending())) {
+        yieldingToUser = true;
+        resolve(call, { ok: false, code: "user_input_pending", error: "Not executed. Consider the new user input before choosing the next step." });
+        await event("tool.skipped", { toolCallId: callId(call), toolName: name, code: "user_input_pending" });
+        continue;
+      }
       if (before) {
         toolStop = before;
         await event("tool.rejected", { toolCallId: callId(call), toolName: name, code: before.stopReason || "stopped", argumentFingerprint: observationFingerprint(call.args) });
@@ -445,9 +487,11 @@ async function runAgentLoop({
         continue;
       }
       resolve(call, result);
-      await event("tool.completed", { toolCallId: callId(call), toolName: name, result: sanitizeResult(result), durationMs: Date.now() - toolStarted });
+      const historyRead = onEvent && describeRead(name, call.args, result, turnLocation);
+      await event("tool.completed", { toolCallId: callId(call), toolName: name, result: sanitizeResult(result), durationMs: Date.now() - toolStarted,
+        ...(historyRead && { historyRead }) });
       activeGuards.ensureActive();
-      toolStop = await policyStop("afterTool", { call, result });
+      toolStop = await policyStop("afterTool", { call, result, batchSize: pending.length, requestKind, taskId });
       if (toolStop) continue;
       if (toolBudget.maxToolCalls != null && toolCallsExecuted >= toolBudget.maxToolCalls) throw new Error(`tool call budget exceeded (${toolBudget.maxToolCalls})`);
     }

@@ -16,17 +16,35 @@ const crypto = require("crypto");
 const { execFileSync } = require("child_process");
 const { createUiHostServer, createAuthToken } = require("./uiHostServer");
 const { createRemoteRelayBridge } = require("./remoteRelayBridge");
-const { createDesktopArchive } = require("./desktopArchive");
-const { createDesktopSessionPrefs } = require("./desktopSessionPrefs");
+const {
+  queryProjectsTreeData,
+  getTreeRevision,
+  ensureProject,
+  getProjectByRoot,
+  listVisibleProjects,
+  pinProject,
+  archiveProject,
+  restoreProject,
+  deleteProject,
+  getSessionByRoot,
+  listProjectSessions,
+  renameSession,
+  pinSession,
+  archiveSession,
+  unarchiveSession,
+  deleteSession,
+  touchSessionActivity,
+  touchProjectActivity,
+} = require("../storage");
 const { createToolMergePublisher } = require("./toolMergeBridge");
 const { createRustMultiSession } = require("./rustMultiSession");
 const { createAgentSurface } = require("./agentSurface");
 const { toolStatus, statusForAgentPhase } = require("./agentPresentation");
 const fmt = require("./format");
 const { writeMultiPaneBusEvent } = require("./multiPaneBusMirror");
-const { buildSettingsSnapshot, applySettingsPatch } = require("./settingsBridge");
+const { buildSettingsSnapshot, applySettingsPatch, hasReviewSettings } = require("./settingsBridge");
 const { createAgentSettingsController } = require("./agentSettingsController");
-const { listAgentModels, confirmAgentModel } = require("../agents/providers/modelSettings");
+const { listAgentModels, confirmAgentModel, modelForSettingsCheck } = require("../agents/providers/modelSettings");
 const { loadGlobalProjectRows, buildDashboardPublishPayload, formatLoopSummary } = require("./dashboardBridge");
 const {
   loadWorkspaceChanges,
@@ -46,6 +64,10 @@ const {
 const { detectInstalledAcpAgents } = require("../agents/providers/acpRegistry");
 const { isAgyAvailable, listAgyCliModels } = require("../agents/providers/agyThreadProvider");
 const { mergeManagedWorktree, removeManagedWorktree } = require("../runtime/worktree/worktreeManager");
+const { summarizeProjectMissions } = require("../coordination/missions");
+const { requestMission, missionReply } = require("../app/chat/missionClient");
+const { createMissionEngine } = require("../runtime/daemon/missionEngine");
+const { readCronDiskSummary, writeCronDiskGlobalPaused } = require("../runtime/daemon/globalPortfolio");
 const {
   probeOnboardingState,
   saveOnboardingState,
@@ -103,6 +125,7 @@ const {
 const {
   loadConfig,
   saveConfig,
+  resolveDefaultWorkerAgent,
   normalizeAgentProvider,
   normalizeOptionalProvider,
   normalizeWorkerDefaults,
@@ -181,12 +204,10 @@ function buildProjectSpeakerIndex(projectRoot, liveMetaMap = null) {
   }
   try {
     const { agentsFile } = getUfooPaths(projectRoot);
-    if (fs.existsSync(agentsFile)) {
-      const data = loadAgentsData(agentsFile);
-      for (const [id, meta] of Object.entries(data?.agents || {})) {
-        if (!meta || typeof meta !== "object") continue;
-        candidates.push({ id, meta, live: meta.status === "active" });
-      }
+    const data = loadAgentsData(agentsFile);
+    for (const [id, meta] of Object.entries(data?.agents || {})) {
+      if (!meta || typeof meta !== "object") continue;
+      candidates.push({ id, meta, live: meta.status === "active" });
     }
   } catch {
     // ignore disk read errors
@@ -269,7 +290,7 @@ const { createBackgroundTaskProgress } = require("./backgroundTaskProgress");
 const { taskLabel } = require("./format/taskLabel");
 
 function readActiveBackgroundTasks(root, sessionId) {
-  const file = path.join(root, ".ufoo/agent/main-control/runtimes/control/snapshot.json");
+  const file = path.join(getUfooPaths(root).agentDir, "main-control", "runtimes", "control", "snapshot.json");
   let state;
   try { state = JSON.parse(fs.readFileSync(file, "utf8")).capabilityState; }
   catch { return []; }
@@ -302,7 +323,7 @@ function legacyTaskSpeakerResolver(root) {
     if (!labels) {
       labels = new Map();
       try {
-        const file = path.join(root, ".ufoo/agent/main-control/runtimes/control/snapshot.json");
+        const file = path.join(getUfooPaths(root).agentDir, "main-control", "runtimes", "control", "snapshot.json");
         const state = JSON.parse(fs.readFileSync(file, "utf8")).capabilityState;
         const jobs = Object.values(state?.["task-execution"]?.value?.jobs || {});
         sessions = jobs.filter(job => /^child-[a-f0-9-]+$/i.test(job.id));
@@ -315,7 +336,7 @@ function legacyTaskSpeakerResolver(root) {
     while (!labels.has(match[1]) && sessions.length) {
       const job = sessions.pop();
       try {
-        const file = path.join(root, ".ufoo/agent/main-task/runtimes", job.id, "snapshot.json");
+        const file = path.join(getUfooPaths(root).agentDir, "main-task", "runtimes", job.id, "snapshot.json");
         const runs = JSON.parse(fs.readFileSync(file, "utf8")).tasks || {};
         for (const run of Object.values(runs)) {
           if (run.request?.runtimeEvent) labels.set(run.taskRunId, taskLabel(job));
@@ -331,7 +352,7 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
   const KINDS = new Set([
     "system", "user", "assistant", "error", "agent", "report",
     "thinking", "tool", "spacer", "meta", "bus", "success", "banner",
-    "plan",
+    "plan", "turn_meta",
   ]);
   const mapped = list.map((row, index) => {
     const source = row && typeof row === "object" ? row : { text: row };
@@ -341,6 +362,14 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
     const kind = streamed || sourceType === "reply"
       ? "assistant"
       : KINDS.has(sourceType) ? sourceType : "system";
+    const image = kind === "tool" && meta.generated_image && fmt.imagePreviewMetadata(meta.generated_image);
+    const toolName = kind === "tool" ? String(source.tool_name || meta.tool_name || (image ? "generate_image" : "")) : "";
+    const toolStatus = kind === "tool" ? String(source.tool_status || meta.tool_status || (image ? "done" : "")) : "";
+    const rawDuration = source.duration_ms ?? meta.duration_ms;
+    const durationMs = Number.isFinite(rawDuration) ? Math.max(0, Math.round(Number(rawDuration))) : undefined;
+    const endedAt = String(source.ended_at || meta.ended_at || (kind === "turn_meta" ? (source.ts || "") : ""));
+    const turnOutcome = kind === "turn_meta" ? String(source.turn_outcome || meta.turn_outcome || "") : "";
+    const turnId = String(source.turn_id || meta.turn_id || "");
     let text = stripTags(source.text || source.content || "");
     let speaker = String(source.speaker || meta.speaker || "");
     let targetId = String(source.target_id || meta.target_id || "").trim();
@@ -404,7 +433,7 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
       }
     }
     return {
-      id: String(source.id || `hist-${index}`),
+      id: String(source.id || meta.id || `hist-${index}`),
       kind,
       text,
       speaker: resolveSpeaker(speaker),
@@ -413,15 +442,30 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
       ...(targetId ? { target_id: targetId } : {}),
       ...(targetLabel ? { target_label: targetLabel } : {}),
       ...(targetType ? { target_type: targetType } : {}),
+      ...(turnId ? { turn_id: turnId } : {}),
+      ...(toolName ? { tool_name: toolName } : {}),
+      ...(toolStatus ? { tool_status: toolStatus } : {}),
+      ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+      ...(endedAt ? { ended_at: endedAt } : {}),
+      ...(turnOutcome ? { turn_outcome: turnOutcome } : {}),
+      ...(image ? { generated_image: image, tool_name: "generate_image", tool_status: "done" } : {}),
       detail: stripTags(source.detail || source.expanded_text || meta.detail || meta.expanded_text || ""),
       expanded: false,
       ts: source.ts || "",
     };
   });
 
-  // Drop legacy duplicate "ufoo · <same body>" bus echoes immediately following a direct @agent user send.
+  // Drop legacy duplicate "ufoo · <same body>" bus echoes immediately following a direct @agent user send,
+  // and coalesce duplicate turn_meta entries sharing the same turn_id.
   const deduped = [];
   for (const item of mapped) {
+    if (item.kind === "turn_meta" && item.turn_id) {
+      const existingIdx = deduped.findIndex((prev) => prev.kind === "turn_meta" && prev.turn_id === item.turn_id);
+      if (existingIdx >= 0) {
+        deduped[existingIdx] = item;
+        continue;
+      }
+    }
     const prev = deduped[deduped.length - 1];
     if (
       prev
@@ -536,56 +580,50 @@ function inspectDormantProjectSummary(projectRoot) {
   };
   try {
     const cfg = loadConfig(projectRoot) || {};
-    const convId = cfg.agentConversationId || "main-default";
+    const proj = getProjectByRoot(projectRoot);
+    const convId = proj?.active_main_session_id || cfg.agentConversationId || "main-default";
     out.conversationId = convId;
-    const snapFile = path.join(projectRoot, ".ufoo", "agent", "main", "runtimes", convId, "snapshot.json");
+    const snapFile = path.join(getUfooPaths(projectRoot).agentDir, "main", "runtimes", convId, "snapshot.json");
     if (fs.existsSync(snapFile)) {
       const snap = JSON.parse(fs.readFileSync(snapFile, "utf8"));
       const tasks = Object.values((snap && snap.tasks) || {});
       out.mainBusy = tasks.some((t) => t && ["queued", "running"].includes(t.status));
       out.waitingUser = tasks.some((t) => t && t.status === "waiting_user");
     }
-  } catch {
-    // ignore snapshot read errors
-  }
-
-  try {
-    const paths = getUfooPaths(projectRoot);
-    if (fs.existsSync(paths.agentsFile)) {
-      const cfg = loadConfig(projectRoot) || {};
-      const data = loadAgentsData(paths.agentsFile) || {};
-      for (const [id, meta] of Object.entries(data.agents || {})) {
-        if (!meta || meta.status !== "active") continue;
-        if (id === "ufoo-agent" || meta.agent_type === "ufoo-agent") continue;
-        const pid = Number.parseInt(meta.pid, 10);
-        const alive = meta.mcp_bridge === true || !pid || isAgentPidAlive(pid);
-        if (!alive) continue;
-        const internal = isInternalAgentMeta(meta);
-        const workerType = String(meta.agent_type || meta.type || id.split(":")[0] || "worker");
+    if (proj) {
+      const rows = listProjectSessions(proj.id, { role: "worker", lifecycles: ["active"] });
+      for (const row of rows) {
+        const internal = row.is_external === 0 || row.proc_launch_mode === "internal";
+        const workerType = String(row.engine || "worker");
+        const online = String(row.proc_runtime_status || "offline") !== "offline";
         out.workers.push({
-          id,
-          label: String(meta.display_nickname || meta.nickname || id),
+          id: row.id,
+          label: String(row.title || row.id),
           type: workerType,
           internal,
           external: !internal,
-          activity_state: String(meta.activity_state || "idle"),
-          activity_detail: sanitizeUiActivityDetail(meta.activity_detail),
-          group_id: String(meta.group_id || ""),
-          group_member_id: String(meta.group_member_id || ""),
-          group_template_alias: String(meta.group_template_alias || ""),
-          host_name: String(meta.host_name || ""),
-          launch_mode: String(meta.launch_mode || ""),
-          worktree_root: String(meta.worktree_root || ""),
-          worktree_branch: String(meta.worktree_branch || ""),
-          model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
-          model: resolveWorkerDisplayModel(meta, workerType, cfg),
-          thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
-          permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
+          online,
+          runtime_status: String(row.proc_runtime_status || "offline"),
+          activity_state: online ? String(row.proc_activity_state || "idle") : "offline",
+          activity_detail: online ? sanitizeUiActivityDetail(row.proc_activity_detail) : "",
+          group_id: String(row.group_id || ""),
+          group_member_id: String(row.group_member_id || ""),
+          group_template_alias: String(row.group_template_alias || ""),
+          host_name: String(row.proc_host_name || ""),
+          launch_mode: String(row.proc_launch_mode || (internal ? "internal" : "external")),
+          worktree_root: String(row.worktree_root || ""),
+          worktree_branch: String(row.worktree_branch || ""),
+          model_provider: resolveProviderForWorkerType(workerType, cfg, row),
+          model: resolveWorkerDisplayModel(row, workerType, cfg),
+          thinking_level: String(row.thinking_level || cfg.agentThinking || "medium"),
+          permission_mode: String(row.permission_mode || cfg.permissionMode || "auto_edit"),
+          pinned: Boolean(row.pinned),
+          pinned_at: String(row.pinned_at || ""),
         });
       }
     }
   } catch {
-    // ignore agent registry read errors
+    // ignore snapshot read errors
   }
   return out;
 }
@@ -597,8 +635,6 @@ async function startDesktopUiHost(options = {}) {
   const initialProjectRoot = options.initialProjectRoot
     ? canonicalProjectRoot(options.initialProjectRoot)
     : controllerRoot;
-  const desktopArchive = createDesktopArchive(controllerRoot);
-  const sessionPrefs = createDesktopSessionPrefs(controllerRoot);
 
   const shortTmp = process.platform === "darwin" && fs.existsSync("/tmp") ? "/tmp" : os.tmpdir();
   const uiSocketPath = options.socketPath || path.join(
@@ -670,6 +706,7 @@ async function startDesktopUiHost(options = {}) {
   let daemonSend = () => {};
   let daemonCoordinator = null;
   let daemonConnectionState = "reconnecting";
+  let desktopMcpManager;
   let activeProjectRoot = controllerRoot;
   let activeStatusSyncedRoot = "";
   let pendingSwitchRoot = "";
@@ -689,8 +726,12 @@ async function startDesktopUiHost(options = {}) {
   // being prematurely appended into the live transcript history.
   const queuedMessageBuckets = new Map();
   const mainBusyByRoot = new Map();
+  const mainSubmitGraceByRoot = new Map();
+  const mainTurnStartedAtByRoot = new Map();
+  const persistedTurnMetaIds = new Set();
   const activeMainTaskRunIdByRoot = new Map();
   const queueDrainTimers = new Map();
+  const MAIN_SUBMIT_GRACE_MS = 3000;
 
   function queueBucketKey(root, scope, agentId = "") {
     const normRoot = safeCanonicalRoot(root || activeProjectRoot) || String(root || activeProjectRoot || "");
@@ -744,24 +785,157 @@ async function startDesktopUiHost(options = {}) {
     publish("queue.snapshot", buildQueueSnapshotForProject(activeProjectRoot));
   }
 
-  function setMainBusyState(root, busy, taskRunId = undefined) {
+  function readMainRuntimeSnapshotState(root, conversationIdHint = "") {
+    const out = {
+      hasSnapshot: false,
+      mainBusy: false,
+      waitingUser: false,
+      startedAt: 0,
+      activeTaskRunId: "",
+    };
+    if (!root) return out;
+    try {
+      const cfg = loadConfig(root) || {};
+      const convId = String(conversationIdHint || cfg.agentConversationId || "main-default").trim() || "main-default";
+      const isController = safeCanonicalRoot(root) === safeCanonicalRoot(controllerRoot);
+      const ns = isController ? "global-router" : "main";
+      const snapFile = path.join(getUfooPaths(root).agentDir, ns, "runtimes", convId, "snapshot.json");
+      if (!fs.existsSync(snapFile)) return out;
+      const snap = JSON.parse(fs.readFileSync(snapFile, "utf8"));
+      out.hasSnapshot = true;
+      const tasks = Object.values((snap && snap.tasks) || {});
+      const activeTasks = tasks.filter((t) => t && ["queued", "running"].includes(t.status));
+      out.mainBusy = activeTasks.length > 0;
+      out.waitingUser = tasks.some((t) => t && t.status === "waiting_user");
+      if (activeTasks.length > 0) {
+        const latestActive = activeTasks[activeTasks.length - 1];
+        out.activeTaskRunId = String(latestActive.taskRunId || "");
+        const parsedStart = Date.parse(latestActive.startedAt || latestActive.createdAt || "");
+        out.startedAt = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : 0;
+      }
+    } catch {
+      // ignore main snapshot read errors
+    }
+    return out;
+  }
+
+  function setMainBusyState(root, busy, taskRunId = undefined, startedAtOverride = 0) {
     const normRoot = safeCanonicalRoot(root || activeProjectRoot) || String(root || activeProjectRoot || "");
+    const wasBusy = Boolean(mainBusyByRoot.get(normRoot));
     mainBusyByRoot.set(normRoot, Boolean(busy));
+    if (busy) {
+      const existing = mainTurnStartedAtByRoot.get(normRoot);
+      const nextRunId = taskRunId ? String(taskRunId) : (existing?.taskRunId || "");
+      const isNewRun = Boolean(taskRunId && existing?.taskRunId && existing.taskRunId !== String(taskRunId));
+      const overrideMs = Number.isFinite(startedAtOverride) && startedAtOverride > 0 ? startedAtOverride : 0;
+      if (!wasBusy || !existing || isNewRun) {
+        mainTurnStartedAtByRoot.set(normRoot, { startedAt: overrideMs || Date.now(), taskRunId: nextRunId });
+      } else {
+        if (taskRunId && !existing.taskRunId) existing.taskRunId = String(taskRunId);
+        if (overrideMs > 0 && (!existing.startedAt || overrideMs < existing.startedAt)) {
+          existing.startedAt = overrideMs;
+        }
+      }
+    } else {
+      mainSubmitGraceByRoot.delete(normRoot);
+    }
     if (taskRunId !== undefined) {
       if (taskRunId) activeMainTaskRunIdByRoot.set(normRoot, String(taskRunId));
       else activeMainTaskRunIdByRoot.delete(normRoot);
     } else if (!busy) {
       activeMainTaskRunIdByRoot.delete(normRoot);
     }
+    return mainTurnStartedAtByRoot.get(normRoot)?.startedAt || 0;
+  }
+
+  function recordMainTurnEnded(root, { runId = "", outcome = "completed", durationMs = null, endedAt = "" } = {}) {
+    const normRoot = safeCanonicalRoot(root || activeProjectRoot) || String(root || activeProjectRoot || "");
+    const startedInfo = mainTurnStartedAtByRoot.get(normRoot) || null;
+    mainTurnStartedAtByRoot.delete(normRoot);
+    const resolvedEndMs = endedAt && Number.isFinite(Date.parse(endedAt)) ? Date.parse(endedAt) : Date.now();
+    const resolvedEndedAt = endedAt || new Date(resolvedEndMs).toISOString();
+    const resolvedDurationMs = Number.isFinite(durationMs) && durationMs >= 0
+      ? Math.round(durationMs)
+      : startedInfo && startedInfo.startedAt > 0
+        ? Math.max(0, resolvedEndMs - startedInfo.startedAt)
+        : null;
+    const effectiveRunId = String(runId || startedInfo?.taskRunId || `turn-${++entrySeq}`);
+    const entryId = `turn-meta-${effectiveRunId}`;
+    const entry = {
+      id: entryId,
+      kind: "turn_meta",
+      turn_id: effectiveRunId,
+      text: "",
+      ...(resolvedDurationMs !== null ? { duration_ms: resolvedDurationMs } : {}),
+      ended_at: resolvedEndedAt,
+      turn_outcome: outcome,
+      ts: resolvedEndedAt,
+    };
+    if (safeCanonicalRoot(normRoot) === safeCanonicalRoot(activeProjectRoot)) {
+      publish("transcript.append", entry);
+    }
+    if (!persistedTurnMetaIds.has(entryId)) {
+      persistedTurnMetaIds.add(entryId);
+      if (persistedTurnMetaIds.size > 500) {
+        persistedTurnMetaIds.delete(persistedTurnMetaIds.values().next().value);
+      }
+      try {
+        const { appendChatHistory } = require("../app/chat/historyStore");
+        appendChatHistory(root || activeProjectRoot, "turn_meta", "", {
+          id: entryId,
+          turn_id: effectiveRunId,
+          ...(resolvedDurationMs !== null ? { duration_ms: resolvedDurationMs } : {}),
+          ended_at: resolvedEndedAt,
+          turn_outcome: outcome,
+        }, historyOptions());
+      } catch {
+        // best-effort persistence
+      }
+    }
+    return { durationMs: resolvedDurationMs, endedAt: resolvedEndedAt, outcome };
+  }
+
+  function resolveProjectMainBusyState(root = activeProjectRoot, conversationIdHint = "") {
+    const normRoot = safeCanonicalRoot(root) || String(root || "");
+    if (!normRoot) return { mainBusy: false, waitingUser: false, startedAt: 0 };
+    const snap = readMainRuntimeSnapshotState(root, conversationIdHint);
+    if (snap.mainBusy) {
+      const startedAt = setMainBusyState(root, true, snap.activeTaskRunId || undefined, snap.startedAt);
+      return {
+        mainBusy: true,
+        waitingUser: snap.waitingUser,
+        startedAt: startedAt || snap.startedAt || 0,
+      };
+    }
+    const submittedAt = mainSubmitGraceByRoot.get(normRoot) || 0;
+    const freshSubmit = submittedAt > 0 && (Date.now() - submittedAt) < MAIN_SUBMIT_GRACE_MS;
+    if (snap.hasSnapshot && !freshSubmit) {
+      if (mainBusyByRoot.get(normRoot)) {
+        setMainBusyState(root, false);
+      }
+      mainTurnStartedAtByRoot.delete(normRoot);
+      return {
+        mainBusy: false,
+        waitingUser: snap.waitingUser,
+        startedAt: 0,
+      };
+    }
+    const memBusy = Boolean(mainBusyByRoot.get(normRoot));
+    const pendingForThisRoot = Boolean(
+      controller?.session?.pending
+      && !controller.session.pending.disambiguate
+      && safeCanonicalRoot(controller.session.pending.project_root || "") === normRoot
+    );
+    const effectiveBusy = memBusy || pendingForThisRoot;
+    return {
+      mainBusy: effectiveBusy,
+      waitingUser: snap.waitingUser,
+      startedAt: effectiveBusy ? (mainTurnStartedAtByRoot.get(normRoot)?.startedAt || 0) : 0,
+    };
   }
 
   function isMainBusy(root = activeProjectRoot) {
-    const normRoot = safeCanonicalRoot(root) || String(root || "");
-    if (mainBusyByRoot.has(normRoot)) return Boolean(mainBusyByRoot.get(normRoot));
-    if (safeCanonicalRoot(root) === safeCanonicalRoot(activeProjectRoot) && controller?.session?.pending) {
-      return true;
-    }
-    return false;
+    return resolveProjectMainBusyState(root).mainBusy;
   }
 
   function isWorkerWaitingReply(agentId) {
@@ -830,24 +1004,26 @@ async function startDesktopUiHost(options = {}) {
     return trimmed ? `${trimmed}\n${tags}` : tags;
   }
 
-  function dispatchWorkerMessageNow(workerId, text, attachments = []) {
+  function workerStepTarget(id) {
+    if (!isInternalChild(id) || !isWorkerBusy(id)) return "";
+    return standaloneSurfaces.get(id)?.surface?.snapshot?.().task_run_id
+      || multiSession?.getPaneSnapshot?.(id)?.task_run_id || "current";
+  }
+
+  function dispatchWorkerMessageNow(workerId, text, attachments = [], insert = false) {
     const id = String(workerId || "").trim();
     const list = normalizeAttachmentList(attachments);
     const effectiveMsg = formatAttachmentPromptSummary(text, list);
     const echoMsg = formatWorkerDisplayEcho(text, list);
-    if (isInternalChild(id)) {
+    const internal = isInternalChild(id);
+    const runId = insert && workerStepTarget(id);
+    if (internal) {
+      const submission = { type: "task_submitted", message: effectiveMsg, echo: echoMsg };
       if (standaloneSurfaces.has(id) || (stageTarget.kind === "worker_single" && stageTarget.agentId === id)) {
-        const holder = ensureStandaloneSurface(id);
-        if (echoMsg) {
-          holder.surface.apply("transcript.append", { kind: "user", text: echoMsg, sender_kind: "user" });
-        }
-        holder.surface.accept({ type: "task_submitted", message: effectiveMsg });
+        ensureStandaloneSurface(id).surface.accept(submission);
       }
       if (multiSession && multiSession.listInternalAgentIds?.().includes(id)) {
-        if (echoMsg) {
-          multiSession.acceptEvent(id, { type: "task_started", message: echoMsg, source: "ufoo-desktop-worker" });
-        }
-        multiSession.acceptEvent(id, { type: "task_submitted", message: effectiveMsg });
+        multiSession.acceptEvent(id, submission);
         multiSession.publishFrames();
       }
     }
@@ -857,23 +1033,68 @@ async function startDesktopUiHost(options = {}) {
       target: id,
       message: effectiveMsg,
       ...(list.length > 0 ? { attachments: list } : {}),
+      ...(runId ? { steer_task_run_id: runId } : {}),
       injection_mode: "immediate",
       source: "ufoo-desktop-worker",
     });
+    if (activeProjectRoot && globalScope === "project") {
+      try {
+        touchSessionActivity(activeProjectRoot, id, new Date().toISOString(), { bumpRevision: true });
+        publishProjectsTree();
+      } catch {
+        // best-effort activity touch
+      }
+    }
+    // Lazy-wake offline internal sessions in-place under the same stable session_id
+    // so sending a message to a sleeping sidebar session seamlessly resumes it.
+    if (internal && !controller.session.agents.includes(id)) {
+      daemonSend({
+        type: IPC_REQUEST_TYPES.RESUME_AGENTS,
+        target: id,
+        internal_only: true,
+      });
+    }
     if (stageTarget.kind === "worker_single" && stageTarget.agentId === id) {
       publishStandaloneWorkerFrame(id);
     }
   }
 
-  async function dispatchMainMessageNow(text, attachments = []) {
+  async function dispatchMainMessageNow(text, attachments = [], insert = false) {
     const list = normalizeAttachmentList(attachments);
-    setMainBusyState(activeProjectRoot, true);
-    publish("status.set", { text: "Thinking…", busy: true });
+    const submitRoot = activeProjectRoot;
+    const normSubmitRoot = safeCanonicalRoot(submitRoot) || submitRoot;
+    if (submitRoot && globalScope === "project") {
+      try {
+        touchProjectActivity(submitRoot, new Date().toISOString(), { bumpRevision: true });
+        publishProjectsTree();
+      } catch {
+        // best-effort activity touch
+      }
+    }
+    if (insert && isMainBusy(submitRoot) && !getActivePendingInteraction() && !controller.session.pending?.disambiguate) {
+      const steerTaskRunId = activeMainTaskRunIdByRoot.get(normSubmitRoot) || "current";
+      await controller.submitInput(text, { attachments: list, inputTarget: "main", steerTaskRunId });
+      return;
+    }
+    mainSubmitGraceByRoot.set(normSubmitRoot, Date.now());
+    const startedAt = setMainBusyState(submitRoot, true);
+    if (safeCanonicalRoot(activeProjectRoot) === normSubmitRoot) {
+      publish("status.set", { text: "Thinking…", busy: true, ...(startedAt ? { started_at: startedAt } : {}) });
+    }
     const beforeSubmit = mainSubmissionRev;
-    await controller.submitInput(text, { attachments: list });
+    await controller.submitInput(text, { attachments: list, inputTarget: "main" });
+    if (controller.session.pending && !controller.session.pending.project_root) {
+      controller.session.pending.project_root = submitRoot;
+    }
     if (beforeSubmit === mainSubmissionRev) {
-      setMainBusyState(activeProjectRoot, false);
-      publish("status.set", { text: "ready", busy: false });
+      mainTurnStartedAtByRoot.delete(normSubmitRoot);
+      setMainBusyState(submitRoot, false);
+      if (safeCanonicalRoot(activeProjectRoot) === normSubmitRoot) {
+        if (controller.session.pending && !controller.session.pending.disambiguate) {
+          controller.session.pending = null;
+        }
+        publish("status.set", { text: "ready", busy: false });
+      }
     }
   }
 
@@ -956,36 +1177,80 @@ async function startDesktopUiHost(options = {}) {
     dismissedInteractions.set(id, Date.now() + DISMISSED_INTERACTION_TTL_MS);
   }
 
+  function collectCrossProjectMissionBlockers() {
+    const out = [];
+    const roots = new Set();
+    try {
+      for (const row of loadGlobalProjectRows(controllerRoot, { activeProjectRoot })) {
+        if (row?.root && row.root !== controllerRoot) roots.add(safeCanonicalRoot(row.root));
+      }
+    } catch {}
+    if (activeProjectRoot && activeProjectRoot !== controllerRoot) {
+      roots.add(safeCanonicalRoot(activeProjectRoot));
+    }
+    for (const root of roots) {
+      try {
+        const blockers = createMissionEngine({ projectRoot: root }).listPendingBlockers();
+        for (const item of blockers) {
+          if (!item?.id || isDismissedInteraction(item.id)) continue;
+          out.push(item);
+        }
+      } catch {
+        // ignore unreadable project missions dir
+      }
+    }
+    return out;
+  }
+
   function getAllPendingInteractions() {
-    const size = pendingInteractions.size;
-    return [...pendingInteractions.values()].map((item) => ({
+    const byId = new Map();
+    for (const item of pendingInteractions.values()) {
+      if (!item?.id) continue;
+      byId.set(item.id, {
+        ...item,
+        projectRoot: item.projectRoot || activeProjectRoot,
+      });
+    }
+    for (const blocker of collectCrossProjectMissionBlockers()) {
+      if (!byId.has(blocker.id)) byId.set(blocker.id, blocker);
+    }
+    const size = byId.size;
+    return [...byId.values()].map((item) => ({
       ...item,
-      projectRoot: item.projectRoot || activeProjectRoot,
       queue_count: size,
     }));
   }
 
   function getActivePendingInteraction() {
-    const first = pendingInteractions.values().next().value || null;
-    if (!first) return null;
-    return {
-      ...first,
-      projectRoot: first.projectRoot || activeProjectRoot,
-      queue_count: pendingInteractions.size,
-    };
+    // Mission decisions live in the inbox. They must never intercept chat,
+    // keyboard shortcuts or queue draining for an unrelated project.
+    return pendingInteractions.values().next().value || null;
   }
 
   function syncPublishedInteraction(force = false) {
-    const current = getActivePendingInteraction();
     const queue = getAllPendingInteractions();
-    const nextKey = current ? `${current.id}:${current.queue_count || 1}` : "";
+    const current = getActivePendingInteraction();
+    const nextKey = JSON.stringify(queue.map(item => [item.id, item.blocker?.draining, item.blocker?.last_note]));
     if (!force && nextKey === lastPublishedInteractionKey) return;
     lastPublishedInteractionKey = nextKey;
     if (current) {
       publish("interaction.request", { ...current, queue });
     } else {
-      publish("interaction.clear", { queue: [] });
+      publish("interaction.clear", { queue });
     }
+  }
+
+  async function sendMissionAction(root, args) {
+    const result = await requestMission(root, args, { controllerRoot });
+    // Read back even after a missing receipt: the daemon may have committed
+    // while the response was lost. Never dismiss optimistically or replay.
+    syncPublishedInteraction(true);
+    publishProjectsTree({ force: true });
+    if (root === safeCanonicalRoot(activeProjectRoot) && globalScope === "project") {
+      publish("workspace.context.snapshot", handleWorkspaceContext(root));
+    }
+    controller.requestDaemonStatus();
+    return result;
   }
 
   function enqueuePendingInteraction(interaction) {
@@ -1067,20 +1332,7 @@ async function startDesktopUiHost(options = {}) {
   const standaloneDrafts = new Map();
   let standalonePollTimer = null;
   let treePollTimer = null;
-  const recoverableCache = new Map();
-  const deletedSessionGuard = new Map();
-  const DELETED_SESSION_GUARD_MS = 10000;
-
-  function isRecentlyDeletedSession(root, id) {
-    const key = `${safeCanonicalRoot(root)}\0${id}`;
-    const until = deletedSessionGuard.get(key);
-    if (!until) return false;
-    if (Date.now() > until) {
-      deletedSessionGuard.delete(key);
-      return false;
-    }
-    return true;
-  }
+  let lastPublishedTreeRevision = -1;
 
   const settings = (() => {
     try {
@@ -1165,16 +1417,18 @@ async function startDesktopUiHost(options = {}) {
     return isInternalAgentMeta(meta);
   }
 
-  function findSessionCustomLabel(root, id, prefs = sessionPrefs.read()) {
-    const cleanRoot = safeCanonicalRoot(root);
-    const hit = (prefs.labels || []).find((item) => safeCanonicalRoot(item.root) === cleanRoot && item.id === id);
-    return hit ? String(hit.label || "").trim() : "";
+  function findSessionCustomLabel(root, id) {
+    try {
+      const row = getSessionByRoot(root, id);
+      return row && row.title_custom === 1 ? String(row.title || "").trim() : "";
+    } catch {
+      return "";
+    }
   }
 
   function readDiskAgentMeta(root, id) {
     try {
       const { agentsFile } = getUfooPaths(root);
-      if (!fs.existsSync(agentsFile)) return null;
       const data = loadAgentsData(agentsFile);
       return (data && data.agents && data.agents[id]) || null;
     } catch {
@@ -1191,6 +1445,7 @@ async function startDesktopUiHost(options = {}) {
     const merged = { ...diskMeta, ...liveMeta };
     for (const key of [
       "agent_type",
+      "model_provider",
       "model",
       "thinking_level",
       "permission_mode",
@@ -1274,11 +1529,9 @@ async function startDesktopUiHost(options = {}) {
     }
     try {
       const { agentsFile, groupsDir } = getUfooPaths(root);
-      if (fs.existsSync(agentsFile)) {
-        const data = loadAgentsData(agentsFile);
-        for (const [id, meta] of Object.entries(data?.agents || {})) {
-          consider(id, meta, false);
-        }
+      const data = loadAgentsData(agentsFile);
+      for (const [id, meta] of Object.entries(data?.agents || {})) {
+        consider(id, meta, false);
       }
       if (fs.existsSync(groupsDir)) {
         for (const file of fs.readdirSync(groupsDir)) {
@@ -1312,11 +1565,21 @@ async function startDesktopUiHost(options = {}) {
         path.join(paths.busQueuesDir, `${safeId}.jsonl`),
         path.join(paths.busOffsetsDir, `${id}.offset`),
         path.join(paths.busOffsetsDir, `${safeId}.offset`),
-        path.join(paths.runDir, `task-control-${safeId}.sock`),
       ];
       for (const filePath of candidates) {
         try {
           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        } catch {
+          // ignore individual cleanup errors
+        }
+      }
+      const dirsToClean = [
+        path.join(paths.busQueuesDir, safeId),
+        paths.sessionDir(id),
+      ];
+      for (const dirPath of dirsToClean) {
+        try {
+          if (fs.existsSync(dirPath)) fs.rmSync(dirPath, { recursive: true, force: true });
         } catch {
           // ignore individual cleanup errors
         }
@@ -1433,51 +1696,8 @@ async function startDesktopUiHost(options = {}) {
   }
 
   async function refreshRecoverableForActiveProject() {
-    if (globalScope === "controller") return [];
-    try {
-      const items = await loadResumeCompletionSources(
-        activeProjectRoot,
-        (root, payload, opts = {}) => requestDaemon(root, payload, { ...opts, controllerRoot })
-      );
-      recoverableCache.set(activeProjectRoot, items);
-      return items;
-    } catch {
-      return recoverableCache.get(activeProjectRoot) || [];
-    }
-  }
-
-  function buildActiveProjectWorkerRows() {
-    const list = [];
-    const cfg = (() => {
-      try { return loadConfig(activeProjectRoot) || {}; } catch { return {}; }
-    })();
-    for (const id of controller.session.agents) {
-      if (id === "ufoo-agent" || id.endsWith(":ufoo-agent")) continue;
-      const meta = resolveAgentMeta(activeProjectRoot, id) || {};
-      const internal = isInternalAgentMeta(meta);
-      const workerType = String(meta.agent_type || meta.type || id.split(":")[0] || "worker");
-      list.push({
-        id,
-        label: getAgentLabel(id),
-        type: workerType,
-        internal,
-        external: !internal,
-        activity_state: String(meta.activity_state || "idle"),
-        activity_detail: sanitizeUiActivityDetail(meta.activity_detail),
-        group_id: String(meta.group_id || ""),
-        group_member_id: String(meta.group_member_id || ""),
-        group_template_alias: String(meta.group_template_alias || ""),
-        host_name: String(meta.host_name || ""),
-        launch_mode: String(meta.launch_mode || ""),
-        worktree_root: String(meta.worktree_root || ""),
-        worktree_branch: String(meta.worktree_branch || ""),
-        model_provider: resolveProviderForWorkerType(workerType, cfg, meta),
-        model: resolveWorkerDisplayModel(meta, workerType, cfg),
-        thinking_level: String(meta.thinking_level || cfg.agentThinking || "medium"),
-        permission_mode: String(meta.permission_mode || cfg.permissionMode || "auto_edit"),
-      });
-    }
-    return list;
+    // Persistent active & archived sessions are served directly from SQLite state.db.
+    return [];
   }
 
   function safeCanonicalRoot(raw) {
@@ -1490,9 +1710,14 @@ async function startDesktopUiHost(options = {}) {
     }
   }
 
-  function listUnarchivedProjects(archive = desktopArchive.read()) {
-    const archivedRoots = new Set((archive.projects || []).map(({ root }) => safeCanonicalRoot(root)).filter(Boolean));
-    return loadGlobalProjectRows(activeProjectRoot).filter(({ root }) => !archivedRoots.has(safeCanonicalRoot(root)));
+  function listUnarchivedProjects() {
+    return listVisibleProjects().map((proj) => ({
+      id: proj.id,
+      label: proj.name || path.basename(proj.root_path) || proj.root_path,
+      root: proj.root_path,
+      status: proj.runtime_status || "dormant",
+      active: proj.root_path === activeProjectRoot,
+    }));
   }
 
   let lastProjectsTreeSignature = "";
@@ -1530,163 +1755,84 @@ async function startDesktopUiHost(options = {}) {
   }
 
   function buildProjectsTreePayload() {
-    const archive = desktopArchive.read();
-    const prefs = sessionPrefs.read();
-    const archivedRoots = new Set((archive.projects || []).map(({ root }) => safeCanonicalRoot(root)).filter(Boolean));
-    const byRoot = new Map();
-    for (const row of listUnarchivedProjects(archive)) {
-      const root = safeCanonicalRoot(row.root);
-      if (!root || archivedRoots.has(root) || byRoot.has(root)) continue;
-      byRoot.set(root, { ...row, root });
-    }
-    if (activeProjectRoot && activeProjectRoot !== controllerRoot
-      && !archivedRoots.has(activeProjectRoot) && !byRoot.has(activeProjectRoot)) {
-      byRoot.set(activeProjectRoot, {
-        id: buildProjectId(activeProjectRoot),
-        label: path.basename(activeProjectRoot) || activeProjectRoot,
-        root: activeProjectRoot,
-        status: "running",
-        active: true,
-      });
-    }
+    const { revision, projects: dbProjects } = queryProjectsTreeData();
 
-    const rawProjects = Array.from(byRoot.values()).sort(
-      (a, b) => String(a.label || "").localeCompare(String(b.label || ""), "en", { sensitivity: "base" })
-        || a.root.localeCompare(b.root)
-    );
-
-    const projects = rawProjects.map((row) => {
-      const isCurrent = row.root === activeProjectRoot && globalScope === "project";
-      const dormant = inspectDormantProjectSummary(row.root);
-      const hasLiveStatus = isCurrent && activeStatusSyncedRoot === row.root;
-      const rawWorkers = hasLiveStatus
-        ? buildActiveProjectWorkerRows()
-        : (isCurrent && controller.session.agents.length > 0
-          ? buildActiveProjectWorkerRows()
-          : dormant.workers);
-      const archivedEntries = (archive.sessions || []).filter(({ root }) => safeCanonicalRoot(root) === row.root);
-      const archivedIds = new Set(archivedEntries.map(({ id }) => id));
-
-      const labelsMap = new Map();
-      for (const item of prefs.labels || []) {
-        if (safeCanonicalRoot(item.root) === row.root && item.id && item.label) {
-          labelsMap.set(item.id, item.label);
-        }
-      }
-      const pinnedMap = new Map();
-      for (const item of prefs.pinned || []) {
-        if (safeCanonicalRoot(item.root) === row.root && item.id) {
-          pinnedMap.set(item.id, item.pinnedAt || "");
-        }
-      }
-      const archivedMetaMap = new Map();
-      for (const item of prefs.archivedMeta || []) {
-        if (safeCanonicalRoot(item.root) === row.root && item.id) {
-          archivedMetaMap.set(item.id, item);
-        }
-      }
-
-      const workers = rawWorkers
-        .filter(({ id }) => !archivedIds.has(id) && !isRecentlyDeletedSession(row.root, id))
-        .map((w, idx) => ({
-          ...w,
-          label: labelsMap.get(w.id) || w.label,
-          pinned: pinnedMap.has(w.id),
-          pinned_at: pinnedMap.get(w.id) || "",
-          _idx: idx,
-        }))
-        .sort((a, b) => {
-          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-          if (a.pinned && b.pinned) {
-            const cmp = String(a.pinned_at || "").localeCompare(String(b.pinned_at || ""));
-            if (cmp !== 0) return cmp;
-          }
-          return a._idx - b._idx;
-        })
-        .map(({ _idx, ...rest }) => rest);
-
-      const rawRecoverable = recoverableCache.get(row.root) || [];
-      const recoverableById = new Map(rawRecoverable.map((r) => [r.id, r]));
-      const recoverable = rawRecoverable
-        .filter(({ id }) => !archivedIds.has(id) && !isRecentlyDeletedSession(row.root, id))
-        .map((item) => ({
-          ...item,
-          label: labelsMap.get(item.id) || item.label || item.id,
-          type: String(
-            item.type
-              || item.agent
-              || (!String(item.id || "").startsWith("group:") && String(item.id || "").includes(":")
-                ? String(item.id).split(":")[0]
-                : "")
-          ),
-        }));
-
-      const diskAgents = (() => {
-        try {
-          const { agentsFile } = getUfooPaths(row.root);
-          return fs.existsSync(agentsFile) ? (loadAgentsData(agentsFile)?.agents || {}) : {};
-        } catch {
-          return {};
-        }
+    const projects = dbProjects.map((proj) => {
+      const isCurrent = proj.root === activeProjectRoot && globalScope === "project";
+      const cfg = (() => {
+        try { return loadConfig(proj.root) || {}; } catch { return {}; }
       })();
-      const liveWorkerById = new Map(rawWorkers.map((w) => [w.id, w]));
 
-      const archived = archivedEntries
-        .map(({ id }) => {
-          const stored = archivedMetaMap.get(id);
-          const diskMeta = diskAgents[id] || null;
-          const live = liveWorkerById.get(id) || null;
-          const rec = recoverableById.get(id) || null;
-          const label = labelsMap.get(id)
-            || live?.label
-            || String(diskMeta?.display_nickname || diskMeta?.nickname || "")
-            || stored?.label
-            || rec?.label
-            || id;
-          const type = live?.type
-            || String(diskMeta?.agent_type || diskMeta?.type || "")
-            || stored?.type
-            || id.split(":")[0]
-            || "worker";
-          const worktreeBranch = live?.worktree_branch
-            || String(diskMeta?.worktree_branch || "")
-            || stored?.worktreeBranch
-            || "";
-          const isRecoverable = Boolean(rec || diskMeta?.provider_session_id);
-          return {
-            id,
-            label,
-            type,
-            archived_at: stored?.archivedAt || "",
-            worktree_branch: worktreeBranch,
-            recoverable: isRecoverable,
-            active: Boolean(live),
-            internal: stored !== undefined ? Boolean(stored.internal) : Boolean(live ? live.internal : isInternalAgentMeta(diskMeta)),
-          };
-        })
-        .filter((item) => item.recoverable)
-        .sort((a, b) => String(b.archived_at || "").localeCompare(String(a.archived_at || "")));
+      // Enrich each persistent active worker with live in-memory activity state
+      // when this project is active, without ever hiding offline sessions or
+      // altering SQLite's deterministic sort order.
+      const workers = proj.workers.map((w) => {
+        const liveMeta = isCurrent ? controller.session.metaMap.get(w.id) : null;
+        const liveOnline = Boolean(liveMeta) || w.online;
+        const mergedMeta = liveMeta ? { ...w, ...liveMeta } : w;
+        const workerType = String(mergedMeta.agent_type || mergedMeta.type || w.type || "worker");
+        return {
+          ...w,
+          type: workerType,
+          online: liveOnline,
+          runtime_status: liveOnline ? (w.runtime_status === "offline" ? "running" : w.runtime_status) : "offline",
+          activity_state: liveOnline
+            ? String(liveMeta?.activity_state || (w.activity_state === "offline" ? "idle" : w.activity_state) || "idle")
+            : "offline",
+          activity_detail: liveOnline
+            ? sanitizeUiActivityDetail(liveMeta?.activity_detail ?? w.activity_detail)
+            : "",
+          model_provider: resolveProviderForWorkerType(workerType, cfg, mergedMeta),
+          model: resolveWorkerDisplayModel(mergedMeta, workerType, cfg),
+          thinking_level: String(mergedMeta.thinking_level || cfg.agentThinking || "medium"),
+          permission_mode: String(mergedMeta.permission_mode || cfg.permissionMode || "auto_edit"),
+        };
+      });
+
+      const mainState = resolveProjectMainBusyState(proj.root, proj.conversationId);
+      const mainBusy = mainState.mainBusy;
+      const waitingUser = mainState.waitingUser;
+
+      const missionSummary = (() => {
+        try { return summarizeProjectMissions(proj.root, { maxMissions: 3 }); } catch { return null; }
+      })();
+      const cronSummary = (() => {
+        try { return readCronDiskSummary(proj.root); } catch { return null; }
+      })();
+      const primaryMission = missionSummary?.active_missions?.[0] || null;
+      const needsYouMissions = Number(missionSummary?.counts?.needs_you) || 0;
+      const activeMissionsCount = Number(missionSummary?.counts?.active) || 0;
+      const localPendingForProject = isCurrent && [...pendingInteractions.values()].some((item) => !item?.id?.startsWith("settings-"));
 
       return {
-        id: row.id || buildProjectId(row.root),
-        pinned: (archive.pinnedProjects || []).some(item => item.root === row.root),
-        label: row.label || path.basename(row.root),
-        root: row.root,
-        branch: detectGitBranchCached(row.root),
-        status: row.status || "running",
+        id: proj.id,
+        pinned: proj.pinned,
+        pinned_at: proj.pinned_at,
+        last_active_at: proj.last_active_at,
+        label: proj.label,
+        root: proj.root,
+        branch: proj.available ? detectGitBranchCached(proj.root) : "",
+        status: proj.status,
+        available: proj.available,
         active: isCurrent,
         selectedAsMain: isCurrent && stageTarget.kind === "project_main",
         selectedWorkerId: isCurrent && stageTarget.kind === "worker_single" ? stageTarget.agentId : "",
-        mainBusy: isCurrent ? Boolean(controller.session.pending) || dormant.mainBusy : dormant.mainBusy,
-        waitingUser: isCurrent ? Boolean(getActivePendingInteraction()) : dormant.waitingUser,
-        conversationId: dormant.conversationId,
+        mainBusy,
+        waitingUser: (isCurrent ? localPendingForProject : waitingUser) || needsYouMissions > 0,
+        activeMissionCount: activeMissionsCount,
+        needsYouMissionCount: needsYouMissions,
+        missionProgress: primaryMission ? primaryMission.progress : "",
+        automationActiveCount: Number(cronSummary?.active) || 0,
+        automationPaused: Boolean(cronSummary?.global_paused),
+        conversationId: proj.conversationId,
         workers,
-        recoverable,
-        archived,
+        recoverable: [],
+        archived: proj.archived,
       };
     });
 
     return {
+      tree_revision: revision,
       controller_root: controllerRoot,
       active_root: activeProjectRoot,
       scope: globalScope,
@@ -1718,12 +1864,15 @@ async function startDesktopUiHost(options = {}) {
     publishTaskProgress(activeTasksForTree(tree));
     const signature = JSON.stringify(tree);
     if (!options.force && signature === lastProjectsTreeSignature) {
+      lastPublishedTreeRevision = tree.tree_revision;
       return tree;
     }
     lastProjectsTreeSignature = signature;
+    lastPublishedTreeRevision = tree.tree_revision;
     publish("projects.tree", tree);
     publish("projects.snapshot", {
       global_mode: true,
+      tree_revision: tree.tree_revision,
       controller_root: controllerRoot,
       active_root: activeProjectRoot,
       scope: globalScope,
@@ -1892,6 +2041,9 @@ async function startDesktopUiHost(options = {}) {
             ...(senderInfo || {}),
             text: stripTags(e.text || ""),
             detail: stripTags(e.detail || ""),
+            ...(e.generated_image && wtRoot !== activeProjectRoot ? {
+              generated_image: { ...e.generated_image, open_path: path.resolve(wtRoot, e.generated_image.path) },
+            } : {}),
             ...(Array.isArray(e.changed_files) && e.changed_files.length > 0
               ? {
                 changed_files: e.changed_files.map((item) => {
@@ -1906,6 +2058,10 @@ async function startDesktopUiHost(options = {}) {
         }),
         status: snap.status || String(meta.activity_state || "ready"),
         busy: snap.pending_interaction ? false : Boolean(snap.busy || meta.activity_state === "working"),
+        started_at: snap.started_at || 0,
+        ...(Number.isFinite(snap.last_turn_duration_ms) ? { last_turn_duration_ms: snap.last_turn_duration_ms } : {}),
+        ...(snap.last_turn_outcome ? { last_turn_outcome: snap.last_turn_outcome } : {}),
+        ...(snap.last_turn_ended_at ? { last_turn_ended_at: snap.last_turn_ended_at } : {}),
         usage: snap.usage || "",
         plan: snap.plan || [],
         plan_items: snap.plan_items || [],
@@ -1971,16 +2127,25 @@ async function startDesktopUiHost(options = {}) {
 
   async function applyAgentSettings(patch) {
     const root = activeProjectRoot;
-    const model = patch.agent_model ?? patch.agentModel;
+    const projectOnly = Object.hasOwn(patch, "change_review_enabled") || Object.hasOwn(patch, "change_review_metrics");
+    if (projectOnly && (globalScope !== "project" || !patch.project_root
+      || safeCanonicalRoot(patch.project_root) !== safeCanonicalRoot(root))) {
+      return { ok: false, error: "The active workspace changed. Reopen settings and try again." };
+    }
+    const current = loadConfig(root);
+    const model = modelForSettingsCheck(patch, current);
+    let catalog;
     if (model) {
-      const current = loadConfig(root);
       const agentProvider = normalizeAgentProvider(patch.agent_provider ?? patch.agentProvider ?? current.agentProvider);
       const agentBaseUrl = patch.agent_base_url ?? patch.agentBaseUrl ?? current.agentBaseUrl;
-      const confirmation = await confirmAgentModel(root, model, { config: { ...current, agentProvider, agentBaseUrl } });
+      const confirmation = await confirmAgentModel(root, model, { config: { ...current, agentModel: model, agentProvider, agentBaseUrl } });
       if (!confirmation.allowed) return { ok: false, error: confirmation.error };
+      catalog = confirmation.catalog;
     }
-    if (root !== activeProjectRoot) return { ok: false, error: "The active workspace changed. Reopen settings and try again." };
-    const applied = applySettingsPatch(root, patch);
+    if (root !== activeProjectRoot || (projectOnly && globalScope !== "project")) {
+      return { ok: false, error: "The active workspace changed. Reopen settings and try again." };
+    }
+    const applied = applySettingsPatch(root, patch, { syncGlobal: true, catalog });
     if (!applied.ok) return applied;
     Object.assign(settings, loadConfig(root));
     publish("settings.snapshot", applied.settings);
@@ -2054,13 +2219,11 @@ async function startDesktopUiHost(options = {}) {
     controller.session.labelMap.clear();
     try {
       const { agentsFile } = getUfooPaths(root);
-      if (!fs.existsSync(agentsFile)) return;
       const data = loadAgentsData(agentsFile) || {};
       const nextAgents = [];
       for (const [id, meta] of Object.entries(data.agents || {})) {
         if (!meta || meta.status !== "active") continue;
         if (id === "ufoo-agent" || id.endsWith(":ufoo-agent") || meta.agent_type === "ufoo-agent") continue;
-        if (isRecentlyDeletedSession(root, id)) continue;
         const pid = Number.parseInt(meta.pid, 10);
         const alive = meta.mcp_bridge === true || !pid || isAgentPidAlive(pid);
         if (!alive) continue;
@@ -2077,7 +2240,8 @@ async function startDesktopUiHost(options = {}) {
 
   async function switchToProjectRoot(targetRoot, switchOpts = {}) {
     const root = canonicalProjectRoot(String(targetRoot || "").trim());
-    const archived = desktopArchive.read().projects.some((item) => item.root === root);
+    const existingProj = getProjectByRoot(root);
+    const archived = existingProj?.visibility === "archived";
     if (archived && !switchOpts.restoreArchived) {
       return { ok: false, error: "This folder is archived. Add it again to restore it." };
     }
@@ -2093,12 +2257,14 @@ async function startDesktopUiHost(options = {}) {
         return { ok: true, superseded: true, project_root: activeProjectRoot };
       }
     }
-    upsertProjectRuntime({
-      projectRoot: root,
-      projectName: path.basename(root),
+    ensureProject(root, {
+      explicitAdd: true,
+      visibility: "active",
+      runtimeStatus: "running",
       socketPath: initialEndpoint.socketPath,
-      status: "running",
       lastSwitchAt: new Date().toISOString(),
+      lastOpenedAt: new Date().toISOString(),
+      ...(switchOpts.restoreArchived ? { lastActiveAt: new Date().toISOString() } : {}),
     });
 
     if (multiSession) multiSession.stop({ clearDrafts: false });
@@ -2128,7 +2294,7 @@ async function startDesktopUiHost(options = {}) {
       }
     }
 
-    if (archived) desktopArchive.restoreProject(root);
+    if (archived) restoreProject(root);
     const bufferedStatus = pendingSwitchStatus && pendingSwitchStatus.root === safeCanonicalRoot(root)
       ? pendingSwitchStatus.data
       : null;
@@ -2145,8 +2311,12 @@ async function startDesktopUiHost(options = {}) {
       : { kind: "project_main", agentId: "" };
 
     Object.assign(settings, loadConfig(activeProjectRoot) || {});
+    controller.session.pending = null;
     controller.session.targetAgent = null;
     controller.session.footer = "";
+    streamIds.clear();
+    streamLabels.clear();
+    mainRuntimeToolSummaries.clear();
 
     if (bufferedStatus) {
       activeStatusSyncedRoot = safeCanonicalRoot(root);
@@ -2188,6 +2358,7 @@ async function startDesktopUiHost(options = {}) {
     pendingSwitchRoot = controllerRoot;
     pendingSwitchStatus = null;
     if (multiSession) multiSession.stop({ clearDrafts: false });
+    standaloneSurfaces.clear();
     clearAllPendingInteractionsLocal();
     stageTarget = { kind: "project_main", agentId: "" };
 
@@ -2215,10 +2386,15 @@ async function startDesktopUiHost(options = {}) {
     activeProjectRoot = controllerRoot;
     activeStatusSyncedRoot = "";
     globalScope = "controller";
+    controller.session.pending = null;
     controller.session.targetAgent = null;
+    controller.session.footer = "";
     controller.session.agents = [];
     controller.session.metaMap.clear();
     controller.session.labelMap.clear();
+    streamIds.clear();
+    streamLabels.clear();
+    mainRuntimeToolSummaries.clear();
     publish("app.snapshot", buildSnapshot());
     publishProjectsTree();
     publishWorkflowSnapshot(true);
@@ -2365,10 +2541,11 @@ async function startDesktopUiHost(options = {}) {
           tools.flush();
           for (const [key, id] of [...streamIds.entries()]) {
             if (action.publisher && key !== action.publisher) continue;
-            publish("stream.done", { id });
+            publish("stream.done", { id, ...(action.continuing && { continuing: true }) });
             streamIds.delete(key);
             streamLabels.delete(key);
           }
+          if (action.continuing) return;
           setMainBusyState(activeProjectRoot, false);
           publish("status.set", { text: "ready", busy: false });
           scheduleDrainMainQueue(activeProjectRoot);
@@ -2463,7 +2640,7 @@ async function startDesktopUiHost(options = {}) {
   function projectCronTasks(liveTasks) {
     if (activeStatusSyncedRoot === activeProjectRoot && Array.isArray(liveTasks)) return liveTasks;
     try {
-      const file = path.join(getUfooPaths(activeProjectRoot).runDir, "cron.tasks.json");
+      const file = getUfooPaths(activeProjectRoot).cronFile;
       const { tasks } = JSON.parse(fs.readFileSync(file, "utf8"));
       return tasks.map(formatCronTask);
     } catch {
@@ -2479,10 +2656,13 @@ async function startDesktopUiHost(options = {}) {
     const settingsSnap = buildSettingsSnapshot(loadConfig(activeProjectRoot) || settings);
     const tree = buildProjectsTreePayload();
     const activeNode = tree.projects.find((p) => p.active);
-    const mainBusy = Boolean(isMainBusy(activeProjectRoot) || controller.session.pending || activeNode?.mainBusy);
+    const mainState = resolveProjectMainBusyState(activeProjectRoot, activeNode?.conversationId || "");
+    const mainBusy = Boolean(mainState.mainBusy);
+    const mainStartedAt = mainBusy ? (mainState.startedAt || 0) : 0;
     return {
       status: mainBusy ? "Thinking…" : "ready",
       busy: mainBusy,
+      ...(mainStartedAt ? { started_at: mainStartedAt } : {}),
       package_version: PACKAGE_VERSION,
       daemon_connected: daemonConnectionState === "connected",
       daemon_state: daemonConnectionState,
@@ -2503,6 +2683,7 @@ async function startDesktopUiHost(options = {}) {
       pending_interactions: getAllPendingInteractions(),
       background_tasks: activeTasksForTree(tree),
       queued_messages: buildQueueSnapshotForProject(activeProjectRoot),
+      tree_revision: tree.tree_revision,
       projects: tree.projects,
       workflow: globalScope === "project"
         ? getWorkflowSnapshot(activeProjectRoot)
@@ -2617,9 +2798,10 @@ async function startDesktopUiHost(options = {}) {
     onCommand: (cmd) => commandHandlerRef(cmd),
   });
 
-  commandHandlerRef = async function handleUiCommand(cmd) {
+  commandHandlerRef = async function handleUiCommand(cmd, commandMeta = {}) {
       const name = String(cmd.name || "");
       const payload = cmd.payload && typeof cmd.payload === "object" ? cmd.payload : {};
+      const isRemoteCommand = Boolean(commandMeta && commandMeta.remote);
 
       if (name === "app.exit") return { ok: true };
 
@@ -2690,7 +2872,7 @@ async function startDesktopUiHost(options = {}) {
         }
         if (root === controllerRoot) return { ok: false, error: "The Global Router cannot be archived" };
         if (name === "project.pin") {
-          desktopArchive.pinProject(root, payload.pinned === true);
+          pinProject(root, payload.pinned === true);
           publishProjectsTree({ force: true });
           return { ok: true, pinned: payload.pinned === true };
         }
@@ -2700,10 +2882,9 @@ async function startDesktopUiHost(options = {}) {
             if (!result.ok && !missing) return result;
           }
           if (name === "project.delete") {
-            sessionPrefs.purgeProject(root);
-            desktopArchive.forgetProject(root);
+            deleteProject(root);
           } else {
-            desktopArchive.archiveProject(root);
+            archiveProject(root);
           }
           publishProjectsTree({ force: true });
           return missing ? { ok: true, silent: true } : { ok: true };
@@ -2711,36 +2892,19 @@ async function startDesktopUiHost(options = {}) {
 
         if (!id) return { ok: false, error: "Missing session ID" };
         const meta = (root === activeProjectRoot ? controller.session.metaMap.get(id) : null) || readDiskAgentMeta(root, id);
-        const recItem = (recoverableCache.get(root) || []).find((r) => r.id === id);
-        const customLabel = findSessionCustomLabel(root, id);
-        const label = customLabel
-          || String(meta?.display_nickname || meta?.nickname || "")
-          || String(recItem?.label || "")
-          || id;
-        const workerType = String(meta?.agent_type || meta?.type || id.split(":")[0] || "worker");
-        const worktreeBranch = String(meta?.worktree_branch || "");
-        const internal = meta ? isInternalAgentMeta(meta) : true;
-
         const stopped = await stopInternalWorkerForSession(root, id, meta);
-        const latestDiskMeta = readDiskAgentMeta(root, id);
+        const existingSession = getSessionByRoot(root, id);
         const isRecoverable = Boolean(
-          recItem
+          existingSession?.provider_session_id
+          || existingSession?.is_external === 0
           || meta?.provider_session_id
-          || latestDiskMeta?.provider_session_id
+          || isInternalAgentMeta(meta)
         );
-        sessionPrefs.setPinned(root, id, false);
         if (isRecoverable) {
-          sessionPrefs.setArchivedMeta(root, id, {
-            label,
-            type: workerType,
-            archivedAt: new Date().toISOString(),
-            worktreeBranch,
-            internal,
-          });
+          archiveSession(root, id);
         } else {
-          sessionPrefs.clearArchivedMeta(root, id);
+          deleteSession(root, id);
         }
-        desktopArchive.archiveSession(root, id);
         if (activeProjectRoot === root && stageTarget.kind === "worker_single" && stageTarget.agentId === id) {
           changeWindowLayout("main");
         }
@@ -2754,12 +2918,11 @@ async function startDesktopUiHost(options = {}) {
         if (!target) return { ok: false, error: "Missing project root" };
         if (!id) return { ok: false, error: "Missing session ID" };
         const root = safeCanonicalRoot(target);
-        desktopArchive.restoreSession(root, id);
-        sessionPrefs.clearArchivedMeta(root, id);
+        unarchiveSession(root, id);
 
         const isLive = root === activeProjectRoot
           ? controller.session.agents.includes(id)
-          : inspectDormantProjectSummary(root).workers.some((w) => w.id === id);
+          : inspectDormantProjectSummary(root).workers.some((w) => w.id === id && w.online);
 
         let resumed = false;
         if (!isLive && payload.resume !== false) {
@@ -2775,7 +2938,6 @@ async function startDesktopUiHost(options = {}) {
               await switchToProjectRoot(root);
             }
             await controller.submitInput(`/resume ${id}`);
-            await refreshRecoverableForActiveProject();
             resumed = true;
           }
         }
@@ -2792,20 +2954,7 @@ async function startDesktopUiHost(options = {}) {
         if (!label) return { ok: false, error: "Session name cannot be empty" };
         const root = safeCanonicalRoot(target);
 
-        sessionPrefs.setLabel(root, id, label);
-        try {
-          const { agentsFile } = getUfooPaths(root);
-          if (fs.existsSync(agentsFile)) {
-            updateAgentsData(agentsFile, (data) => {
-              if (!data.agents || !data.agents[id]) return false;
-              data.agents[id].nickname = label;
-              data.agents[id].display_nickname = label;
-              return true;
-            }, { source: "desktop.session.rename" });
-          }
-        } catch {
-          // ignore disk registry write error; UI label pref is still persisted
-        }
+        renameSession(root, id, label);
         if (root === activeProjectRoot) {
           const meta = controller.session.metaMap.get(id);
           if (meta) {
@@ -2827,11 +2976,9 @@ async function startDesktopUiHost(options = {}) {
         if (!target) return { ok: false, error: "Missing project root" };
         if (!id) return { ok: false, error: "Missing session ID" };
         const root = safeCanonicalRoot(target);
-        const currentlyPinned = (sessionPrefs.read().pinned || []).some(
-          (item) => safeCanonicalRoot(item.root) === root && item.id === id
-        );
-        const nextPinned = payload.pinned !== undefined ? Boolean(payload.pinned) : !currentlyPinned;
-        sessionPrefs.setPinned(root, id, nextPinned);
+        const existing = getSessionByRoot(root, id);
+        const nextPinned = payload.pinned !== undefined ? Boolean(payload.pinned) : !Boolean(existing?.pinned);
+        pinSession(root, id, nextPinned);
         publishProjectsTree({ force: true });
         return { ok: true, id, pinned: nextPinned };
       }
@@ -2843,26 +2990,10 @@ async function startDesktopUiHost(options = {}) {
         if (!id) return { ok: false, error: "Missing session ID" };
         const root = safeCanonicalRoot(target);
         const meta = (root === activeProjectRoot ? controller.session.metaMap.get(id) : null) || readDiskAgentMeta(root, id);
-        deletedSessionGuard.set(`${root}\0${id}`, Date.now() + DELETED_SESSION_GUARD_MS);
 
         await stopInternalWorkerForSession(root, id, meta);
-
-        try {
-          const { agentsFile } = getUfooPaths(root);
-          if (fs.existsSync(agentsFile)) {
-            updateAgentsData(agentsFile, (data) => {
-              if (!data.agents || !Object.prototype.hasOwnProperty.call(data.agents, id)) return false;
-              delete data.agents[id];
-              return true;
-            }, { source: "desktop.session.delete" });
-          }
-        } catch {
-          // ignore registry delete errors
-        }
-
+        deleteSession(root, id);
         cleanupSessionPerAgentFiles(root, id);
-        desktopArchive.purgeSession(root, id);
-        sessionPrefs.purgeSession(root, id);
 
         let worktreeRemoved = false;
         let worktreeKept = "";
@@ -2890,9 +3021,6 @@ async function startDesktopUiHost(options = {}) {
           }
         }
 
-        if (recoverableCache.has(root)) {
-          recoverableCache.set(root, (recoverableCache.get(root) || []).filter((item) => item.id !== id));
-        }
         if (root === activeProjectRoot) {
           controller.session.agents = controller.session.agents.filter((agentId) => agentId !== id);
           controller.session.metaMap.delete(id);
@@ -2964,10 +3092,11 @@ async function startDesktopUiHost(options = {}) {
       if (name === "chat.clear") {
         const nextConversationId = `main-${crypto.randomUUID()}`;
         try {
-          saveConfig(activeProjectRoot, { agentConversationId: nextConversationId });
+          saveConfig(activeProjectRoot, { agentConversationId: nextConversationId, agentPermissionMode: "" });
         } catch {
           // ignore config write error on read-only root
         }
+        Object.assign(settings, loadConfig(activeProjectRoot));
         controller.session.runtimeSessionId = nextConversationId;
         controller.session.pending = null;
         setMainBusyState(activeProjectRoot, false);
@@ -2975,6 +3104,7 @@ async function startDesktopUiHost(options = {}) {
         streamIds.clear();
         streamLabels.clear();
         clearChatHistory(activeProjectRoot, historyOptions());
+        publish("settings.snapshot", buildSettingsSnapshot(settings));
         publish("transcript.reset", { entries: [] });
         publish("plan.set", { lines: [] });
         publish("status.set", { text: "ready", busy: false });
@@ -3164,12 +3294,7 @@ async function startDesktopUiHost(options = {}) {
               publishStandaloneWorkerFrame(id);
               return { ok: true, queued: true, queue_id: queued.id, input_revision: rev };
             }
-            if (forceSend && isInternalChild(id) && isWorkerBusy(id)) {
-              const { cancelInternalTask } = require("../agents/internal/taskControl");
-              await Promise.resolve(cancelInternalTask(activeProjectRoot, id)).catch(() => {});
-              await new Promise((resolve) => setTimeout(resolve, 140));
-            }
-            dispatchWorkerMessageNow(id, text, attachments);
+            dispatchWorkerMessageNow(id, text, attachments, forceSend);
             return { ok: true, input_revision: rev };
           }
           publishStandaloneWorkerFrame(id);
@@ -3195,12 +3320,7 @@ async function startDesktopUiHost(options = {}) {
               return { ok: true, queued: true, queue_id: queued.id, agent_id: id, input_revision: Number(payload.input_revision) || 0 };
             }
             if (attachments.length > 0 || forceSend) {
-              if (forceSend && isWorkerBusy(id)) {
-                const { cancelInternalTask } = require("../agents/internal/taskControl");
-                await Promise.resolve(cancelInternalTask(activeProjectRoot, id)).catch(() => {});
-                await new Promise((resolve) => setTimeout(resolve, 140));
-              }
-              dispatchWorkerMessageNow(id, text, attachments);
+              dispatchWorkerMessageNow(id, text, attachments, forceSend);
               return { ok: true, agent_id: id, input_revision: Number(payload.input_revision) || 0 };
             }
           }
@@ -3221,7 +3341,8 @@ async function startDesktopUiHost(options = {}) {
 
       if (name === "task.cancel") {
         const normRoot = safeCanonicalRoot(activeProjectRoot) || activeProjectRoot;
-        const cancelRunId = String(payload.task_run_id || activeMainTaskRunIdByRoot.get(normRoot) || "").trim();
+        const wasBusy = isMainBusy(activeProjectRoot) || mainTurnStartedAtByRoot.has(normRoot);
+        const cancelRunId = String(payload.task_run_id || activeMainTaskRunIdByRoot.get(normRoot) || mainTurnStartedAtByRoot.get(normRoot)?.taskRunId || "").trim();
         if (cancelRunId) {
           daemonSend({
             type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
@@ -3229,10 +3350,21 @@ async function startDesktopUiHost(options = {}) {
             task_run_id: cancelRunId,
           });
         }
+        const turnTiming = wasBusy
+          ? recordMainTurnEnded(activeProjectRoot, { runId: cancelRunId, outcome: "cancelled" })
+          : null;
         setMainBusyState(activeProjectRoot, false);
         pauseQueueIfNonEmpty(activeProjectRoot, "main");
-        publish("status.set", { text: "cancel requested", busy: false });
-        publish("stream.done", { id: "cancel" });
+        publish("status.set", {
+          text: "cancel requested",
+          busy: false,
+          ...(turnTiming && Number.isFinite(turnTiming.durationMs) ? {
+            last_turn_duration_ms: turnTiming.durationMs,
+            last_turn_outcome: turnTiming.outcome,
+            last_turn_ended_at: turnTiming.endedAt,
+          } : {}),
+        });
+        publish("stream.done", { id: "cancel", outcome: "cancelled" });
         return { ok: true };
       }
 
@@ -3270,36 +3402,20 @@ async function startDesktopUiHost(options = {}) {
         }
         const idx = id ? bucket.items.findIndex((item) => item.id === id) : 0;
         if (idx < 0) return { ok: false, error: "queue item not found" };
+        if (scope === "worker" ? isWorkerWaitingReply(agentId) : getActivePendingInteraction() || controller.session.pending?.disambiguate) {
+          return { ok: false, error: "Answer the pending question first" };
+        }
         const [item] = bucket.items.splice(idx, 1);
         bucket.paused = false;
         if (bucket.items.length === 0) queuedMessageBuckets.delete(key);
         publishQueueSnapshot(activeProjectRoot);
 
         if (scope === "worker" && agentId) {
-          if (isInternalChild(agentId) && isWorkerBusy(agentId)) {
-            const { cancelInternalTask } = require("../agents/internal/taskControl");
-            await Promise.resolve(cancelInternalTask(activeProjectRoot, agentId)).catch(() => {});
-            await new Promise((resolve) => setTimeout(resolve, 140));
-          }
-          dispatchWorkerMessageNow(agentId, item.text, item.attachments);
+          dispatchWorkerMessageNow(agentId, item.text, item.attachments, true);
           return { ok: true, dispatched: item.id, scope: "worker", agent_id: agentId };
         }
 
-        if (isMainBusy(activeProjectRoot)) {
-          const normRoot = safeCanonicalRoot(activeProjectRoot) || activeProjectRoot;
-          const cancelRunId = String(activeMainTaskRunIdByRoot.get(normRoot) || "").trim();
-          if (cancelRunId) {
-            daemonSend({
-              type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
-              operation: "cancel",
-              task_run_id: cancelRunId,
-            });
-          }
-          setMainBusyState(activeProjectRoot, false);
-          publish("stream.done", { id: "cancel" });
-          await new Promise((resolve) => setTimeout(resolve, 140));
-        }
-        await dispatchMainMessageNow(item.text, item.attachments);
+        await dispatchMainMessageNow(item.text, item.attachments, true);
         return { ok: true, dispatched: item.id, scope: "main" };
       }
 
@@ -3314,7 +3430,8 @@ async function startDesktopUiHost(options = {}) {
           });
           return { ok: true, launched: "group", template: groupAlias };
         }
-        const agentType = String(payload.agent || payload.type || "ucode").trim();
+        const targetRoot = payload.root ? canonicalProjectRoot(payload.root) : activeProjectRoot;
+        const agentType = String(payload.agent || payload.type || resolveDefaultWorkerAgent(targetRoot)).trim();
         const request = {
           type: IPC_REQUEST_TYPES.LAUNCH_AGENT,
           agent: agentType,
@@ -3426,6 +3543,9 @@ async function startDesktopUiHost(options = {}) {
             relativePath: root && skill.scope === "repo" ? path.relative(root, skill.path) : skill.path,
             draft: buildSkillDraft(skill, catalog.skills, commandTree),
             removable: isRemovableSkillPath(root, skill.path, skill.scope),
+            enabled: skill.enabled !== false,
+            globalDisabled: Boolean(skill.globalDisabled),
+            projectOverride: skill.projectOverride || null,
           }));
           return {
             ok: true,
@@ -3482,6 +3602,138 @@ async function startDesktopUiHost(options = {}) {
           const { removeInstalledSkill } = require("../code/skills/market");
           const result = removeInstalledSkill(root, String(payload.path || ""), String(payload.scope || ""));
           return { ok: true, ...result };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
+
+      if (name === "skills.toggle") {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        if (isProject && payload.projectRoot && payload.projectRoot !== root) {
+          return { ok: false, error: "The active project changed." };
+        }
+        const toggleScope = payload.scope === "global" ? "global" : "project";
+        if (toggleScope === "project" && !isProject) {
+          return { ok: false, error: "Select a project first to change project-level skill settings." };
+        }
+        try {
+          const { setSkillEnabledState } = require("../code/skills/stateStore");
+          const { invalidateSkillCatalog } = require("../code/skills/catalog");
+          const result = setSkillEnabledState({
+            skillPath: String(payload.path || ""),
+            scope: toggleScope,
+            workspaceRoot: root,
+            enabled: payload.enabled !== false,
+          });
+          invalidateSkillCatalog(root);
+          return { ok: true, ...result };
+        } catch (error) {
+          return { ok: false, error: error.message };
+        }
+      }
+
+      if (
+        name === "mcp.list"
+        || name === "mcp.save"
+        || name === "mcp.toggle"
+        || name === "mcp.remove"
+        || name === "mcp.import"
+        || name === "mcp.test"
+      ) {
+        const isProject = globalScope === "project";
+        const root = isProject ? activeProjectRoot : "";
+        if (isProject && payload.projectRoot && payload.projectRoot !== root) {
+          return { ok: false, error: "The active project changed." };
+        }
+        const {
+          resolveEffectiveMcpServers,
+          saveScopedMcpServer,
+          toggleScopedMcpServer,
+          removeScopedMcpServer,
+          importScopedMcpServers,
+          sanitizeMcpServerForView,
+          createExternalMcpManager,
+          KEEP_SECRET_SENTINEL,
+        } = require("../runtime/mcp");
+        const manager = desktopMcpManager ??= createExternalMcpManager();
+
+        const buildListSnapshot = () => {
+          const resolved = resolveEffectiveMcpServers(root);
+          const projectIds = new Set(resolved.projectServers.map((s) => s.id));
+          const attachRuntime = (server, extra = {}) => ({
+            ...sanitizeMcpServerForView(server, extra),
+            runtime: manager.getServerRuntimeStatus(root, server),
+          });
+          return {
+            ok: true,
+            scope: globalScope,
+            hasProject: resolved.hasProject,
+            projectRoot: root,
+            globalPath: resolved.globalPath,
+            projectPath: resolved.projectPath,
+            secretSentinel: KEEP_SECRET_SENTINEL,
+            globalServers: resolved.globalServers.map((s) => attachRuntime(s, { overriddenByProject: projectIds.has(s.id) })),
+            projectServers: resolved.projectServers.map((s) => attachRuntime(s, { overridesGlobal: resolved.globalServers.some((g) => g.id === s.id) })),
+            effectiveServers: resolved.effectiveServers.map((s) => attachRuntime(s)),
+            errors: resolved.errors || [],
+          };
+        };
+
+        try {
+          if (name === "mcp.list") {
+            return buildListSnapshot();
+          }
+          if (name === "mcp.save") {
+            const targetScope = payload.scope === "project" ? "project" : "global";
+            if (targetScope === "project" && !isProject) {
+              return { ok: false, error: "Select a project first to save project-scoped MCP servers." };
+            }
+            const serverInput = payload.server && typeof payload.server === "object" ? payload.server : payload;
+            const saved = saveScopedMcpServer(targetScope, root, serverInput, {
+              previousId: typeof payload.previousId === "string" ? payload.previousId : "",
+              preserveSecrets: true,
+            });
+            await manager.invalidateServer(root, saved.id, targetScope);
+            if (payload.previousId && payload.previousId !== saved.id) {
+              await manager.invalidateServer(root, payload.previousId, targetScope);
+            }
+            return { ...buildListSnapshot(), savedId: saved.id, savedScope: saved.scope };
+          }
+          if (name === "mcp.toggle") {
+            const targetScope = payload.scope === "project" ? "project" : "global";
+            if (targetScope === "project" && !isProject) {
+              return { ok: false, error: "Select a project first to toggle project-scoped MCP servers." };
+            }
+            const updated = toggleScopedMcpServer(targetScope, root, String(payload.id || ""), Boolean(payload.enabled));
+            await manager.invalidateServer(root, updated.id, targetScope);
+            return { ...buildListSnapshot(), updatedId: updated.id, enabled: updated.enabled };
+          }
+          if (name === "mcp.remove") {
+            const targetScope = payload.scope === "project" ? "project" : "global";
+            if (targetScope === "project" && !isProject) {
+              return { ok: false, error: "Select a project first to remove project-scoped MCP servers." };
+            }
+            const res = removeScopedMcpServer(targetScope, root, String(payload.id || ""));
+            await manager.invalidateServer(root, res.id, targetScope);
+            return { ...buildListSnapshot(), removed: res.removed, removedId: res.id };
+          }
+          if (name === "mcp.import") {
+            const targetScope = payload.scope === "project" ? "project" : "global";
+            if (targetScope === "project" && !isProject) {
+              return { ok: false, error: "Select a project first to import project-scoped MCP servers." };
+            }
+            const res = importScopedMcpServers(targetScope, root, payload.raw ?? payload.json ?? payload.mcpServers);
+            for (const id of res.imported) {
+              await manager.invalidateServer(root, id, targetScope);
+            }
+            return { ...buildListSnapshot(), imported: res.imported, count: res.count };
+          }
+          if (name === "mcp.test") {
+            const targetScope = payload.scope === "project" || payload.scope === "global" ? payload.scope : "";
+            const probe = await manager.probeServer(root, String(payload.id || ""), { scope: targetScope });
+            return { ...probe, snapshot: buildListSnapshot() };
+          }
         } catch (error) {
           return { ok: false, error: error.message };
         }
@@ -3568,12 +3820,14 @@ async function startDesktopUiHost(options = {}) {
         const modelDetails = buildModelDetails({
           provider: agentProvider,
           models,
+          requestProfile: catalog.requestProfile,
           catalogMeta: catalog.modelDetails,
         });
         const activeModel = agentModel || defaultModel || models[0] || "";
         const activeCaps = resolveModelCapabilities({
           provider: agentProvider,
           model: activeModel,
+          requestProfile: catalog.requestProfile,
           catalogMeta: modelDetails.find((item) => item.id === activeModel),
         });
         return {
@@ -3589,6 +3843,14 @@ async function startDesktopUiHost(options = {}) {
       }
 
       if (name === "interaction.respond") {
+        if (String(payload.id || "").startsWith("mission:") || payload.mission_action) {
+          const reply = missionReply(payload, getAllPendingInteractions());
+          if (!reply.ok) {
+            syncPublishedInteraction(true);
+            return reply;
+          }
+          return sendMissionAction(reply.root, reply.args);
+        }
         const settingsReply = await agentSettings.respond(payload);
         if (settingsReply) return settingsReply;
         if (payload.dismiss_all === true) {
@@ -3613,7 +3875,9 @@ async function startDesktopUiHost(options = {}) {
         }
         const currentHead = getActivePendingInteraction();
         const interactionId = String(payload.id || currentHead?.id || "").trim();
-        const target = (interactionId && pendingInteractions.get(interactionId)) || currentHead || null;
+        const allItems = getAllPendingInteractions();
+        const target = interactionId ? allItems.find(item => item.id === interactionId) : currentHead;
+        if (interactionId && !target) return { ok: false, error: "Interaction no longer pending" };
         const answerText = String(payload.text ?? payload.answer ?? "").trim();
         if (interactionId) {
           if (payload.cancelled) {
@@ -3662,8 +3926,20 @@ async function startDesktopUiHost(options = {}) {
       }
 
       if (name === "onboarding.complete") {
-        if (payload.agent_provider) {
-          await applyAgentSettings({ agent_provider: String(payload.agent_provider) }).catch(() => {});
+        if (!payload.skipped && (!payload.project_root || globalScope !== "project"
+          || safeCanonicalRoot(payload.project_root) !== safeCanonicalRoot(activeProjectRoot))) {
+          return { ok: false, error: "The active workspace changed. Select the folder again." };
+        }
+        if (!payload.skipped && payload.agent_provider) {
+          const desired = String(payload.agent_provider);
+          if (!["codex-cli", "claude-cli", "agy-cli"].includes(desired)) return { ok: false, error: "Unknown engine" };
+          // A recommendation on first launch must not replace an existing
+          // project's configured gateway or provider.
+          const configured = fs.existsSync(getUfooPaths(activeProjectRoot).configFile);
+          if ((payload.explicit_choice === true || !configured) && loadConfig(activeProjectRoot).agentProvider !== desired) {
+            const applied = await applyAgentSettings({ agent_provider: desired });
+            if (!applied?.ok) return applied || { ok: false, error: "Could not save the selected engine." };
+          }
         }
         const saved = saveOnboardingState(controllerRoot, {
           completed: true,
@@ -3707,7 +3983,7 @@ async function startDesktopUiHost(options = {}) {
           ? "main"
           : String(payload.agent_type || meta.agent_type || meta.type || agentId.split(":")[0] || "worker");
         const isInternal = !isMain && isInternalAgentMeta(meta);
-        const supportsProviderSwitch = !isMain && supportsWorkerProviderSwitch(workerType, isInternal);
+        const supportsProviderSwitch = isMain || supportsWorkerProviderSwitch(workerType, isInternal);
         const currentProvider = resolveProviderForWorkerType(workerType, current, meta);
         const requestedProvider = supportsProviderSwitch
           ? normalizeOptionalProvider(payload.provider ?? payload.model_provider ?? "")
@@ -3777,12 +4053,14 @@ async function startDesktopUiHost(options = {}) {
         const modelDetails = buildModelDetails({
           provider: browseProvider,
           models,
+          requestProfile: catalog.requestProfile,
           catalogMeta: catalog.modelDetails,
         });
         const activeModelForEffort = (sameAsCurrentProvider ? currentModel : "") || defaultModel || models[0] || "";
         const activeCaps = resolveModelCapabilities({
           provider: browseProvider,
           model: activeModelForEffort,
+          requestProfile: catalog.requestProfile,
           catalogMeta: modelDetails.find((item) => item.id === activeModelForEffort),
         });
         return {
@@ -3828,9 +4106,16 @@ async function startDesktopUiHost(options = {}) {
 
         if (!agentId || agentId === "main") {
           const patch = {};
+          if (providerRaw !== undefined && providerRaw !== "") {
+            const nextProvider = normalizeOptionalProvider(providerRaw);
+            if (!nextProvider) {
+              return { ok: false, error: `Unsupported provider: ${providerRaw}` };
+            }
+            patch.agent_provider = nextProvider;
+          }
           if (modelRaw !== undefined) patch.agent_model = modelRaw;
           if (normalizedThinking !== undefined) patch.agent_thinking = normalizedThinking;
-          if (permRaw !== undefined) patch.permission_mode = permRaw;
+          if (permRaw !== undefined) patch.agent_permission_mode = permRaw;
           return applyAgentSettings(patch);
         }
 
@@ -3933,21 +4218,30 @@ async function startDesktopUiHost(options = {}) {
       if (name === "session.set_permission") {
         const mode = String(payload.mode || payload.permission_mode || "").trim().toLowerCase();
         const agentId = String(payload.agent_id || payload.agentId || "").trim();
-        if (agentId && agentId !== "main") {
-          const meta = resolveAgentMeta(activeProjectRoot, agentId) || getHandoffAgentMeta(agentId);
-          if (meta && isInternalAgentMeta(meta)) {
-            const liveRes = await configureInternalAgent(activeProjectRoot, agentId, { permission_mode: mode });
-            persistAgentRuntimeMeta(activeProjectRoot, agentId, { permission_mode: mode });
-            const existingMeta = resolveAgentMeta(activeProjectRoot, agentId) || {};
-            controller.session.metaMap.set(agentId, { ...existingMeta, permission_mode: mode });
-            publishProjectsTree({ force: true });
-            if (stageTarget.kind === "worker_single" && stageTarget.agentId === agentId) {
-              publishStandaloneWorkerFrame(agentId);
-            }
-            return { ok: true, agent_id: agentId, permission_mode: mode, live: Boolean(liveRes?.ok) };
-          }
+        if (!["supervised", "auto_edit", "full_access"].includes(mode)) {
+          return { ok: false, error: "Unknown permission mode" };
         }
-        return applyAgentSettings({ permission_mode: mode });
+        const root = activeProjectRoot;
+        if (payload.project_root && safeCanonicalRoot(payload.project_root) !== safeCanonicalRoot(root)) {
+          return { ok: false, error: "The active workspace changed. Reopen permission settings." };
+        }
+        if (agentId && agentId !== "main") {
+          const meta = resolveAgentMeta(root, agentId) || getHandoffAgentMeta(agentId);
+          if (!meta || !isInternalAgentMeta(meta)) return { ok: false, error: "Select an active internal worker" };
+          const liveRes = await configureInternalAgent(root, agentId, { permission_mode: mode });
+          if (!liveRes?.ok || liveRes.permission_mode !== mode) {
+            return { ok: false, error: liveRes?.error || "The worker did not confirm its permission mode" };
+          }
+          persistAgentRuntimeMeta(root, agentId, { permission_mode: mode });
+          if (root === activeProjectRoot) {
+            const existingMeta = resolveAgentMeta(root, agentId) || {};
+            controller.session.metaMap.set(agentId, { ...existingMeta, permission_mode: mode });
+            if (stageTarget.kind === "worker_single" && stageTarget.agentId === agentId) publishStandaloneWorkerFrame(agentId);
+          }
+          publishProjectsTree({ force: true });
+          return { ok: true, agent_id: agentId, permission_mode: mode, live: true };
+        }
+        return applyAgentSettings({ agent_permission_mode: mode });
       }
 
       if (name === "worker.handoff") {
@@ -3960,6 +4254,7 @@ async function startDesktopUiHost(options = {}) {
           ? standaloneSurfaces.get(sourceId).surface.getSnapshot().entries.slice(-8)
           : [];
         const digest = sourceEntries
+          .filter((entry) => entry && entry.kind !== "turn_meta")
           .map((entry) => `[${entry.kind}] ${String(entry.text || "").slice(0, 260)}`)
           .join("\n");
         const handoffPrompt = [
@@ -3994,6 +4289,35 @@ async function startDesktopUiHost(options = {}) {
           publishProjectsTree({ force: true });
         }
         return { ok: true, agent_id: newId, target_engine: targetEngine };
+      }
+
+      if (name === "workspace.review") {
+        const root = globalScope === "project" && safeCanonicalRoot(activeProjectRoot);
+        if (!root || !payload.projectRoot || safeCanonicalRoot(payload.projectRoot) !== root) {
+          return { ok: false, code: "wrong_project", error: "Select the original project to review changes." };
+        }
+        const projectId = buildProjectId(root);
+        const requestId = crypto.randomUUID();
+        try {
+          const receipt = await requestDaemon(root, {
+            type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
+            request_id: requestId,
+            operation: "change_review",
+            arguments: { ...payload, project_id: projectId },
+          }, {
+            controllerRoot, fullResponse: true,
+            // Leave room for the host to return a structured missing receipt
+            // before the webview's 20s deadline. Never replay a write.
+            ...(String(payload.operation).startsWith("commit_")
+              ? { retries: 2, connectTimeoutMs: 1500, timeoutMs: 12000 }
+              : { timeoutMs: 30000 }),
+          });
+          if (receipt?.type === IPC_RESPONSE_TYPES.RUNTIME_RESULT && receipt.request_id === requestId
+              && receipt.data?.projectId === projectId && root === safeCanonicalRoot(activeProjectRoot) && globalScope === "project") {
+            return receipt.data;
+          }
+        } catch { /* The daemon may already have committed. Never automatically replay a start. */ }
+        return { ok: false, code: "missing_receipt", error: "Review status unavailable. Reopen the review before trying again." };
       }
 
       if (name === "workspace.changes") {
@@ -4096,8 +4420,29 @@ async function startDesktopUiHost(options = {}) {
         return res;
       }
 
+      const resolveInspectorAllowedExternalRoots = () => {
+        const roots = [
+          path.join(os.homedir(), ".ufoo"),
+          path.join(os.homedir(), ".agents", "skills"),
+          path.join(os.homedir(), ".claude", "skills"),
+        ];
+        try {
+          for (const proj of listUnarchivedProjects()) {
+            if (proj && proj.root) roots.push(proj.root);
+          }
+        } catch {
+          // ignore registry lookup failure
+        }
+        return roots;
+      };
+
       if (name === "workspace.file.preview") {
-        return readWorkspacePreviewChunk(activeProjectRoot, payload);
+        if (payload.imageInfo && globalScope !== "project") return { ok: false, error: "Select a project workspace first" };
+        return readWorkspacePreviewChunk(activeProjectRoot, {
+          ...payload,
+          allowExternalAbsolute: !isRemoteCommand,
+          allowedExternalRoots: resolveInspectorAllowedExternalRoots(),
+        });
       }
 
       if (name === "workspace.docs") {
@@ -4109,14 +4454,67 @@ async function startDesktopUiHost(options = {}) {
         }
         const snap = loadWorkspaceDocs(root, {
           ...payload,
+          allowExternalAbsolute: !isRemoteCommand,
+          allowedExternalRoots: resolveInspectorAllowedExternalRoots(),
           ...(fallbackWorktree ? { worktreeRoot: fallbackWorktree } : {}),
         });
         publish("workspace.docs.snapshot", snap);
         return { ok: true, data: snap };
       }
 
+      if (name === "workspace.progression") {
+        const root = safeCanonicalRoot(String(payload.projectRoot || activeProjectRoot));
+        const op = String(payload.operation || "").trim().toLowerCase();
+        if (root === controllerRoot) {
+          return { ok: false, error: "Select a project workspace first" };
+        }
+        const isCurrent = root === safeCanonicalRoot(activeProjectRoot) && globalScope === "project";
+        if (op.startsWith("mission.")) {
+          const missionOp = op.slice("mission.".length);
+          if (!isCurrent || !payload.projectRoot || !["resolve_blocker", "pause", "resume", "cancel"].includes(missionOp)) {
+            return { ok: false, error: "Select the current project and refresh before acting" };
+          }
+          return sendMissionAction(root, {
+            operation: missionOp,
+            mission_id: String(payload.mission_id || "").trim(),
+            step_id: String(payload.step_id || "").trim(),
+            blocker_id: String(payload.blocker_id || "").trim(),
+            action: String(payload.action || "").trim(),
+            expected_revision: payload.expected_revision,
+          });
+        }
+        if (op.startsWith("cron.")) {
+          const cronOp = op.slice("cron.".length);
+          if (isCurrent) {
+            daemonSend({
+              type: IPC_REQUEST_TYPES.CRON,
+              operation: cronOp,
+              ...(payload.id ? { id: String(payload.id).trim() } : {}),
+            });
+          } else if (cronOp === "pause_all" || cronOp === "resume_all") {
+            writeCronDiskGlobalPaused(root, cronOp === "pause_all");
+          }
+          setTimeout(() => {
+            try {
+              publish("workspace.context.snapshot", handleWorkspaceContext(root));
+              publishProjectsTree({ force: true });
+            } catch {}
+          }, 150).unref?.();
+          return { ok: true };
+        }
+        return { ok: false, error: `Unsupported workspace.progression operation: ${op}` };
+      }
+
       if (name === "workspace.context") {
         const root = String(payload.projectRoot || activeProjectRoot);
+        if (payload.operation === "harness") {
+          if (safeCanonicalRoot(root) !== activeProjectRoot || activeProjectRoot === controllerRoot) {
+            return { ok: false, error: "Select the active project to inspect tasks" };
+          }
+          const report = await require("./harnessMonitor").readDesktopHarness(activeProjectRoot);
+          if (safeCanonicalRoot(root) !== activeProjectRoot) return { ok: false, error: "Project changed" };
+          return { ok: true, report };
+        }
         if (String(payload.operation || "").trim() === "decision.tidy") {
           if (safeCanonicalRoot(root) === controllerRoot) {
             return { ok: false, error: "Select a project workspace before tidying decisions" };
@@ -4320,12 +4718,7 @@ async function startDesktopUiHost(options = {}) {
             publishStandaloneWorkerFrame(workerId);
             return { ok: true, routed: "queued", queued: true, queue_id: queued.id, agent_id: workerId };
           }
-          if (forceSend && isInternalChild(workerId) && isWorkerBusy(workerId)) {
-            const { cancelInternalTask } = require("../agents/internal/taskControl");
-            await Promise.resolve(cancelInternalTask(activeProjectRoot, workerId)).catch(() => {});
-            await new Promise((resolve) => setTimeout(resolve, 140));
-          }
-          dispatchWorkerMessageNow(workerId, text, attachments);
+          dispatchWorkerMessageNow(workerId, text, attachments, forceSend);
           return { ok: true, routed: "worker", agent_id: workerId };
         }
 
@@ -4355,26 +4748,13 @@ async function startDesktopUiHost(options = {}) {
           return { ok: true, routed: "queued", queued: true, queue_id: queued.id };
         }
         if (isMainChatTurn && (text.trim() || attachments.length > 0)) {
-          if (forceSend && isMainBusy(activeProjectRoot)) {
-            const normRoot = safeCanonicalRoot(activeProjectRoot) || activeProjectRoot;
-            const cancelRunId = String(activeMainTaskRunIdByRoot.get(normRoot) || "").trim();
-            if (cancelRunId) {
-              daemonSend({
-                type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
-                operation: "cancel",
-                task_run_id: cancelRunId,
-              });
-            }
-            setMainBusyState(activeProjectRoot, false);
-            publish("stream.done", { id: "cancel" });
-            await new Promise((resolve) => setTimeout(resolve, 140));
-          }
-          setMainBusyState(activeProjectRoot, true);
-          publish("status.set", { text: "Thinking…", busy: true });
+          await dispatchMainMessageNow(text, attachments, forceSend);
+          return { ok: true, routed: "submit" };
         }
         const beforeSubmit = mainSubmissionRev;
-        await controller.submitInput(text, { attachments });
-        if (!routing.target && beforeSubmit === mainSubmissionRev) {
+        await controller.submitInput(text, { attachments, ...(forceSend && { workerStepTarget }) });
+        if (!routing.target && !isDirectAtMention && beforeSubmit === mainSubmissionRev) {
+          mainTurnStartedAtByRoot.delete(safeCanonicalRoot(activeProjectRoot) || activeProjectRoot);
           setMainBusyState(activeProjectRoot, false);
           publish("status.set", { text: "ready", busy: false });
         }
@@ -4400,15 +4780,47 @@ async function startDesktopUiHost(options = {}) {
     suppressLifecycleLog: true,
     isOwnRequestId: (id) => ownRequestIds.has(id),
     onRuntimeEvent: (event) => {
-      if (!event || event.agentId !== "ufoo-agent") return;
-      if (event.projectRoot && safeCanonicalRoot(event.projectRoot) !== safeCanonicalRoot(activeProjectRoot)) return;
+      if (!event) return;
       const type = String(event.type || "");
-      const runId = String(event.taskRunId || "main");
-      if (type === "request.accepted" || type === "task.started" || type === "model.started") {
-        setMainBusyState(activeProjectRoot, true, event.taskRunId || undefined);
-        publish("status.set", { text: "Thinking…", busy: true });
+      if (type.startsWith("mission.")) {
+        syncPublishedInteraction(true);
+        publishProjectsTree({ force: true });
+        if (globalScope === "project" && (!event.projectRoot || safeCanonicalRoot(event.projectRoot) === safeCanonicalRoot(activeProjectRoot))) {
+          publish("workspace.context.snapshot", handleWorkspaceContext(activeProjectRoot));
+        }
         return;
       }
+      if (event.agentId !== "ufoo-agent") return;
+      const eventRoot = event.projectRoot || activeProjectRoot;
+      const isForActiveProject = safeCanonicalRoot(eventRoot) === safeCanonicalRoot(activeProjectRoot);
+      const runId = String(event.taskRunId || "main");
+      if (type === "request.accepted" || type === "task.started" || type === "model.started") {
+        const parsedStart = Date.parse(event.startedAt || event.time || "");
+        const startedAt = setMainBusyState(
+          eventRoot,
+          true,
+          event.taskRunId || undefined,
+          Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : 0
+        );
+        if (isForActiveProject) {
+          publish("status.set", { text: "Thinking…", busy: true, ...(startedAt ? { started_at: startedAt } : {}) });
+        } else {
+          publishProjectsTree();
+        }
+        return;
+      }
+      if (["task.completed", "task.failed", "task.cancelled", "task.paused", "task.interrupted"].includes(type)) {
+        setMainBusyState(eventRoot, false);
+        if (isForActiveProject && controller.session.pending && !controller.session.pending.disambiguate) {
+          controller.session.pending = null;
+        }
+        if (type === "task.completed") {
+          scheduleDrainMainQueue(eventRoot);
+        }
+        publishProjectsTree();
+        return;
+      }
+      if (!isForActiveProject) return;
       if (type === "model.phase") {
         const phaseText = statusForAgentPhase(event.phase || {});
         if (phaseText) publish("status.set", { text: phaseText, busy: true });
@@ -4448,26 +4860,66 @@ async function startDesktopUiHost(options = {}) {
           ? baseSummary.replace(/^• /, "• Failed: ")
           : baseSummary;
         const errorDetail = String(event.error || event.result?.error || "").trim();
+        const image = !isError && name === "generate_image" && fmt.imagePreviewMetadata(event.generated_image);
+        const toolDurationMs = Number.isFinite(event.durationMs) ? Math.max(0, Math.round(event.durationMs)) : undefined;
+        try {
+          const { appendChatHistory } = require("../app/chat/historyStore");
+          appendChatHistory(activeProjectRoot, "tool", summary, {
+            tool_name: name,
+            tool_status: isError ? "error" : "done",
+            ...(toolDurationMs !== undefined ? { duration_ms: toolDurationMs } : {}),
+            ...(errorDetail ? { detail: errorDetail } : {}),
+            ...(image ? { generated_image: image } : {}),
+          }, historyOptions());
+        } catch {
+          // best-effort tool history persistence
+        }
         publish("tool.result", {
           id: `main-tool-${callId || `${runId}-${Date.now()}`}`,
           tool_name: name,
           tool_status: isError ? "error" : "done",
           summary,
+          ...(toolDurationMs !== undefined ? { duration_ms: toolDurationMs } : {}),
+          ...(image ? { generated_image: image } : {}),
           ...(errorDetail ? { detail: errorDetail } : {}),
         });
         publish("status.set", { text: "Thinking…", busy: true });
         return;
       }
-      if (["task.completed", "task.failed", "task.cancelled", "task.paused", "task.interrupted"].includes(type)) {
-        setMainBusyState(activeProjectRoot, false);
-        publish("status.set", {
-          text: type === "task.paused" ? "Waiting for reply…" : "ready",
-          busy: false,
-        });
-        if (type === "task.completed") {
-          scheduleDrainMainQueue(activeProjectRoot);
-        }
+    },
+    onRuntimeTurnEnded: (event) => {
+      if (!event || event.agentId !== "ufoo-agent") return;
+      const eventRoot = event.projectRoot || activeProjectRoot;
+      const isForActiveProject = safeCanonicalRoot(eventRoot) === safeCanonicalRoot(activeProjectRoot);
+      const type = String(event.type || "");
+      const outcome = type === "task.paused" ? "paused"
+        : type === "task.cancelled" ? "cancelled"
+          : type === "task.failed" ? "failed"
+            : type === "task.interrupted" ? "interrupted"
+              : "completed";
+      setMainBusyState(eventRoot, false);
+      const timing = recordMainTurnEnded(eventRoot, {
+        runId: String(event.taskRunId || ""),
+        outcome,
+        durationMs: Number.isFinite(event.durationMs) ? event.durationMs : null,
+        endedAt: typeof event.endedAt === "string" && event.endedAt ? event.endedAt : (typeof event.time === "string" ? event.time : ""),
+      });
+      if (!isForActiveProject) {
+        publishProjectsTree();
+        return;
       }
+      if (controller.session.pending && !controller.session.pending.disambiguate) {
+        controller.session.pending = null;
+      }
+      publish("status.set", {
+        text: type === "task.paused" ? "Waiting for reply…" : type === "task.cancelled" ? "cancelled" : type === "task.failed" ? "error" : "ready",
+        busy: false,
+        ...(Number.isFinite(timing.durationMs) ? {
+          last_turn_duration_ms: timing.durationMs,
+          last_turn_outcome: timing.outcome,
+          last_turn_ended_at: timing.endedAt,
+        } : {}),
+      });
     },
     onInteractionRequest: (interaction) => {
       if (!enqueuePendingInteraction(interaction)) return;
@@ -4489,6 +4941,7 @@ async function startDesktopUiHost(options = {}) {
     },
     onInteractionsSync: (liveInteractions) => {
       reconcilePendingInteractions(liveInteractions);
+      syncPublishedInteraction();
     },
     logMessage: (kind, text) => {
       const normalized = kind === "error" ? "error"
@@ -4538,7 +4991,9 @@ async function startDesktopUiHost(options = {}) {
     requestStatus: () => controller.requestDaemonStatus(),
     getPending: () => controller.session.pending,
     setPending: (value) => {
-      controller.session.pending = value || null;
+      controller.session.pending = value
+        ? { ...value, project_root: value.project_root || activeProjectRoot }
+        : null;
       publishProjectsTree();
     },
     resolveStatusLine: (text, data) => {
@@ -4705,8 +5160,14 @@ async function startDesktopUiHost(options = {}) {
       }
       router.handleMessage(msg);
     },
-    queueStatusLine: (text) => publish("status.set", { text: stripTags(text) }),
-    resolveStatusLine: (text) => publish("status.set", { text: stripTags(text || "ready") }),
+    queueStatusLine: (text) => {
+      if (pendingSwitchRoot) return;
+      publish("status.set", { text: stripTags(text) });
+    },
+    resolveStatusLine: (text) => {
+      if (pendingSwitchRoot) return;
+      publish("status.set", { text: stripTags(text || "ready") });
+    },
     logMessage: (_kind, text) => publish("status.set", { text: stripTags(text || "ready"), busy: false }),
     onConnectionStateChange: (nextState) => {
       daemonConnectionState = nextState;
@@ -4722,11 +5183,17 @@ async function startDesktopUiHost(options = {}) {
     projectRoot: controllerRoot,
     daemonTransport,
     daemonConnection,
-    stopDaemon,
-    startDaemon,
-    isDaemonRunning: isRunning,
-    queueStatusLine: (text) => publish("status.set", { text: stripTags(text) }),
-    resolveStatusLine: (text) => publish("status.set", { text: stripTags(text || "ready") }),
+    stopDaemon: stopDaemonFn,
+    startDaemon: startDaemonForTransport,
+    isDaemonRunning,
+    queueStatusLine: (text) => {
+      if (pendingSwitchRoot) return;
+      publish("status.set", { text: stripTags(text) });
+    },
+    resolveStatusLine: (text) => {
+      if (pendingSwitchRoot) return;
+      publish("status.set", { text: stripTags(text || "ready") });
+    },
     logMessage: (_kind, text) => publish("status.set", { text: stripTags(text || "ready"), busy: false }),
   });
 
@@ -4747,8 +5214,8 @@ async function startDesktopUiHost(options = {}) {
     statusIntervalMs: 3000,
   });
 
-  const archivedRoots = new Set(desktopArchive.read().projects.map(({ root }) => root));
-  if (initialProjectRoot !== controllerRoot && !archivedRoots.has(initialProjectRoot) && fs.existsSync(initialProjectRoot)) {
+  const initialProjRow = initialProjectRoot !== controllerRoot ? getProjectByRoot(initialProjectRoot) : null;
+  if (initialProjectRoot !== controllerRoot && initialProjRow?.visibility !== "archived" && fs.existsSync(initialProjectRoot)) {
     await switchToProjectRoot(initialProjectRoot);
   } else {
     const [firstProject] = listUnarchivedProjects();
@@ -4772,7 +5239,15 @@ async function startDesktopUiHost(options = {}) {
     remoteBridge = createRemoteRelayBridge({
       remoteDir: options.remoteDir,
       deviceName: options.remoteDeviceName || "",
-      dispatchCommand: (env) => commandHandlerRef(env),
+      dispatchCommand: (env) => {
+        if (env.name === "settings.set" && Object.hasOwn(env.payload || {}, "image_provider")) {
+          return { ok: false, error: "Choose the image provider in the desktop app." };
+        }
+        if (env.name === "workspace.review" || (env.name === "settings.set" && hasReviewSettings(env.payload))) {
+          return { ok: false, error: "Open change reviews in the desktop app." };
+        }
+        return commandHandlerRef(env, { remote: true });
+      },
       buildInitialEnvelopes: buildInitialClientEnvelopes,
       nextSeq: () => host.nextSeq(),
       rtcPeerConnectionFactory: options.rtcPeerConnectionFactory || null,
@@ -4800,8 +5275,18 @@ async function startDesktopUiHost(options = {}) {
   }, 350);
   standalonePollTimer.unref?.();
   treePollTimer = setInterval(() => {
-    void refreshRecoverableForActiveProject().then(() => publishProjectsTree());
-  }, 6000);
+    // O(1) SQLite revision check (~0.05ms) detects cross-process changes from CLI/MCP/daemon
+    // without rescanning project folders or spawning `ps`.
+    syncPublishedInteraction();
+    try {
+      const rev = getTreeRevision();
+      if (rev !== lastPublishedTreeRevision) {
+        publishProjectsTree();
+      }
+    } catch {
+      // ignore transient sqlite busy errors
+    }
+  }, 1500);
   treePollTimer.unref?.();
 
   async function close() {
@@ -4818,6 +5303,7 @@ async function startDesktopUiHost(options = {}) {
     daemonConnection.markExit();
     daemonConnection.close();
     await host.close();
+    await desktopMcpManager?.disconnectAll();
   }
 
   return {

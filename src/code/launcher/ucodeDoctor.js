@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { loadConfig } = require("../../config");
 const {
   resolveNativeFallbackCommand,
@@ -34,7 +35,7 @@ function inspectUcodeSetup({
   const bootstrapFile = String(
     env.UFOO_UCODE_BOOTSTRAP_FILE
       || config.ucodeBootstrapFile
-      || path.join(root, ".ufoo", "agent", "ucode", "bootstrap.md")
+      || path.join(getWorkspacePaths(root).agentDir, "ucode", "bootstrap.md")
   ).trim();
   const build = inspectUcodeBuildSetup({
     projectRoot: root,

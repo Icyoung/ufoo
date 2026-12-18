@@ -4,6 +4,7 @@ const path = require("path");
 
 const { buildStatus } = require("../../../src/runtime/daemon/status");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { appendControllerInboxEntry, normalizeReportInput } = require("../../../src/coordination/report/store");
 
 describe("daemon status", () => {
@@ -11,8 +12,7 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: {} }, null, 2));
+      saveAgentsData(paths.agentsFile, { agents: {} });
       appendControllerInboxEntry(projectRoot, "ufoo-agent", normalizeReportInput({
         phase: "done",
         task_id: "brief-1",
@@ -45,8 +45,7 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: {} }, null, 2));
+      saveAgentsData(paths.agentsFile, { agents: {} });
 
       const queueDir = path.join(paths.busQueuesDir, "codex_abc");
       fs.mkdirSync(queueDir, { recursive: true });
@@ -64,10 +63,9 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: {} }, null, 2));
+      saveAgentsData(paths.agentsFile, { agents: {} });
 
-      const decisionsDir = path.join(projectRoot, ".ufoo", "context", "decisions");
+      const decisionsDir = paths.decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
       fs.writeFileSync(path.join(decisionsDir, "0001-a.md"), "---\nstatus: open\n---\n# A");
       fs.writeFileSync(path.join(decisionsDir, "0002-b.md"), "---\nstatus: resolved\n---\n# B");
@@ -83,8 +81,7 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: {} }, null, 2));
+      saveAgentsData(paths.agentsFile, { agents: {} });
 
       const status = buildStatus(projectRoot, {
         cronTasks: [{ id: "c1", mode: "interval", intervalMs: 5000, prompt: "check" }],
@@ -100,10 +97,9 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: { "codex:member": { status: "active", pid: process.pid } } }, null, 2));
+      saveAgentsData(paths.agentsFile, { agents: { "codex:member": { status: "active", pid: process.pid } } });
 
-      const groupsDir = path.join(projectRoot, ".ufoo", "groups");
+      const groupsDir = paths.groupsDir;
       fs.mkdirSync(groupsDir, { recursive: true });
       fs.writeFileSync(
         path.join(groupsDir, "test-group.json"),
@@ -131,11 +127,10 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents: {
+      saveAgentsData(paths.agentsFile, { agents: {
         "codex:closed": { status: "inactive", pid: process.pid },
         "codex:dead": { status: "active", pid: 2147483647, last_seen: new Date().toISOString() },
-      } }));
+      } });
       fs.mkdirSync(paths.groupsDir, { recursive: true });
       const file = path.join(paths.groupsDir, "build-lane.json");
       const runtime = { group_id: "build-lane", status: "active", members: [
@@ -158,16 +153,12 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(
-        paths.agentsFile,
-        JSON.stringify({
-          agents: {
-            "ufoo-agent": { status: "active", nickname: "ufoo-agent" },
-            "codex:abc": { status: "active", nickname: "builder" },
-          },
-        }, null, 2)
-      );
+      saveAgentsData(paths.agentsFile, {
+        agents: {
+          "ufoo-agent": { status: "active", nickname: "ufoo-agent" },
+          "codex:abc": { status: "active", nickname: "builder" },
+        },
+      });
 
       const status = buildStatus(projectRoot);
       // ufoo-agent should be filtered from active list
@@ -181,19 +172,15 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(
-        paths.agentsFile,
-        JSON.stringify({
-          agents: {
-            "claude-code:abc": {
-              status: "active",
-              nickname: "builder",
-              scoped_nickname: "neptune-builder",
-            },
+      saveAgentsData(paths.agentsFile, {
+        agents: {
+          "claude-code:abc": {
+            status: "active",
+            nickname: "builder",
+            scoped_nickname: "neptune-builder",
           },
-        }, null, 2)
-      );
+        },
+      });
 
       const status = buildStatus(projectRoot);
       expect(status.active_meta[0]).toEqual(expect.objectContaining({
@@ -212,30 +199,26 @@ describe("daemon status", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-status-"));
     try {
       const paths = getUfooPaths(projectRoot);
-      fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-      fs.writeFileSync(
-        paths.agentsFile,
-        JSON.stringify({
-          agents: {
-            "agy:8727f751": {
-              agent_type: "agy",
-              status: "active",
-              pid: process.pid,
-              nickname: "agy-1",
-              launch_mode: "internal",
-              model: "gemini-4-hydrogen-medium",
-              thinking_level: "medium",
-              permission_mode: "full_access",
-              worktree_root: "/tmp/wt-agy",
-              worktree_branch: "feat/agy",
-              group_id: "grp-1",
-              group_member_id: "lead",
-              group_template_alias: "dev-pair",
-              provider_session_id: "sess-123",
-            },
+      saveAgentsData(paths.agentsFile, {
+        agents: {
+          "agy:8727f751": {
+            agent_type: "agy",
+            status: "active",
+            pid: process.pid,
+            nickname: "agy-1",
+            launch_mode: "internal",
+            model: "gemini-4-hydrogen-medium",
+            thinking_level: "medium",
+            permission_mode: "full_access",
+            worktree_root: "/tmp/wt-agy",
+            worktree_branch: "feat/agy",
+            group_id: "grp-1",
+            group_member_id: "lead",
+            group_template_alias: "dev-pair",
+            provider_session_id: "sess-123",
           },
-        }, null, 2)
-      );
+        },
+      });
 
       const status = buildStatus(projectRoot);
       expect(status.active_meta[0]).toEqual(expect.objectContaining({

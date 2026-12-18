@@ -212,6 +212,20 @@ function createChatController({
     return commandExecutor;
   }
 
+  function resolveSessionAgentId(label) {
+    return resolveAgentId({
+      label,
+      activeAgents: session.agents,
+      labelMap: session.labelMap,
+      lookupNickname: (nickname) => {
+        for (const [id, meta] of session.metaMap) {
+          if (meta?.nickname === nickname || meta?.display_nickname === nickname) return id;
+        }
+        return null;
+      },
+    });
+  }
+
   function ensureSubmitHandler() {
     if (submitHandler) return submitHandler;
     const { createInputSubmitHandler } = require("./inputSubmitHandler");
@@ -238,23 +252,7 @@ function createChatController({
       state: submitState,
       requireKnownTarget: true,
       parseAtTarget,
-      resolveAgentId: (label) => resolveAgentId({
-        label,
-        activeAgents: session.agents,
-        labelMap: session.labelMap,
-        lookupNickname: (nickname) => {
-          for (const [id, meta] of session.metaMap.entries()) {
-            if (!meta) continue;
-            if (
-              meta.nickname === nickname
-              || meta.display_nickname === nickname
-            ) {
-              return id;
-            }
-          }
-          return null;
-        },
-      }),
+      resolveAgentId: resolveSessionAgentId,
       executeCommand: async (text) => ensureCommandExecutor().executeCommand(text),
       resolveSkill: (text) => require("../../code/skills/catalog").resolveSkillInvocation(
         text,
@@ -409,6 +407,7 @@ function createChatController({
     patchAgentActivity,
     setSend,
     submitInput,
+    resolveAgentId: resolveSessionAgentId,
     ensureCommandExecutor,
     buildPromptIpcRequest,
     buildDirectBusSendRequest,

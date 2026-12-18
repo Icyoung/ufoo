@@ -3,6 +3,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooHome } = require("../../storage/home");
+const { getWorkspacePaths, getProjectDeclarativeDir } = require("../../storage/paths");
 
 const TEMPLATE_SOURCE = {
   BUILTIN: "builtin",
@@ -22,11 +24,14 @@ function defaultBuiltinTemplatesDir() {
 }
 
 function defaultGlobalTemplatesDir() {
-  return path.join(os.homedir(), ".ufoo", "templates", "groups");
+  return path.join(getUfooHome(), "templates", "groups");
 }
 
 function defaultProjectTemplatesDir(projectRoot) {
-  return path.join(projectRoot, ".ufoo", "templates", "groups");
+  const declarativeDir = getProjectDeclarativeDir(projectRoot);
+  const repoTemplates = declarativeDir ? path.join(declarativeDir, "templates", "groups") : "";
+  if (repoTemplates && fs.existsSync(repoTemplates)) return repoTemplates;
+  return getWorkspacePaths(projectRoot).templatesDir;
 }
 
 function getTemplateDirs(projectRoot, options = {}) {

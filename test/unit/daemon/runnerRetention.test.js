@@ -6,6 +6,7 @@ const { spawn } = require("child_process");
 
 const { startDaemon } = require("../../../src/runtime/daemon");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function initializeProject() {
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/ufoo-runner-retain-"));
@@ -20,10 +21,10 @@ function initializeProject() {
   ]) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  saveAgentsData(paths.agentsFile, {
     created_at: new Date().toISOString(),
     agents: {},
-  }, null, 2));
+  });
   return root;
 }
 
@@ -75,7 +76,7 @@ describe("global daemon runner retention", () => {
       });
       await waitForSocket(first.socket_path);
       first.runtime.resource("processManager").register("codex:retained", child);
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({
+      saveAgentsData(paths.agentsFile, {
         created_at: new Date().toISOString(),
         agents: {
           "codex:retained": {
@@ -88,7 +89,7 @@ describe("global daemon runner retention", () => {
             pid: child.pid,
           },
         },
-      }, null, 2));
+      });
 
       first.cleanup("replace-global-daemon");
       first = null;

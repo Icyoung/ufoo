@@ -1,6 +1,8 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { writeActivityState } = require("../../../src/agents/activity/activityStateWriter");
 
 describe("activityStateWriter", () => {
@@ -9,15 +11,15 @@ describe("activityStateWriter", () => {
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-activity-state-writer-"));
-    agentsFile = path.join(root, "all-agents.json");
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    agentsFile = getUfooPaths(root).agentsFile;
+    saveAgentsData(agentsFile, {
       agents: {
         "codex:1": {
           activity_state: "ready",
           activity_since: "2026-03-07T00:00:00.000Z",
         },
       },
-    }, null, 2));
+    });
   });
 
   afterEach(() => {
@@ -25,7 +27,7 @@ describe("activityStateWriter", () => {
   });
 
   function readState() {
-    const parsed = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    const parsed = loadAgentsData(agentsFile);
     return parsed.agents["codex:1"];
   }
 

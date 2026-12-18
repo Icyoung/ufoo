@@ -44,6 +44,15 @@ function sleepSync(ms) {
 
 function runDaemonCli(argv) {
   const cmd = argv[1] || "start";
+  if (["-h", "--help", "help"].includes(cmd)) {
+    console.log([
+      "Usage: ufoo daemon <command>",
+      "  start | stop | restart | status",
+      "  topology project | hybrid | global",
+      "  service status | install | uninstall | restart [--dry-run] [--json]",
+    ].join("\n"));
+    return;
+  }
   if (cmd === "topology" || cmd === "--topology") {
     const requested = String(argv[2] || "").trim().toLowerCase();
     if (!["project", "hybrid", "global"].includes(requested)) {

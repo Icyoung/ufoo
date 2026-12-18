@@ -13,16 +13,17 @@ const REPORT_PHASES = {
 };
 
 function getReportPaths(projectRoot) {
-  const { agentDir } = getUfooPaths(projectRoot);
+  const { reportsDir, reportsFile, reportStateFile } = getUfooPaths(projectRoot);
   return {
-    reportsFile: path.join(agentDir, "reports.jsonl"),
-    stateFile: path.join(agentDir, "report-state.json"),
+    reportsDir,
+    reportsFile,
+    stateFile: reportStateFile,
   };
 }
 
 function ensureReportDir(projectRoot) {
-  const { agentDir } = getUfooPaths(projectRoot);
-  fs.mkdirSync(agentDir, { recursive: true });
+  const { reportsDir } = getUfooPaths(projectRoot);
+  fs.mkdirSync(reportsDir, { recursive: true });
 }
 
 function normalizePhase(value = "") {
@@ -209,8 +210,8 @@ function controllerToSafeName(controllerId = "") {
 }
 
 function getControllerInboxFile(projectRoot, controllerId = "ufoo-agent") {
-  const { agentDir } = getUfooPaths(projectRoot);
-  const inboxDir = path.join(agentDir, "private-inbox");
+  const { reportsDir } = getUfooPaths(projectRoot);
+  const inboxDir = path.join(reportsDir, "private-inbox");
   const safe = controllerToSafeName(controllerId);
   return path.join(inboxDir, `${safe}.jsonl`);
 }

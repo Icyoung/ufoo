@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const matter = require("gray-matter");
+const { getWorkspacePaths } = require("../../storage/paths");
 
 const VALID_DECISION_STATUSES = Object.freeze(["open", "resolved", "archived", "superseded"]);
 
@@ -11,7 +12,7 @@ const VALID_DECISION_STATUSES = Object.freeze(["open", "resolved", "archived", "
 class DecisionsManager {
   constructor(projectRoot) {
     this.projectRoot = projectRoot;
-    this.contextDir = path.join(projectRoot, ".ufoo", "context");
+    this.contextDir = getWorkspacePaths(projectRoot).contextDir;
     this.decisionsDir = DecisionsManager.resolveDecisionsDir(
       projectRoot,
       this.contextDir
@@ -26,7 +27,7 @@ class DecisionsManager {
     if (process.env.AI_CONTEXT_DECISIONS_DIR) {
       return process.env.AI_CONTEXT_DECISIONS_DIR;
     }
-    const ctx = contextDir || path.join(projectRoot, ".ufoo", "context");
+    const ctx = contextDir || getWorkspacePaths(projectRoot).contextDir;
     const lower = path.join(ctx, "decisions");
     const upper = path.join(ctx, "DECISIONS");
     if (fs.existsSync(lower)) return lower;

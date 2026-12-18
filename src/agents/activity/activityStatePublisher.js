@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { readJSON } = require("../../coordination/bus/utils");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { writeActivityState } = require("./activityStateWriter");
 
 /**
@@ -35,8 +35,8 @@ function createActivityStatePublisher(options = {}) {
 
   function readDiskActivity() {
     try {
-      if (!agentsFile || !fs.existsSync(agentsFile)) return null;
-      const data = readJSON(agentsFile, null);
+      if (!agentsFile) return null;
+      const data = loadAgentsData(agentsFile);
       const meta = data && data.agents && data.agents[subscriber];
       if (!meta || typeof meta !== "object") return null;
       return {

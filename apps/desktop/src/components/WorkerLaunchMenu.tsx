@@ -1,15 +1,27 @@
 import { t } from "../appearance";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Plus } from "@phosphor-icons/react";
 import { ufooBridge } from "../bridge/ufooClient";
 import { useWorkspace } from "../store/workspaceStore";
 import { WORKER_AGENTS } from "../workerAgents";
 import { BrandIcon } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 import { computeMenuPosition } from "./menuPosition";
 
 export function WorkerLaunchMenu({ root, compact = false }: { root: string; compact?: boolean }) {
-  const { notifyToast } = useWorkspace();
+  const { state, notifyToast } = useWorkspace();
+  const defaultWorker = state.settings.default_worker_agent || "codex";
+  const workerItems = useMemo(() => {
+    const catalogItems = state.engineCatalog
+      .filter((item) => item.available || item.kind !== "acp")
+      .map((item) => ({ id: item.agentType, label: item.label.replace(/\s*\(ACP\)$/i, "") }));
+    const base = catalogItems.length > 0 ? catalogItems : WORKER_AGENTS.map((item) => ({ id: item.id, label: item.label }));
+    if (defaultWorker && !base.some((item) => item.id === defaultWorker)) {
+      base.unshift({ id: defaultWorker, label: defaultWorker });
+    }
+    return [...base].sort((a, b) => (a.id === defaultWorker ? -1 : b.id === defaultWorker ? 1 : 0));
+  }, [state.engineCatalog, defaultWorker]);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -46,7 +58,7 @@ export function WorkerLaunchMenu({ root, compact = false }: { root: string; comp
     };
   }, [open]);
 
-  async function launch(agent: typeof WORKER_AGENTS[number]) {
+  async function launch(agent: { id: string; label: string }) {
     setOpen(false);
     setBusy(true);
     try {
@@ -68,10 +80,17 @@ export function WorkerLaunchMenu({ root, compact = false }: { root: string; comp
       <Plus size={compact ? 12 : 14} weight="bold" />
     </button>
     {open && createPortal(<div ref={menu} id={id} style={position} onClick={e => e.stopPropagation()}
-      className="fixed z-50 w-48 overflow-y-auto rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-xl">
-      {WORKER_AGENTS.map(agent => <button key={agent.id} type="button" onClick={() => void launch(agent)}
-        className="flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.09] focus-visible:bg-white/[0.09] cursor-pointer">
-        <BrandIcon brand={agent.id} size={15} /> {agent.label}
+      className="fixed z-50 w-52 overflow-y-auto rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-xl">
+      {workerItems.map(agent => <button key={agent.id} type="button" onClick={() => void launch(agent)}
+        className="flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.09] focus-visible:bg-white/[0.09] cursor-pointer">
+        <span className="flex items-center gap-2 min-w-0 truncate">
+          <BrandIcon brand={agent.id} size={15} /> <span className="truncate">{agent.label}</span>
+        </span>
+        {agent.id === defaultWorker && (
+          <span className={badgeClass({ tone: "accent", size: "xs" })}>
+            {t("Default")}
+          </span>
+        )}
       </button>)}
     </div>, document.body)}
   </>;

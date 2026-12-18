@@ -1,6 +1,6 @@
 "use strict";
 
-const { normalizeTopic, tokenizeForSearch } = require("./turnIndexStore");
+const { normalizeTopic, rankTurns } = require("./turnIndexStore");
 const { parseJsonObjectLenient } = require("./turnAnalyzer");
 
 const TEMPORAL_ANCHORS = [
@@ -14,14 +14,38 @@ const ERROR_CUES = [
 ];
 
 const CONTINUATION_SHORT_CUES = [
-  /^(继续|接着|好的|可以|行|嗯|改一下|再试|再测|然后|好)/,
-  /^(continue|proceed|go ahead|yes|ok|okay|sure|try again|next)\b/i,
+  /^(请)?(继续|接着|好的|可以|行|嗯|改一下|再试|再测|然后|好)(吧|做|执行|推进|处理|完成|下去|一下)?[。！!，,\s]*$/,
+  /^(please )?(continue|proceed|go ahead|yes|ok|okay|sure|try again|next)( please)?[.!,\s]*$/i,
 ];
 
 function extractQueryIdentifiers(query) {
   const paths = new Set((String(query || "").match(/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+/g) || []).map((s) => s.replace(/^\.\//, "").toLowerCase()));
   const ids = new Set((String(query || "").match(/\b(?:[a-z]+(?:[A-Z][a-zA-Z0-9]*)+|[a-zA-Z]+_[a-zA-Z0-9_]+|[A-Z]{2,}_[A-Z0-9_]+|[a-zA-Z0-9]+_[0-9a-zA-Z]{3,}|[a-zA-Z0-9-]+\.[a-zA-Z]{1,6})\b/g) || []).map((s) => s.toLowerCase()));
-  return { paths, ids };
+  const literals = new Set();
+  for (const match of String(query || "").matchAll(/`([^`\n]{2,160})`|"([^"\n]{2,160})"|“([^”\n]{2,160})”|「([^」\n]{2,160})」/g)) {
+    const term = (match[1] || match[2] || match[3] || match[4]).trim().toLowerCase();
+    if (term.length >= 2) literals.add(term);
+  }
+  return { paths, ids, literals };
+}
+
+function queryFocusTerms(query) {
+  const { paths, ids, literals } = extractQueryIdentifiers(query);
+  const terms = new Set([...literals, ...paths, ...ids].sort((a, b) => b.length - a.length));
+  // A continuation can refer to an unquoted phrase in the middle of a
+  // Chinese sentence. Keep only a bounded set of fragments for excerpts.
+  for (const run of String(query || "").match(/[\u4e00-\u9fff]{3,}/g) || []) {
+    for (let i = 0; i <= Math.max(0, run.length - 4) && terms.size < 24; i++) terms.add(run.slice(i, i + 4));
+    if (terms.size >= 24) break;
+  }
+  return [...terms].slice(0, 24);
+}
+
+function hasIdentifier(text, term) {
+  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + term.length)) {
+    if ((i === 0 || !/[a-z0-9_]/.test(text[i - 1])) && !/[a-z0-9_]/.test(text[i + term.length] || "")) return true;
+  }
+  return false;
 }
 
 function createTopicSelector({
@@ -54,8 +78,10 @@ function createTopicSelector({
     const isSystemWake = ["worker-report", "task-result", "system_wake", "wake", "cron", "schedule", "notification"]
       .includes(String(requestKind || "").toLowerCase());
 
-    // Tier 0: Bypass when small history, zero off-window turns, resume, or system wake.
-    if (!turns.length || offWindowTurns.length === 0 || turns.length <= recentBypassThreshold || isSystemWake || resume) {
+    // A short session can still have evicted turns (e.g. one very large tool result).
+    const small = turns.length <= recentBypassThreshold;
+    const continuation = CONTINUATION_SHORT_CUES.some(re => re.test(cleanedQuery));
+    if (!offWindowTurns.length || (small && (!cleanedQuery || continuation)) || isSystemWake || resume) {
       const selected = [];
       const seenSelected = new Set();
       if (offWindowTurns.length > 0) {
@@ -78,10 +104,11 @@ function createTopicSelector({
       };
     }
 
-    const { paths: queryPaths, ids: queryIds } = extractQueryIdentifiers(cleanedQuery);
+    const { paths: queryPaths, ids: queryIds, literals } = extractQueryIdentifiers(cleanedQuery);
+    const words = new Set(cleanedQuery.toLowerCase().match(/[a-z0-9_]+(?:[.:-][a-z0-9_]+)*/g) || []);
 
     // Tier 0 short continuation cue bypass (when no explicit new file/symbol anchor).
-    if (cleanedQuery.length <= 48 && !queryPaths.size && !queryIds.size && CONTINUATION_SHORT_CUES.some((re) => re.test(cleanedQuery))) {
+    if (continuation) {
       const sameTopicOffWindow = offWindowTurns.filter((t) => normalizeTopic(t.topic) === defaultActiveTopic);
       const picked = [];
       const seenPicked = new Set();
@@ -115,31 +142,12 @@ function createTopicSelector({
     const hasTemporalCue = TEMPORAL_ANCHORS.some((re) => re.test(cleanedQuery));
     const hasErrorCue = ERROR_CUES.some((re) => re.test(cleanedQuery));
 
-    let lexicalHits = [];
-    if (store && typeof store.search === "function") {
-      lexicalHits = store.search(cleanedQuery, {
-        limit: Math.max(maxSelectedTurns * 3, 12),
-        excludeTurnIds: [...inWindow],
-      });
-    } else if (cleanedQuery) {
-      // Pure in-memory fallback tokenizer scoring if store wasn't passed.
-      const qTerms = new Set(tokenizeForSearch(cleanedQuery).map((t) => t.term));
-      lexicalHits = offWindowTurns.map((turn) => {
-        const docText = [
-          turn.topic,
-          turn.rawUserText,
-          turn.userSummary,
-          turn.assistantSummary,
-          ...(turn.touchedFiles || []),
-          ...(turn.modifiedFiles || []),
-          ...(turn.keywords || []),
-        ].join(" ");
-        const dTerms = new Set(tokenizeForSearch(docText).map((t) => t.term));
-        let hits = 0;
-        for (const term of qTerms) if (dTerms.has(term)) hits += 1;
-        return { turn, score: hits, matchedTerms: [] };
-      }).filter((x) => x.score > 0);
-    }
+    // Rank the snapshot already partitioned by the window manager. Reopening
+    // the index here could mix in a concurrent or not-yet-eligible turn.
+    const limit = Math.max(maxSelectedTurns * 3, 12);
+    const lexicalHits = store?.search && !store.rankTurns
+      ? store.search(cleanedQuery, { limit, excludeTurnIds: [...inWindow] })
+      : rankTurns(offWindowTurns, cleanedQuery, { limit });
 
     const scoreById = new Map();
     for (const hit of lexicalHits) {
@@ -148,6 +156,8 @@ function createTopicSelector({
       }
     }
 
+    const exact = new Map();
+    const boost = (id, priority) => exact.set(id, Math.max(priority, exact.get(id) || 0));
     // Structural boosts across off-window turns.
     for (let i = 0; i < offWindowTurns.length; i += 1) {
       const turn = offWindowTurns[i];
@@ -157,19 +167,36 @@ function createTopicSelector({
         ...(turn.touchedFiles || []).map((f) => f.toLowerCase()),
       ]);
       const keywordSet = new Set((turn.keywords || []).map((k) => k.toLowerCase()));
-      const rawLower = `${turn.rawUserText || ""}\n${turn.assistantSummary || ""}`.toLowerCase();
+      const rawLower = [turn.rawUserText, turn.userSummary, turn.assistantSummary].join("\n").toLowerCase();
+      const id = turn.turnId.toLowerCase();
+      if (words.has(id) && (id.length >= 3 || cleanedQuery.toLowerCase() === id)) {
+        score += 20;
+        boost(turn.turnId, 3);
+      }
+      for (const literal of literals) {
+        if (rawLower.includes(literal) || keywordSet.has(literal)) {
+          score += 7;
+          boost(turn.turnId, 2);
+        }
+      }
 
       for (const qp of queryPaths) {
-        for (const tf of fileHaystack) {
-          if (tf === qp || tf.endsWith(`/${qp}`) || tf.includes(qp)) score += 5.0;
+        if (hasIdentifier(rawLower, qp) || [...fileHaystack].some(tf => tf === qp || tf.endsWith(`/${qp}`))) {
+          score += 8;
+          boost(turn.turnId, 2);
         }
       }
       for (const qid of queryIds) {
-        if (keywordSet.has(qid) || rawLower.includes(qid)) {
+        if (keywordSet.has(qid) || hasIdentifier(rawLower, qid)) {
           score += 4.5;
+          boost(turn.turnId, 1);
         } else {
           for (const tf of fileHaystack) {
-            if (tf.endsWith(`/${qid}`) || tf === qid) score += 4.0;
+            if (tf.endsWith(`/${qid}`) || tf === qid) {
+              score += 4.0;
+              boost(turn.turnId, 1);
+              break;
+            }
           }
         }
       }
@@ -189,7 +216,8 @@ function createTopicSelector({
     const ranked = offWindowTurns
       .map((turn) => ({ turn, score: scoreById.get(turn.turnId) || 0 }))
       .filter((entry) => entry.score > 0)
-      .sort((a, b) => (b.score - a.score) || ((b.turn.turnIndex || 0) - (a.turn.turnIndex || 0)));
+      .sort((a, b) => (exact.get(b.turn.turnId) || 0) - (exact.get(a.turn.turnId) || 0)
+        || (b.score - a.score) || ((b.turn.turnIndex || 0) - (a.turn.turnIndex || 0)));
 
     const topScore = ranked.length ? ranked[0].score : 0;
     const activeTopics = [];
@@ -208,15 +236,25 @@ function createTopicSelector({
     }
 
     // Determine whether Tier 1 is confident or ambiguous.
-    const hasExactAnchor = queryPaths.size > 0 || queryIds.size > 0 || hasTemporalCue || topScore >= 3.5;
+    const hasExactAnchor = exact.size > 0 || hasTemporalCue || topScore >= 3.5;
     const confidence = hasExactAnchor ? 0.9 : (topScore >= 1.5 ? 0.65 : 0.3);
 
     let mode = "tier1_local";
     let isNewTopic = activeTopics.length === 0;
     const selectedMap = new Map();
 
+    // Reserve room for the actual reference before adding founding summaries.
+    // Retain priority separately so the final projection can stay chronological.
+    for (const entry of ranked) {
+      if (selectedMap.size >= maxSelectedTurns) break;
+      if (exact.has(entry.turn.turnId) || (entry === ranked[0] && entry.score >= 1.2)) {
+        selectedMap.set(entry.turn.turnId, entry.turn);
+      }
+    }
+
     // Founding turn preservation for active topics & session start if off-window.
     for (const topic of activeTopics.slice(0, 2)) {
+      if (selectedMap.size >= maxSelectedTurns) break;
       const founding = offWindowTurns.find((t) => normalizeTopic(t.topic) === topic && t.turnKind !== "system_wake");
       if (founding && !selectedMap.has(founding.turnId)) {
         selectedMap.set(founding.turnId, founding);
@@ -237,6 +275,7 @@ function createTopicSelector({
 
     // Optional Tier 2 fast model selector when enabled and Tier 1 is ambiguous.
     const shouldInvokeTier2 = enableModelSelector
+      && !small
       && typeof runAuxModel === "function"
       && offWindowTurns.length >= 3
       && (forceTier2 || confidence < 0.7);
@@ -256,7 +295,7 @@ function createTopicSelector({
           userSummary: t.userSummary,
           modifiedFiles: (t.modifiedFiles || []).slice(0, 4),
         }));
-        const raw = await runAuxModel({
+        const model = runAuxModel({
           purpose: "topic_select",
           turnId,
           currentQuery: cleanedQuery,
@@ -264,6 +303,13 @@ function createTopicSelector({
           candidates: candidateTurns,
           signal: controller.signal,
         });
+        // A custom provider may ignore AbortSignal. Do not pin the user
+        // request behind a selector after the local deadline has elapsed.
+        const aborted = new Promise(resolve => {
+          if (controller.signal.aborted) resolve(null);
+          else controller.signal.addEventListener("abort", () => resolve(null), { once: true });
+        });
+        const raw = await Promise.race([model, aborted]);
         const parsed = typeof raw === "object" && raw !== null ? raw : parseJsonObjectLenient(raw);
         if (parsed) {
           mode = "tier2_model";
@@ -305,6 +351,8 @@ function createTopicSelector({
 
           if (tier2Turns.length) {
             selectedMap.clear();
+            const referenced = new Set(Array.isArray(parsed.referencedTurnIds) ? parsed.referencedTurnIds : []);
+            tier2Turns.sort((a, b) => Number(referenced.has(b.turnId)) - Number(referenced.has(a.turnId)));
             for (const turn of tier2Turns.slice(0, maxSelectedTurns)) {
               selectedMap.set(turn.turnId, turn);
             }
@@ -327,6 +375,7 @@ function createTopicSelector({
       isNewTopic,
       activeTopics: activeTopics.slice(0, 3),
       selectedTurns,
+      priorityTurnIds: [...selectedMap.keys()],
       confidence,
       latencyMs: Date.now() - startMs,
     };
@@ -337,4 +386,5 @@ function createTopicSelector({
 
 module.exports = {
   createTopicSelector,
+  queryFocusTerms,
 };

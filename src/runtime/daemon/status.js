@@ -2,6 +2,7 @@ const { buildProjectId } = require("../projects/projectId");
 const fs = require("fs");
 const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { isMetaActive } = require("../../coordination/bus/utils");
 const { resolveDisplayNickname } = require("./nicknameScope");
 const { readReportSummary, countControllerInboxEntries } = require("../../coordination/report/store");
@@ -10,7 +11,7 @@ const { reconcileGroupStatus } = require("./groupStatus");
 function readBus(projectRoot) {
   const busPath = getUfooPaths(projectRoot).agentsFile;
   try {
-    return JSON.parse(fs.readFileSync(busPath, "utf8"));
+    return loadAgentsData(busPath);
   } catch {
     return null;
   }

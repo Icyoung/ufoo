@@ -12,6 +12,7 @@ const { runNativeAgentTask } = require("../../../src/code/nativeRunner");
 const { createAgentHost } = require("../../../src/runtime/daemon/agentHost");
 const { readAgentPerformance } = require("../../../src/coordination/history/agentTrace");
 const { getNativeTransport } = require("../../../src/agents/providers/nativeTransport");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 const model = "gpt-6.2-sol";
 const auxModel = "gpt-6-luna";
@@ -88,7 +89,109 @@ describe("prompt caching across both native entry points", () => {
     expect(onContextUsage).toHaveBeenCalledWith(expect.objectContaining({ limitTokens: expected }));
   });
 
+  test("a managed worker keeps its assignment and tools across a question, then releases them", async () => {
+    const { createInternalCodingThread } = require("../../../src/code/internalThread");
+    const calls = [];
+    global.fetch = jest.fn(async (_url, { body }) => {
+      const request = JSON.parse(body);
+      calls.push(request);
+      if (calls.length > 1) return responsesResult(request, "done");
+      return new Response(JSON.stringify({ object: "response", status: "completed", model, output: [
+        { type: "function_call", call_id: "question", name: "ask_user",
+          arguments: JSON.stringify({ kind: "choice", prompt: "Which module?", options: ["parser", "lexer"] }) },
+      ] }), { headers: { "content-type": "application/json" } });
+    });
+    const assignment = { taskId: "job", binding: { missionId: "m1", stepId: "s1" } };
+    const worker = { runtimeContext: { requestKind: "worker-task", taskId: "job", taskRunId: "run-job" }, workerAssignment: assignment };
+    const thread = createInternalCodingThread({ workspaceRoot: root, modelProvider: "codex", model });
+    const run = async (prompt, options) => {
+      for await (const event of thread.runStreamed(prompt, options)) expect(event).toBeDefined();
+    };
+    try {
+      await run("Inspect one module.", worker);
+      expect(thread.pendingAssignment).toEqual(assignment);
+      await run("parser", worker);
+      expect(thread.pendingAssignment).toBeNull();
+      await run("New independent request.");
+    } finally {
+      await thread.close();
+    }
+    const requests = calls.filter(req => req.tools?.length);
+    expect(requests).toHaveLength(3);
+    for (const req of requests.slice(0, 2)) {
+      const tools = req.tools.map(tool => tool.name);
+      expect(req.instructions).toContain("ufoo delegated assignment");
+      expect(tools).toEqual(expect.arrayContaining(["ask_user", "recall_turn", "bash", "edit"]));
+      expect(tools).not.toContain("task_run");
+      expect(tools).not.toContain("plan_graph");
+    }
+    expect(requests[2].instructions).not.toContain("ufoo delegated assignment");
+    expect(requests[2].tools.map(t => t.name)).toEqual(expect.arrayContaining(["plan_graph", "task_run"]));
+  });
+
+  test("empty native sessions skip shell checks and pick up a new legacy decision", async () => {
+    delete process.env.AI_CONTEXT_DECISIONS_DIR;
+    const { buildSessionStablePrefix } = require("../../../src/code/context/promptLayers");
+    const prefix = () => buildSessionStablePrefix({ workspaceRoot: root, provider: "codex", model });
+    expect(prefix()).not.toContain("ufoo ctx decisions -l");
+    const dir = path.join(getUfooPaths(root).contextDir, "DECISIONS");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "001.md"), "# Decision");
+    expect(prefix()).toContain("ufoo ctx decisions -l");
+  });
+
   describe.each(["main", "ucode"])("%s", entry => {
+    test.each(["sliding", "stable-prefix"])("observes a real off-window transcript page only once after the model receives it (%s)", async cacheStrategy => {
+      process.env.OPENAI_API_KEY = "test-api-key";
+      const { createTurnIndexStore } = require("../../../src/agents/runtime/context/turnIndexStore");
+      const { runNaturalLanguageTask } = require("../../../src/code/agent");
+      const contextPolicy = { rawTurnCount: 2, hardMaxTurns: 2, minKeepTurns: 1, cacheStrategy, maxInputTokens: 30000 };
+      const state = { workspaceRoot: root, provider: "codex", model, contextPolicy, sessionId, nlMessages: [] };
+      const run = entry === "main" ? entryPoint(entry, contextPolicy) : async prompt => {
+        const result = await runNaturalLanguageTask(prompt, state, { forceDirect: true });
+        expect(result.ok).toBe(true);
+      };
+      const marker = "the ledger closes at garden gate forty two";
+      const calls = [];
+      const steps = [];
+      global.fetch = jest.fn(async (_url, { body }) => {
+        const request = JSON.parse(body);
+        calls.push(request);
+        const args = steps.shift();
+        const filler = cacheStrategy === "stable-prefix" && calls.length <= 8 ? " more".repeat(2400) : "ok";
+        if (!args) return responsesResult(request, calls.length === 1 ? "ordinary words ".repeat(360) + marker + " the rest".repeat(50) : filler);
+        return new Response(JSON.stringify({ object: "response", status: "completed",
+          output: [{ type: "function_call", name: "recall_turn", call_id: "read-" + calls.length, arguments: JSON.stringify(args) }] }),
+        { headers: { "content-type": "application/json" } });
+      });
+      await run("Remember the Rivermill table.", "first");
+      for (let i = 0; i < 7; i++) await run(`Look at change ${i} for search.`, "other-" + i);
+      const store = createTurnIndexStore({ workspaceRoot: root, namespace: entry, sessionId });
+      const turnId = store.listTurns()[0].turnId;
+      steps.push({ mode: "search", query: "Rivermill" }, { mode: "detail", query: "the ledger closes",
+        ...(cacheStrategy === "stable-prefix" && { turn_id: turnId }) },
+        { mode: "search", query: "wwvvzzzqqq" });
+      await run("Recall the Rivermill table exactly.", "last");
+      expect(calls).toHaveLength(12);
+      expect(JSON.stringify(calls[8].input)).not.toContain(marker);
+      expect(JSON.stringify(calls[9].input)).not.toContain(marker);
+      expect(JSON.stringify(calls[10].input)).toContain(marker);
+      const report = readAgentPerformance(root).harness;
+      const engine = entry === "main" ? "ufoo" : "ucode";
+      expect(report[engine]).toMatchObject({ tasks: 9, execution: { completed: 9 },
+        history: { withRawRead: 1, withOutsideRead: 1, completedAfterOutsideRead: 1,
+          observedInputs: 12, searches: 2, searchHits: 1, emptySearches: 1, details: 1,
+          literalLookups: 1, literalDelivered: 1, rawPages: 1, rawDelivered: 1, outsideDelivered: 1, errors: 0, unconfirmed: 0 } });
+      const latest = report.recent[0].history;
+      if (cacheStrategy === "stable-prefix") expect(report[engine].history.budgetShrinks).toBeGreaterThan(0);
+      expect(report[engine].history.overflowRetries).toBe(0);
+      expect(latest.included).toBeGreaterThan(0);
+      expect(latest.included).toBeLessThanOrEqual(latest.candidates);
+      expect(latest.reads[1]).toMatchObject({ mode: "detail", turnId, page: 2, lookup: "matched", delivery: "intact",
+        source: entry === "main" ? "runtime" : "journal", location: "outside" });
+      expect(JSON.stringify(report)).not.toMatch(/the ledger closes|Rivermill|wwvvzzz/);
+    });
+
     test("unconfigured auxiliary model makes only foreground requests", async () => {
       process.env.OPENAI_API_KEY = "test-api-key";
       const models = [];

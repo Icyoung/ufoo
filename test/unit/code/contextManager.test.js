@@ -50,6 +50,7 @@ const {
   loadSessionSnapshot,
 } = require("../../../src/code/sessionStore");
 const { runArtifactReadTool } = require("../../../src/code/tools/artifactRead");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 describe("ucode context manager", () => {
   let workspaceRoot = "";
 
@@ -778,7 +779,7 @@ describe("ucode context manager", () => {
       raw: { ok: true, content: "x" },
     });
     appendCommitLog(workspaceRoot, "sess-del", { at: new Date().toISOString(), commit: { factsAdd: ["x"] } });
-    const commitPath = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "commits", "sess-del.jsonl");
+    const commitPath = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "commits", "sess-del.jsonl");
     expect(fs.existsSync(commitPath)).toBe(true);
     const deleted = deleteSessionData(workspaceRoot, "sess-del");
     expect(deleted.ok).toBe(true);

@@ -501,6 +501,25 @@ function commitConversationOutput(state, workspaceRoot, turnId, update = {}) {
   if (saved?.ok === false) throw Object.assign(new Error(`failed to persist session progress: ${saved.error}`), { code: "conversation_persistence_failed" });
 }
 
+// Close the deferred call when a Mission invalidates the assignment. Persist
+// cancellation without answering the question or invoking the model.
+function dismissWorkerQuestion(state, executionId) {
+  const pending = state.executionState?.pendingUserInteraction;
+  if (!executionId || pending?.workerAssignment?.executionId !== executionId) return false;
+  const turnItems = [];
+  if (pending.resume?.call) {
+    const { appendAnswerToolResult } = require("./nativeRunner");
+    const result = appendAnswerToolResult(turnItems, pending.resume, {
+      cancelled: true, reason: "Assignment is no longer current. No user answer was supplied.",
+    });
+    if (!result.ok) throw new Error(result.error);
+  }
+  commitConversationOutput(state, state.workspaceRoot, "cancel-" + executionId, {
+    turnItems, executionState: { ...state.executionState, pendingUserInteraction: null },
+  });
+  return true;
+}
+
 async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
   const taskText = String(task || "").trim();
   if (!taskText) {
@@ -536,7 +555,10 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
   // Structural / explicit upgrade to decomposed runner (not keyword "fix").
   const { shouldUpgradeToDecomposition } = require("./taskRoute");
   const routeDecision = shouldUpgradeToDecomposition(taskText, {
-    disableDecomposition: options.disableDecomposition,
+    // The controller already decomposed this work. Handoff bullets, checks
+    // and bootstrap procedures are not additional coding objectives.
+    disableDecomposition: options.disableDecomposition
+      || (options.runtimeContext?.requestKind === "worker-task" && options.forceDecomposition !== true),
     forceDecomposition: options.forceDecomposition,
     forceDirect: options.forceDirect,
     failureCount: options.failureCount,
@@ -603,6 +625,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
     turnDynamic: skillBodyBlocks.join("\n\n"),
     latestUserMessage: effectiveTaskPrompt,
     requestKind: options.runtimeContext?.requestKind,
+    managedStep: options.runtimeContext?.managedStep,
   });
   const systemContext = assembled.systemPrompt;
   state.summary = assembled.summary || state.summary;
@@ -694,6 +717,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
       contextPolicy: state.contextPolicy || {},
       logicalTurnId: turnId,
       runtimeContext: options.runtimeContext || {},
+      stepInput: options.stepInput,
       onRuntimeEvent: options.onRuntimeEvent,
       onToolEvent: (event) => {
         toolEventsThisAttempt += 1;
@@ -704,6 +728,8 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
     });
   };
 
+  let decomposedAssignment;
+  let groupStatus = "failed";
   try {
     let cliRes;
 
@@ -734,6 +760,10 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
 
     // Use decomposed runner for bug fix tasks
     if (useDecomposition) {
+      const parent = options.runtimeContext || {};
+      const runId = parent.taskRunId || turnId;
+      decomposedAssignment = { ...parent, taskRunId: runId, taskId: parent.taskId || runId,
+        requestKind: parent.requestKind || "user" };
       const decomposedResult = await runDecomposedTask({
         task: effectiveTaskPrompt,
         timeoutMs,
@@ -751,7 +781,8 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
         sessionId: String(state.sessionId || ""),
         state,
         systemBlocks: assembled.systemBlocks || null,
-        runtimeContext: options.runtimeContext || {},
+        runtimeContext: decomposedAssignment,
+        stepInput: options.stepInput,
         onRuntimeEvent: options.onRuntimeEvent,
         onConversationUpdate: (update) => commitConversationOutput(state, workspaceRoot, turnId, update),
         onStreamDelta: onStream,
@@ -848,6 +879,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
     }
     if (!cliRes || cliRes.ok === false) {
       const errMsg = String((cliRes && cliRes.error) || "");
+      if (isCliCancelledError(errMsg)) groupStatus = "cancelled";
       if (isCliCancelledError(errMsg) && state.executionState) {
         clearUserPrompts(state.executionState);
       }
@@ -887,6 +919,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
       applyContextMeter(cliRes.contextMeter);
     }
     if ((cliRes && cliRes.waitingUserInteraction) || hasPendingUserInteraction(state.executionState)) {
+      groupStatus = "waiting_user";
       state.pendingLogicalTurnId = String((cliRes && cliRes.logicalTurnId) || turnId).trim();
       state.pendingTurnHistoryOffset = Number.isInteger(cliRes && cliRes.historyOffset)
         ? cliRes.historyOffset
@@ -911,6 +944,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
     }
     state.pendingLogicalTurnId = "";
     state.pendingTurnHistoryOffset = null;
+    groupStatus = "completed";
     return {
       ok: true,
       summary: resolvedSummary,
@@ -936,6 +970,22 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
       streamed,
       streamLastChar,
     };
+  } finally {
+    // A successful segment can still be followed by a failed output commit.
+    // Only the coordinator knows the outcome of the enclosing execution.
+    if (decomposedAssignment) {
+      try {
+        const { createRuntimeStore } = require("../agents/runtime/context/runtimeStore");
+        const { normalizeTraceContext } = require("../agents/runtime/protocol/traceContext");
+        const { redactSecrets } = require("../runtime/privacy/redactor");
+        const journal = createRuntimeStore({ workspaceRoot, namespace: "ucode", sessionId: state.sessionId, redact: redactSecrets });
+        if (fs.existsSync(journal.journal)) journal.append({
+          type: "harness.settled", sessionId: state.sessionId, ...normalizeTraceContext(decomposedAssignment),
+          agentId: process.env.UFOO_SUBSCRIBER_ID || "ucode",
+          status: options.signal?.aborted ? "cancelled" : groupStatus,
+        });
+      } catch { /* an observation failure cannot change the task result */ }
+    }
   }
 }
 
@@ -1220,6 +1270,8 @@ async function resumeAfterUserInteraction(answerText = "", state = {}, options =
     workspaceRoot,
     provider: state.provider,
     model: state.model,
+    requestKind: options.runtimeContext?.requestKind,
+    managedStep: options.runtimeContext?.managedStep,
   });
   const systemContext = assembled.systemPrompt || "";
 
@@ -1260,6 +1312,7 @@ async function resumeAfterUserInteraction(answerText = "", state = {}, options =
     logicalTurnId,
     historyOffset: Number.isInteger(state.pendingTurnHistoryOffset) ? state.pendingTurnHistoryOffset : null,
     runtimeContext: options.runtimeContext || {},
+    stepInput: options.stepInput,
     onRuntimeEvent: options.onRuntimeEvent,
     onConversationUpdate: (update) => commitConversationOutput(state, workspaceRoot, turnId, update),
     onThinkingDelta: typeof options.onThinkingDelta === "function" ? options.onThinkingDelta : null,
@@ -1356,6 +1409,7 @@ module.exports = {
   runSingleCommand,
   runNaturalLanguageTask,
   resumeAfterUserInteraction,
+  dismissWorkerQuestion,
   submitUserInteractionAnswer: (...args) => require("./protocol/suspension").submitUserInteractionAnswer(...args),
   formatNlResult,
   normalizeToolLogEvent,

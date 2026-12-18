@@ -9,6 +9,10 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_INLINE_VISION_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
+function previewRevision(stat) {
+  return [stat.ino, stat.size, stat.mtimeMs].join("-");
+}
+
 const IMAGE_EXT_TO_MIME = Object.freeze({
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -383,6 +387,12 @@ function buildUserMessageContent(promptText = "", visionPayloads = [], style = "
   return blocks.length > 0 ? blocks : text;
 }
 
+function buildStepInputContent(text, attachments, workspaceRoot) {
+  const ctx = loadAttachmentModelContext(attachments || [], workspaceRoot);
+  const prompt = [formatAttachmentPromptSummary(text, ctx.attachments), ctx.promptAppendix].filter(Boolean).join("\n\n");
+  return buildUserMessageContent(prompt, ctx.visionPayloads);
+}
+
 function formatAttachmentPromptSummary(text = "", rawAttachments = []) {
   const cleanText = String(text || "").trim();
   const list = normalizeAttachmentList(rawAttachments);
@@ -395,6 +405,7 @@ function formatAttachmentPromptSummary(text = "", rawAttachments = []) {
 }
 
 module.exports = {
+  previewRevision,
   MAX_IMAGE_BYTES,
   MAX_INLINE_VISION_BYTES,
   MAX_FILE_BYTES,
@@ -404,5 +415,6 @@ module.exports = {
   normalizeAttachmentList,
   loadAttachmentModelContext,
   buildUserMessageContent,
+  buildStepInputContent,
   formatAttachmentPromptSummary,
 };

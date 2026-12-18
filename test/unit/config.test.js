@@ -1,6 +1,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getWorkspacePaths } = require("../../src/storage/paths");
 const {
   saveConfig,
   loadConfig,
@@ -21,7 +22,7 @@ const {
 describe("config save/load", () => {
   test("removed router fields are neither read nor persisted", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-main-"));
-    const file = path.join(root, ".ufoo", "config.json");
+    const file = getWorkspacePaths(root).configFile;
     const removed = { controllerMode: "shadow", routerProvider: "claude", routerModel: "obsolete", routerTimeoutMs: 10, routerConfidenceThreshold: 0.8 };
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -37,7 +38,8 @@ describe("config save/load", () => {
   });
   test.each(["ucode", "daemon"])("saving global %s settings drops router fields and preserves other settings", (kind) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-main-global-"));
-    const homedirSpy = jest.spyOn(os, "homedir").mockReturnValue(home);
+    const prevUfooHome = process.env.UFOO_HOME;
+    process.env.UFOO_HOME = path.join(home, ".ufoo");
     const file = path.join(home, ".ufoo", "config.json");
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -61,13 +63,14 @@ describe("config save/load", () => {
         ucodeApiKey: "isolated-config-key",
       });
     } finally {
-      homedirSpy.mockRestore();
+      if (prevUfooHome === undefined) delete process.env.UFOO_HOME;
+      else process.env.UFOO_HOME = prevUfooHome;
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
   test("partial saves preserve unreadable configuration for repair", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-broken-"));
-    const file = path.join(root, ".ufoo", "config.json");
+    const file = getWorkspacePaths(root).configFile;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, "{broken");
@@ -84,7 +87,7 @@ describe("config save/load", () => {
       saveConfig(root, { autoResume: true });
       saveConfig(root, { launchMode: "terminal" });
       expect(loadConfig(root).autoResume).toBe(true);
-      expect(fs.statSync(path.join(root, ".ufoo", "config.json")).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(getWorkspacePaths(root).configFile).mode & 0o777).toBe(0o600);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
   test("daemon topology defaults to global and accepts staged rollback modes", () => {
@@ -106,7 +109,8 @@ describe("config save/load", () => {
   test("partial project saves do not pin the machine-wide daemon topology", () => {
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-global-topology-"));
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-project-topology-"));
-    const homedirSpy = jest.spyOn(os, "homedir").mockReturnValue(fakeHome);
+    const prevUfooHome = process.env.UFOO_HOME;
+    process.env.UFOO_HOME = path.join(fakeHome, ".ufoo");
 
     try {
       expect(saveGlobalDaemonConfig({ daemonTopology: "hybrid" })).toEqual({
@@ -116,7 +120,7 @@ describe("config save/load", () => {
 
       saveConfig(projectRoot, { launchMode: "internal" });
       const rawProjectConfig = JSON.parse(
-        fs.readFileSync(path.join(projectRoot, ".ufoo", "config.json"), "utf8")
+        fs.readFileSync(getWorkspacePaths(projectRoot).configFile, "utf8")
       );
       expect(rawProjectConfig).not.toHaveProperty("daemonTopology");
       expect(loadConfig(projectRoot).daemonTopology).toBe("hybrid");
@@ -124,7 +128,8 @@ describe("config save/load", () => {
       saveConfig(projectRoot, { daemonTopology: "global" });
       expect(loadConfig(projectRoot).daemonTopology).toBe("global");
     } finally {
-      homedirSpy.mockRestore();
+      if (prevUfooHome === undefined) delete process.env.UFOO_HOME;
+      else process.env.UFOO_HOME = prevUfooHome;
       fs.rmSync(fakeHome, { recursive: true, force: true });
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
@@ -254,8 +259,8 @@ describe("config save/load", () => {
 
   test("removed internal mode settings are neither read nor persisted", () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-codex-thread-"));
-    fs.mkdirSync(path.join(projectRoot, ".ufoo"), { recursive: true });
-    const file = path.join(projectRoot, ".ufoo/config.json");
+    const file = getWorkspacePaths(projectRoot).configFile;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ codexInternalThreadMode: "legacy", agentProvider: "codex-cli" }));
     expect(loadConfig(projectRoot)).not.toHaveProperty("codexInternalThreadMode");
     saveConfig(projectRoot, { codexInternalThreadMode: "legacy" });

@@ -1,6 +1,7 @@
 "use strict";
 
 const INTERNAL_AGENT_TYPES = Object.freeze(["codex", "claude", "ucode", "agy"]);
+const INTERNAL_WORKER_AGENT_PATTERN = "^(?:codex|claude|ucode|agy|acp:[a-z0-9._-]+)$";
 
 function isAcpAgentType(value = "") {
   const type = String(value || "").trim().toLowerCase();
@@ -43,6 +44,7 @@ function isInternalDashboardEvent(data = {}, getMeta = () => null) {
 
 module.exports = {
   INTERNAL_AGENT_TYPES,
+  INTERNAL_WORKER_AGENT_PATTERN,
   isAcpAgentType,
   extractAcpAgentId,
   normalizeInternalAgentType,

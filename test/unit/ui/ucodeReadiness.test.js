@@ -17,6 +17,8 @@ jest.mock("../../../src/code/modelCommand", () => ({
 
 const { spawn } = require("child_process");
 const { BusStore } = require("../../../src/coordination/bus/store");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { runUcodeCoreAgent } = require("../../../src/code/repl");
 const { isLauncherReady, setLauncherReady } = require("../../../src/agents/launch/launcherReadiness");
 const { createEnvelope, encodeMessage } = require("../../../src/runtime/contracts/uiProtocol");
@@ -49,12 +51,11 @@ test("native ucode becomes ready only after its Rust UI client authenticates, in
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ucode-ui-ready-"));
   new BusStore(root).init();
   const subscriber = "ucode:ui-ready";
-  const queue = path.join(root, ".ufoo", "bus", "queues", subscriber.replace(/:/g, "_"));
+  const paths = getUfooPaths(root);
+  const queue = path.join(paths.busQueuesDir, subscriber.replace(/:/g, "_"));
   fs.mkdirSync(queue, { recursive: true });
   fs.writeFileSync(path.join(queue, "pending.jsonl"), "");
-  const file = path.join(root, ".ufoo", "agent", "all-agents.json");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ agents: { [subscriber]: { status: "active", launcher_ready: false } } }));
+  saveAgentsData(paths.agentsFile, { agents: { [subscriber]: { status: "active", launcher_ready: false } } });
   const env = { ...process.env };
   process.env.UFOO_SUBSCRIBER_ID = subscriber;
   delete process.env.UFOO_UCODE_NO_TUI;

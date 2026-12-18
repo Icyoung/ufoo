@@ -8,6 +8,7 @@ const { createUcodeWakeHost } = require("../../../src/code/runtime/backgroundWak
 const { createCodingCapability } = require("../../../src/agents/capabilities/coding");
 const { createBackgroundHookSource } = require("../../../src/agents/capabilities/coding/backgroundHooks");
 const { runBashToolAsync } = require("../../../src/code/tools/bash");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check) { for (let n = 0; n < 100; n++) { if (await check()) return; await sleep(30); } throw new Error("condition did not arrive"); }
@@ -68,7 +69,7 @@ describe("background command wake integration", () => {
     expect(deliver).not.toHaveBeenCalled();
   });
   test("log scanner handles bounded chunks, split UTF8 and matches after process exit", async () => {
-    const base = path.join(root, ".ufoo", "agent", "bg", "bg_log"); fs.mkdirSync(path.dirname(base), { recursive: true });
+    const base = path.join(getUfooPaths(root).bgDir, "bg_log"); fs.mkdirSync(path.dirname(base), { recursive: true });
     fs.writeFileSync(`${base}.json`, JSON.stringify({ status: "exited", exitCode: 0 }));
     fs.writeFileSync(`${base}.log`, Buffer.concat([Buffer.alloc(65535, 120), Buffer.from("准备完成")]));
     const sub = { spec: { backgroundId: "bg_log", onExit: true, conditions: [{ type: "log_contains", text: "准备完成" }] }, cursor: {} };
@@ -84,7 +85,7 @@ describe("background command wake integration", () => {
     let output = ""; child.stdout.on("data", chunk => { output += chunk; });
     await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
     const id = output.trim(); expect(id).toMatch(/^bg_/); processes.push(id);
-    const recordPath = path.join(root, ".ufoo", "agent", "bg", `${id}.json`);
+    const recordPath = path.join(getUfooPaths(root).bgDir, `${id}.json`);
     await until(() => JSON.parse(fs.readFileSync(recordPath)).status === "exited");
     expect(JSON.parse(fs.readFileSync(recordPath)).exitCode).toBe(9);
   });

@@ -5,11 +5,13 @@ const os = require("os");
 const path = require("path");
 const { createRuntimeStore, composeCapabilities } = require("../../../src/agents/runtime");
 const { createAgentManagementService } = require("../../../src/agents/capabilities/agentManagement/service");
+const { presentCoordinationResult } = require("../../../src/agents/capabilities/agentManagement/summary");
 const { createAgentManagementCapability } = require("../../../src/agents/capabilities/agentManagement");
 const { createTaskReportsCapability } = require("../../../src/agents/capabilities/taskReports");
 const { routeAgentHandler } = require("../../../src/tools/handlers/routeAgent");
 const { getToolDefinition, assertToolAllowedForCallerTier } = require("../../../src/tools");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("agent management and report capabilities", () => {
   let root;
@@ -57,6 +59,17 @@ describe("agent management and report capabilities", () => {
     await service({ launch, dispatch }).delegate(args);
     expect(launch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+  test.each([true, false])("an explicit target gets only its own reporting protocol (internal=%s)", async internal => {
+    const dispatch = jest.fn().mockResolvedValue({ ok: true, seq: 42 });
+    const manager = service({ dispatch, resolveTarget: () => "codex:worker",
+      isManagedWorker: id => id === "codex:worker" && internal });
+    const result = await manager.delegate({ ...args, target: "parser" });
+    expect(result.ok).toBe(true);
+    const { message } = dispatch.mock.calls[0][0];
+    expect(message.includes("The internal runner sends")).toBe(internal);
+    expect(message.includes("ufoo report --task")).toBe(!internal);
+    expect(message).toContain(result.task.taskId);
   });
   test("a failed dispatch retry never launches another worker or blindly replays delivery", async () => {
     const launch = jest.fn().mockResolvedValue({ ok: true, agent_id: "codex:worker" });
@@ -134,16 +147,15 @@ describe("agent management and report capabilities", () => {
   });
   test("routing is a read-only project preview that respects explicit references", () => {
     const file = getUfooPaths(root).agentsFile;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ agents: {
+    saveAgentsData(file, { agents: {
       "codex:a": { agent_type: "codex", nickname: "parser", role: "parser coding", status: "active", activity_state: "working" },
       "claude:b": { agent_type: "claude-code", nickname: "reviewer", role: "review", status: "active", activity_state: "idle" },
       "codex:dead": { agent_type: "codex", nickname: "dead", status: "inactive" },
-    } }));
-    const before = fs.readFileSync(file, "utf8");
+    } });
+    const before = loadAgentsData(file);
     expect(routeAgentHandler({ projectRoot: root }, { request: "fix parser" }).target).toBe("codex:a");
     expect(routeAgentHandler({ projectRoot: root }, { request: "fix parser", context_hint: "reviewer" }).target).toBe("claude:b");
-    expect(fs.readFileSync(file, "utf8")).toBe(before);
+    expect(loadAgentsData(file)).toEqual(before);
   });
   test("group retries reuse a receipt while another request may use the same command label", async () => {
     const manager = service();
@@ -165,4 +177,61 @@ describe("agent management and report capabilities", () => {
     expect(management.snapshot().tasks).toEqual({});
   });
 
+  test("delegate_task uses configured default worker engine when agent is omitted and supports acp:<id>", async () => {
+    const launch = jest.fn()
+      .mockResolvedValueOnce({ ok: true, agent_id: "claude-code:w1" })
+      .mockResolvedValueOnce({ ok: true, agent_id: "acp-cursor:w2" });
+    const dispatch = jest.fn().mockResolvedValue({ ok: true, seq: 7 });
+    let configuredDefault = "claude";
+    const management = service({
+      launch,
+      dispatch,
+      resolveDefaultAgent: () => configuredDefault,
+    });
+
+    const first = await management.delegate({
+      command_id: "delegate-default-claude",
+      objective: "implement feature",
+    });
+    expect(first.ok).toBe(true);
+    expect(launch).toHaveBeenNthCalledWith(1, expect.objectContaining({ agent: "claude", count: 1 }));
+
+    configuredDefault = "acp:cursor";
+    const second = await management.delegate({
+      command_id: "delegate-default-acp",
+      objective: "review diff",
+    });
+    expect(second.ok).toBe(true);
+    expect(launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ agent: "acp-cursor", count: 1 }));
+  });
+
+});
+
+describe("main agent coordination summaries", () => {
+  test("lists only actionable assignment information and preserves task-specific evidence and the receipt", () => {
+    const task = { taskId: "a", workerId: "w", title: "API", status: "reported", missionId: "m", stepId: "api",
+      missionAttempt: 2, missionGeneration: 1, commandIds: ["private-command"], handoff: { write_scope: ["api.cjs"] },
+      acceptanceCriteria: ["Check amount"], requireEvidence: true,
+      report: { phase: "done", summary: "x".repeat(830), evidence: ["check-42"], ts: "now" } };
+    const receipt = { ok: true, name: "read_task_reports", result: { tasks: [task] } };
+    const short = presentCoordinationResult(receipt, {});
+    expect(short.result.tasks[0]).toMatchObject({ taskId: "a", status: "reported", workerId: "w", missionId: "m",
+      missionAttempt: 2, missionGeneration: 1, stepId: "api", write_scope: ["api.cjs"], requireEvidence: true,
+      acceptanceCriteria: ["Check amount"], report: { summary: "x".repeat(600), ts: "now" } });
+    expect(short.result.tasks[0]).not.toHaveProperty("commandIds");
+    expect(short.result.tasks[0].report).not.toHaveProperty("evidence");
+    expect(presentCoordinationResult(receipt, { task_id: "a" })).toBe(receipt);
+    expect(receipt.result.tasks[0].report).toEqual({ phase: "done", summary: "x".repeat(830), evidence: ["check-42"], ts: "now" });
+  });
+  test("mission reads keep dispatch guidance and let the model fetch the full plan on demand", () => {
+    const mission = { id: "m", steps: [{ id: "api", deliveries: ["a", "b"] }] };
+    const digest = { id: "m", steps: [{ id: "api" }] };
+    const details = { dispatches: [{ ok: true }], next_action: "Wait for report" };
+    const receipt = { ok: true, name: "manage_mission", result: { mission, digest, ...details } };
+    expect(presentCoordinationResult(receipt, { operation: "create" }).result).toEqual({ ...details, mission: digest });
+    expect(presentCoordinationResult(receipt, { operation: "get" }).result).toEqual({ ...details, mission });
+    expect(receipt.result).toEqual({ mission, digest, ...details });
+    const error = { ...receipt, ok: false };
+    expect(presentCoordinationResult(error, {})).toBe(error);
+  });
 });

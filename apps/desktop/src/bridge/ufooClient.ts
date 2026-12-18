@@ -2081,6 +2081,10 @@ class UfooDesktopBridge {
   }
 
   private handlePreviewCommand(name: string, payload: Record<string, any>) {
+    if (name === "workspace.review") {
+      if (payload.operation === "status") return { ok: true, enabled: true, latest: null };
+      return { ok: false, error: "Open this project in the desktop app to review local changes." };
+    }
     if (name === "remote.status") {
       return this.buildPreviewRemoteStatus();
     }
@@ -2203,10 +2207,10 @@ class UfooDesktopBridge {
         },
       };
     }
-    if (name === "settings.models") {
-      const prov = String(payload.agent_provider || "codex-cli");
+    if (name === "settings.models" || name === "worker.models") {
+      const prov = String(payload.agent_provider || payload.provider || (payload.agent_type === "claude" ? "claude-cli" : "codex-cli"));
       const previewCatalogs: Record<string, { models: string[]; efforts: string[]; defaultEffort: string }> = {
-        "codex-cli": { models: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], defaultEffort: "medium" },
+        "codex-cli": { models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], defaultEffort: "medium" },
         "claude-cli": { models: ["claude-opus-5-5", "claude-sonnet-4-6", "claude-haiku-4-5"], efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high" },
         "agy-cli": { models: ["gemini-4-carbon-high", "gemini-3-pro", "gemini-3-flash"], efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high" },
       };
@@ -2214,10 +2218,12 @@ class UfooDesktopBridge {
       return {
         ok: Boolean(entry.models.length),
         provider: prov,
+        current_provider: prov,
+        supports_provider_switch: true,
         models: entry.models,
         model_details: entry.models.map((id) => ({
           id,
-          effort_levels: id === "claude-haiku-4-5" ? [] : entry.efforts,
+          effort_levels: id === "claude-haiku-4-5" ? [] : id === "gpt-6.3-astra" ? [...entry.efforts, "persistent"] : entry.efforts,
           default_effort: id === "claude-haiku-4-5" ? "" : entry.defaultEffort,
           supports_effort: id !== "claude-haiku-4-5",
         })),
@@ -2231,6 +2237,30 @@ class UfooDesktopBridge {
           { id: "grok-cli", label: "Grok", ready: false },
           { id: "custom", label: "Custom", ready: false },
         ],
+      };
+    }
+    if (name === "mcp.list") {
+      return {
+        ok: true,
+        scope: "project",
+        hasProject: true,
+        projectRoot: previewProjectRoot,
+        globalPath: "~/.ufoo/mcp.json",
+        projectPath: `${previewProjectRoot}/.ufoo/mcp.json`,
+        secretSentinel: "__UFOO_KEEP_SECRET__",
+        globalServers: [],
+        projectServers: [],
+        effectiveServers: [],
+        errors: [],
+      };
+    }
+    if (name === "skills.catalog") {
+      return {
+        ok: true,
+        scope: "project",
+        projectRoot: previewProjectRoot,
+        skills: [],
+        errors: [],
       };
     }
     if (name === "window.set") {

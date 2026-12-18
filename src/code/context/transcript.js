@@ -2,11 +2,11 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { randomUUID } = require("crypto");
 
 function getTranscriptsDir(workspaceRoot = process.cwd()) {
-  const root = path.resolve(workspaceRoot || process.cwd());
-  return path.join(root, ".ufoo", "agent", "ucode", "transcripts");
+  return path.join(getWorkspacePaths(workspaceRoot || process.cwd()).agentDir, "ucode", "transcripts");
 }
 
 function getTranscriptFilePath(workspaceRoot = process.cwd(), sessionId = "") {

@@ -56,7 +56,9 @@ function resolveSkillLinkTarget(target = "", workspaceRoot = process.cwd()) {
 
 function findSkillByPath(skills = [], targetPath = "") {
   const target = canonicalPath(targetPath);
-  return (Array.isArray(skills) ? skills : []).find((skill) => canonicalPath(skill.path) === target) || null;
+  return (Array.isArray(skills) ? skills : []).find(
+    (skill) => skill && skill.enabled !== false && canonicalPath(skill.path) === target
+  ) || null;
 }
 
 // Skill bodies are inlined into the prompt verbatim. A hostile or bloated

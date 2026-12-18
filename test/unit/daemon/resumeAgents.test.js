@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 jest.mock("child_process", () => ({
   spawn: jest.fn(() => {
@@ -13,36 +14,31 @@ jest.mock("child_process", () => ({
 const { spawn } = require("child_process");
 const { resumeAgents, getRecoverableAgents } = require("../../../src/runtime/daemon/ops");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("daemon resumeAgents", () => {
-  const projectRoot = "/tmp/ufoo-daemon-resume-test";
+  let projectRoot;
 
   function writeConfig(config) {
-    const configPath = path.join(projectRoot, ".ufoo", "config.json");
+    const configPath = getUfooPaths(projectRoot).configFile;
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   }
 
   function writeAgents(agents) {
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
-      created_at: new Date().toISOString(),
-      agents,
-      schema_version: 1,
-    }, null, 2));
+    updateAgentsData(paths.agentsFile, (data) => {
+      data.agents = agents;
+    }, { allowDelete: true });
   }
 
   beforeEach(() => {
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-resume-")));
     spawn.mockClear();
   });
 
   afterEach(() => {
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
   });
@@ -84,7 +80,7 @@ describe("daemon resumeAgents", () => {
     });
 
     const result = await resumeAgents(projectRoot, "neptune-reviewer");
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
 
     expect(result.ok).toBe(true);
     expect(result.resumed).toHaveLength(1);
@@ -109,24 +105,23 @@ describe("daemon resumeAgents", () => {
     });
 
     const result = await resumeAgents(projectRoot, "codex-1");
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
 
     expect(result.ok).toBe(true);
     expect(result.resumed).toHaveLength(1);
     expect(result.resumed[0]).toMatchObject({
-      previous_id: "codex:old1",
+      id: "codex:old1",
       nickname: "codex-1",
       agent: "codex",
       sessionId: "sess-i1",
       reused: false,
     });
-    expect(result.resumed[0].id).toMatch(/^codex:/);
-    expect(result.resumed[0].id).not.toBe("codex:old1");
-    expect(agents.agents["codex:old1"]).toBeUndefined();
-    expect(agents.agents[result.resumed[0].id]).toMatchObject({
+    expect(result.resumed[0].previous_id).toBeUndefined();
+    expect(agents.agents["codex:old1"]).toMatchObject({
       nickname: "codex-1",
       provider_session_id: "sess-i1",
       launch_mode: "internal",
+      status: "active",
     });
     expect(spawn).toHaveBeenCalledWith(
       process.execPath,
@@ -175,12 +170,12 @@ describe("daemon resumeAgents", () => {
     const result = await resumeAgents(projectRoot, `${type}:old`, null, { internalOnly: true });
     expect(result.resumed).toHaveLength(1);
     const restored = result.resumed[0];
-    expect(restored).toMatchObject({ previous_id: `${type}:old`, agent: "ucode", sessionId: "ucode-existing-session" });
-    expect(restored.id).toMatch(/^ucode:[0-9a-f]{8}$/);
+    expect(restored).toMatchObject({ id: `${type}:old`, agent: "ucode", sessionId: "ucode-existing-session" });
+    expect(restored.previous_id).toBeUndefined();
     expect(spawn).toHaveBeenCalledWith(process.execPath,
       [path.resolve(__dirname, "../../../bin/ufoo.js"), "agent-runner", "ucode", "--session-id", "ucode-existing-session"],
       expect.objectContaining({ env: expect.objectContaining({ UFOO_PROVIDER_SESSION_ID: "ucode-existing-session", UFOO_LAUNCH_MODE: "internal" }) }));
-    const saved = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const saved = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     expect(saved.agents[restored.id].agent_type).toBe("ucode");
   });
 
@@ -211,9 +206,9 @@ describe("daemon resumeAgents", () => {
       { id: "live", subscriber_id: "claude-code:live", status: "active" },
     ] }));
     const list = getRecoverableAgents(projectRoot, "", { internalOnly: true });
-    expect(list.recoverable.map((item) => item.id)).toEqual(["ucode:solo", "ucode:coder", "codex:review"]);
+    expect(list.recoverable.map((item) => item.id).sort()).toEqual(["codex:review", "ucode:coder", "ucode:solo"]);
     expect(list.groups).toHaveLength(1);
-    expect(list.groups[0].members.map((item) => item.id)).toEqual(["ucode:coder", "codex:review"]);
+    expect(list.groups[0].members.map((item) => item.id).sort()).toEqual(["codex:review", "ucode:coder"]);
     const result = await resumeAgents(projectRoot, "group:dev-team", null, { internalOnly: true });
     expect(result.resumed).toHaveLength(2);
     const coderSpawn = spawn.mock.calls.find(([, args]) => args.includes("ucode"));
@@ -227,7 +222,7 @@ describe("daemon resumeAgents", () => {
     expect(group.status).toBe("active");
     expect(group.members.slice(0, 2).map((item) => item.subscriber_id)).toEqual(result.resumed.map((item) => item.id));
     expect(group.members[0].bootstrapped_subscriber_id).toBe(result.resumed[0].id);
-    const saved = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const saved = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     expect(saved.agents["ucode:solo"].status).toBe("inactive");
     expect(saved.agents["codex:outside"].status).toBe("inactive");
     expect(saved.agents[result.resumed[0].id]).toMatchObject({ agent_type: "ucode", group_id: "dev-team", group_member_id: "coder" });

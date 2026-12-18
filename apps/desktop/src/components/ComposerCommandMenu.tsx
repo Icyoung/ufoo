@@ -28,6 +28,7 @@ import {
 } from "@phosphor-icons/react";
 import type { CompletionItem, WorkerSummary } from "../types";
 import { BrandIcon } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 import { DotGridLoader } from "./DotGridLoader";
 
 export type CommandCategory = "Skills" | "Agents & Workflows" | "Session & View" | "Workspace & Tools";
@@ -129,7 +130,10 @@ const THINKING_LABELS: Record<string, { title: string; desc: string }> = {
   low: { title: "Low", desc: "Quick reasoning for straightforward tasks" },
   medium: { title: "Medium", desc: "Balanced reasoning speed and depth" },
   high: { title: "High", desc: "Deep multi-step reasoning for hard problems" },
-  xhigh: { title: "Extra High", desc: "Maximum reasoning depth for complex engineering" },
+  xhigh: { title: "Extra High", desc: "Extra reasoning for complex engineering" },
+  max: { title: "Max", desc: "Maximum fixed reasoning effort" },
+  ultra: { title: "Ultra", desc: "Coordinate independent work on supported models" },
+  persistent: { title: "Persistent", desc: "Keep working within the task budget until verified or blocked" },
 };
 
 const COMMAND_DEFS: CommandDef[] = [
@@ -1465,7 +1469,7 @@ export function ComposerCommandMenu({
                           {item.title}
                         </span>
                         {item.metaBadge && (
-                          <span className="rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                          <span className={badgeClass({ tone: "muted", size: "xs", mono: true })}>
                             {item.metaBadge}
                           </span>
                         )}
@@ -1484,7 +1488,7 @@ export function ComposerCommandMenu({
                   {/* Right Side: Subtle command tag + clear action affordance */}
                   <div className="flex items-center gap-2 shrink-0">
                     {item.argsHint && (
-                      <span className="hidden sm:inline rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                      <span className={badgeClass({ tone: "muted", size: "sm", mono: true, display: "hidden sm:inline-flex" })}>
                         {item.argsHint}
                       </span>
                     )}

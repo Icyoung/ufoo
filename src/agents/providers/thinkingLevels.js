@@ -48,6 +48,11 @@ const THINKING_LEVELS = Object.freeze([
     desc: "ultra thinking",
     reasoningEffort: "ultra",
   },
+  {
+    id: "persistent",
+    desc: "keep working on a long-running task",
+    reasoningEffort: "persistent",
+  },
 ]);
 
 const DEFAULT_THINKING_LEVEL = "medium";
@@ -76,7 +81,7 @@ function suggestThinkingLevels(options = {}) {
     : null;
   const list = allowed
     ? THINKING_LEVELS.filter((item) => allowed.includes(item.id))
-    : THINKING_LEVELS;
+    : THINKING_LEVELS.filter(item => item.id !== "persistent");
   const current = normalizeThinkingLevel(options.current || "") || DEFAULT_THINKING_LEVEL;
   return list.map((item) => ({
     id: item.id,

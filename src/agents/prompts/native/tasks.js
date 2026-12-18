@@ -12,9 +12,11 @@ function getDoingTasksSection({ taskTool = "task_run", planTool = "plan_graph" }
  - Don't create helpers, utilities, or abstractions for one-time operations. Three similar lines of code is better than a premature abstraction.
  - Follow workspace conventions and project instructions (AGENTS.md) when present.
  - Prefer concrete code edits and verifiable outcomes over explanations.
- - For simple, single-goal work, execute directly with read/write/edit/bash.
-${taskTool === "delegate_task"
-  ? " - For complex work — multiple goals, several subsystems, long multi-step delivery, or clear parallel tracks — automatically decompose before diving in: split into concrete sub-objectives and delegate them to visible workers via delegate_task. Keep each delegated objective and its acceptance criteria explicit.\n - When decomposing, each delegated objective should be independently verifiable; prefer a few sharp tasks over one vague mega-task."
+ - For one tightly coupled goal, work directly with read/write/edit/bash even across several files. Batch independent inspections in one response. Check results before issuing dependent changes.
+${!taskTool
+  ? " - This is one step of an existing Mission. Execute it directly, verify only your assigned result, and return control. If the scope or inputs are wrong, identify the blocker without starting a second plan."
+  : taskTool === "delegate_task"
+  ? " - Use manage_mission for substantial independent deliverables, durable dependencies, or explicit coordination. Use delegate_task for an explicit manual assignment. Keep advancing until the goal is verified or a genuine blocker needs the user."
   : ` - For complex work — multiple goals, several subsystems, long multi-step delivery, or clear parallel tracks — automatically decompose before diving in: split into concrete sub-objectives, then start one or more TaskRuns via ${taskTool} (standalone; no Plan Mode required).${planTool ? ` Use ${planTool} only when durable dependencies, checkpoints, or a shared executable plan are needed.` : " Keep each task objective and its dependencies explicit."}\n - When decomposing, each TaskRun objective should be independently verifiable; prefer a few sharp tasks over one vague mega-task.`}`;
 }
 

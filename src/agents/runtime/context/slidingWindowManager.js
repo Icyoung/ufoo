@@ -1,9 +1,10 @@
 "use strict";
 
 const { createHash } = require("crypto");
+const { isDeepStrictEqual } = require("util");
 const { estimateTextTokens, estimateMessagesTokens, historyUnits, userInstruction } = require("./contextBudget");
 const { resolveModelContextLimit, resolveModelInputLimits } = require("./contextWindow");
-const { createTopicSelector } = require("./topicSelector");
+const { createTopicSelector, queryFocusTerms } = require("./topicSelector");
 const { normalizeTopic } = require("./turnIndexStore");
 const {
   TURN_CONTEXT_SOURCE,
@@ -163,17 +164,43 @@ function buildTopicMapBlock(offWindowTurns = [], maxTopics = 16) {
   ].join("\n");
 }
 
-function buildSelectedTurnsBlock(selectedTurns = [], maxCharsPerTurn = 480) {
+// The summary may have omitted the referenced symbol. Select a bounded
+// excerpt from the sanitized index without changing it or the raw journal.
+function focusedExcerpt(summary, original, terms, limit) {
+  const fallback = String(summary || original || "");
+  for (const term of terms) {
+    for (const text of [original, summary]) {
+      if (!text) continue;
+      const idx = text.toLowerCase().indexOf(term);
+      if (idx < 0) continue;
+      if (text.length <= limit) return text;
+      const before = Math.max(0, Math.floor((limit - term.length) / 3));
+      const start = Math.min(Math.max(0, idx - before), text.length - limit + 1);
+      return (start ? "…" : "") + text.slice(start, start + limit - Number(start > 0));
+    }
+  }
+  return fallback.slice(0, limit);
+}
+
+function buildSelectedTurnsBlock(selectedTurns = [], maxCharsPerTurn = 480, terms = []) {
   if (!selectedTurns.length) return "";
   const blocks = selectedTurns.map((turn) => {
-    const parts = [
-      `[${turn.turnId} | topic=${turn.topic || "general"} | kind=${turn.turnKind || "user"} | outcome=${turn.outcome || "completed"}]`,
-    ];
-    if (turn.userSummary || turn.rawUserText) {
-      parts.push(`User: ${String(turn.userSummary || turn.rawUserText).slice(0, 180)}`);
+    const header = `[${turn.turnId} | topic=${turn.topic || "general"} | kind=${turn.turnKind || "user"} | outcome=${turn.outcome || "completed"}]`;
+    const parts = [header.length > maxCharsPerTurn - 100 ? `[${turn.turnId}]` : header];
+    const userText = [turn.rawUserText, turn.userSummary].join("\n").toLowerCase();
+    const resultText = String(turn.assistantSummary || "").toLowerCase();
+    const focus = terms.find(term => userText.includes(term) || resultText.includes(term));
+    const resultFirst = focus && !userText.includes(focus);
+    if (resultFirst) {
+      const limit = Math.max(60, Math.min(220, maxCharsPerTurn - parts[0].length - 12));
+      parts.push(`Result: ${focusedExcerpt(turn.assistantSummary, "", terms, limit)}`);
     }
-    if (turn.assistantSummary) {
-      parts.push(`Result: ${String(turn.assistantSummary).slice(0, 220)}`);
+    if (turn.userSummary || turn.rawUserText) {
+      const limit = Math.max(60, Math.min(180, maxCharsPerTurn - parts[0].length - 10));
+      parts.push(`User: ${focusedExcerpt(turn.userSummary, turn.rawUserText, terms, limit)}`);
+    }
+    if (turn.assistantSummary && !resultFirst) {
+      parts.push(`Result: ${focusedExcerpt(turn.assistantSummary, "", terms, 220)}`);
     }
     const files = [...new Set([...(turn.modifiedFiles || []), ...(turn.touchedFiles || [])])].slice(0, 5);
     if (files.length) parts.push(`Files: ${files.join(", ")}`);
@@ -199,12 +226,13 @@ function buildTurnContextXml({
   maxTopics = 16,
   maxSelected = 5,
   maxCharsPerTurn = 480,
+  focusTerms = [],
 } = {}) {
   if (!offWindowTurns.length) return "";
   const sections = [];
   const topicMap = buildTopicMapBlock(offWindowTurns, maxTopics);
   if (topicMap) sections.push(topicMap);
-  const l2 = buildSelectedTurnsBlock(selectedTurns.slice(0, maxSelected), maxCharsPerTurn);
+  const l2 = buildSelectedTurnsBlock(selectedTurns.slice(0, maxSelected), maxCharsPerTurn, focusTerms);
   if (l2) sections.push(l2);
   if (!sections.length) return "";
   return `<turn_context>\n${sections.join("\n")}\n</turn_context>`;
@@ -239,13 +267,26 @@ function groupMessagesIntoTurnUnits(messages = [], baseOffset = 0, idPrefix = "t
   }));
 }
 
+function isToolResultMessage(message = {}) {
+  if (!message || typeof message !== "object") return false;
+  if (message.role === "tool") return true;
+  return Array.isArray(message.content) && message.content.some((block) => block && block.type === "tool_result");
+}
+
 function partitionHistoricalMessages(historicalMessages = [], indexedTurns = []) {
   if (!historicalMessages.length) return [];
   const total = historicalMessages.length;
 
+  // Compute atomic tool-call/result boundaries once so no turn slice can ever
+  // separate an assistant tool_call from its tool response(s).
+  const atomicUnits = historyUnits(historicalMessages);
+  const validBoundaries = new Set([0]);
+  for (const unit of atomicUnits) validBoundaries.add(unit.end);
+
   // Prefer turn-aligned slices from turnIndexStore when offsets fit cleanly within history.
   const alignedUnits = [];
   let cursor = 0;
+  let misaligned = false;
   const byOffset = new Map();
   for (const t of indexedTurns) {
     if (!t || !Number.isInteger(t.historyOffset) || !Number.isInteger(t.historyEnd)) continue;
@@ -259,12 +300,24 @@ function partitionHistoricalMessages(historicalMessages = [], indexedTurns = [])
     const nextStart = i + 1 < sortedTurns.length ? sortedTurns[i + 1].historyOffset : total;
     if (turn.historyOffset > cursor) {
       const gapEnd = Math.min(turn.historyOffset, total);
+      if (!validBoundaries.has(cursor) || !validBoundaries.has(gapEnd)) {
+        misaligned = true;
+        break;
+      }
       alignedUnits.push(...groupMessagesIntoTurnUnits(historicalMessages.slice(cursor, gapEnd), cursor, "gap"));
       cursor = gapEnd;
     }
     const effectiveStart = Math.max(cursor, turn.historyOffset);
     const effectiveEnd = Math.min(turn.historyEnd, nextStart, total);
     if (effectiveEnd > effectiveStart) {
+      if (
+        !validBoundaries.has(effectiveStart)
+        || !validBoundaries.has(effectiveEnd)
+        || isToolResultMessage(historicalMessages[effectiveStart])
+      ) {
+        misaligned = true;
+        break;
+      }
       alignedUnits.push({
         turnId: turn.turnId,
         turnKind: turn.turnKind || "user",
@@ -277,7 +330,14 @@ function partitionHistoricalMessages(historicalMessages = [], indexedTurns = [])
     }
   }
 
+  if (misaligned) {
+    return groupMessagesIntoTurnUnits(historicalMessages, 0, "repaired");
+  }
+
   if (cursor < total) {
+    if (!validBoundaries.has(cursor)) {
+      return groupMessagesIntoTurnUnits(historicalMessages, 0, "repaired");
+    }
     alignedUnits.push(...groupMessagesIntoTurnUnits(historicalMessages.slice(cursor), cursor, "tail"));
   }
 
@@ -445,9 +505,13 @@ function createSlidingWindowManager({
 
     let indexedTurns = [];
     let windowState = null;
+    let indexAvailable = false;
     if (turnIndexStore) {
       if (!isolated) {
-        try { indexedTurns = turnIndexStore.listTurns(); } catch { indexedTurns = []; }
+        try {
+          indexedTurns = turnIndexStore.snapshotTurns?.() ?? turnIndexStore.listTurns();
+          indexAvailable = true;
+        } catch { indexedTurns = []; }
       }
       try { windowState = turnIndexStore.loadWindowState(); } catch { windowState = null; }
     }
@@ -532,6 +596,20 @@ function createSlidingWindowManager({
     // Use cached <turn_context> within the same turn (multi-round tool loops) to keep prefix cache stable.
     let selectionResult = null;
     let turnContextXml = "";
+    // The selector can return more candidates than fit. Keep provenance at
+    // render time rather than parsing user-authored XML from the final input.
+    let includedTurnIds = [];
+    const renderContext = (options) => {
+      const limit = options.maxSelected ?? 5;
+      const turns = options.selectedTurns;
+      const priority = selectionResult.priorityTurnIds || [];
+      const ids = new Set([...priority, ...turns.map(t => t.turnId)].filter(id => turns.some(t => t.turnId === id)));
+      const retained = new Set([...ids].slice(0, limit));
+      const selectedTurns = turns.filter(t => retained.has(t.turnId));
+      includedTurnIds = selectedTurns.map(t => t.turnId);
+      const focusTerms = resume || requestKind !== "user" ? [] : queryFocusTerms(currentQueryText);
+      return buildTurnContextXml({ ...options, selectedTurns, focusTerms });
+    };
     const canReuseCachedContext = Boolean(
       !force
       && windowState
@@ -543,9 +621,11 @@ function createSlidingWindowManager({
 
     if (canReuseCachedContext) {
       turnContextXml = windowState.cachedTurnContext.xml || "";
+      includedTurnIds = windowState.cachedTurnContext.includedTurnIds ?? null;
       selectionResult = {
         mode: windowState.cachedTurnContext.mode || "cached",
         activeTopics: windowState.cachedTurnContext.activeTopics || [],
+        priorityTurnIds: windowState.cachedTurnContext.priorityTurnIds || [],
         selectedTurns: indexedTurns.filter((t) => (windowState.cachedTurnContext.selectedTurnIds || []).includes(t.turnId)),
         latencyMs: 0,
         cached: true,
@@ -570,7 +650,7 @@ function createSlidingWindowManager({
           latencyMs: 0,
         };
       }
-      turnContextXml = buildTurnContextXml({
+      turnContextXml = renderContext({
         offWindowTurns,
         selectedTurns: selectionResult.selectedTurns || [],
       });
@@ -580,10 +660,10 @@ function createSlidingWindowManager({
 
     // Clamp <turn_context> size proportionally on tight windows.
     const maxTurnContextTokens = Math.max(200, Math.floor(maxInputTokens * cfg.maxTurnContextRatio));
-    if (turnContextXml && estText(turnContextXml) > maxTurnContextTokens) {
-      turnContextXml = buildTurnContextXml({
+    if (!canReuseCachedContext && turnContextXml && estText(turnContextXml) > maxTurnContextTokens) {
+      turnContextXml = renderContext({
         offWindowTurns,
-        selectedTurns: (selectionResult.selectedTurns || []).slice(0, 2),
+        selectedTurns: selectionResult.selectedTurns || [],
         maxTopics: 8,
         maxSelected: 2,
         maxCharsPerTurn: 280,
@@ -608,12 +688,12 @@ function createSlidingWindowManager({
         allTurns: indexedTurns.filter((t) => (t.historyOffset || 0) < adjustedHistoryOffset),
         windowTurnIds: [...windowTurnIds], store: turnIndexStore,
       });
-      turnContextXml = buildTurnContextXml({
+      turnContextXml = renderContext({
         offWindowTurns, selectedTurns: selectionResult.selectedTurns || [],
         ...(compact ? { maxTopics: 6, maxSelected: 1, maxCharsPerTurn: 220 } : {}),
       });
       if (estText(turnContextXml) > maxTurnContextTokens) {
-        turnContextXml = buildTurnContextXml({ offWindowTurns, selectedTurns: selectionResult.selectedTurns || [],
+        turnContextXml = renderContext({ offWindowTurns, selectedTurns: selectionResult.selectedTurns || [],
           maxTopics: 6, maxSelected: 1, maxCharsPerTurn: 220 });
       }
     };
@@ -752,6 +832,18 @@ function createSlidingWindowManager({
     }
 
     const finalAnchorTurnId = (keptUnits.find((u) => u.turnKind !== "system_wake") || keptUnits[0])?.turnId || "";
+    const attached = Boolean(turnContextXml && workingCurrent[0]?.role === "user");
+    const historyInput = {
+      index: isolated ? "isolated" : indexAvailable ? "available" : "unavailable",
+      rawTurnCount: keptUnits.length,
+      offWindowCount: indexAvailable ? offWindowTurns.length : null,
+      selectedCount: selectionResult.selectedTurns?.length || 0,
+      includedTurnIds: attached ? includedTurnIds : [],
+      topicMap: attached,
+      cached: Boolean(selectionResult.cached),
+      evictionLevel,
+      limitedToolResults: Object.keys(currentToolLimits).length,
+    };
     if (typeof onEvent === "function") {
       try {
         await onEvent("context.select.completed", {
@@ -766,7 +858,7 @@ function createSlidingWindowManager({
 
     if (turnIndexStore && !isolated) {
       try {
-        turnIndexStore.saveWindowState({
+        const nextWindow = {
           version: 2,
           strategyVersion,
           scope: projectionScope,
@@ -789,12 +881,19 @@ function createSlidingWindowManager({
             turnId: effectiveTurnId,
             anchorTurnId: finalAnchorTurnId,
             xml: turnContextXml,
+            includedTurnIds,
             supplement: supplementalData,
             mode: selectionResult.mode,
             activeTopics: selectionResult.activeTopics || [],
+            priorityTurnIds: selectionResult.priorityTurnIds || [],
             selectedTurnIds: (selectionResult.selectedTurns || []).map((t) => t.turnId),
           } : null,
-        });
+        };
+        // A repeat tool round normally reuses the exact same projection.
+        // Persist only a changed boundary, supplement or tool-result limit.
+        if (!canReuseCachedContext || Object.keys(nextWindow).some(key => !isDeepStrictEqual(nextWindow[key], windowState[key]))) {
+          turnIndexStore.saveWindowState(nextWindow);
+        }
       } catch {
         // Window state persistence must never fail the active LLM call.
       }
@@ -806,7 +905,7 @@ function createSlidingWindowManager({
           evictionLevel,
           rawTurnCount: keptUnits.length,
           totalTurns: indexedTurns.length,
-          offWindowCount: offWindowTurns.length,
+          offWindowCount: historyInput.offWindowCount,
           estimatedTokens: assembled.estimatedTokens,
           maxOutputTokens: reserveOutput,
           anchorTurnId: finalAnchorTurnId,
@@ -817,6 +916,14 @@ function createSlidingWindowManager({
     return {
       messages: assembled.messages,
       historyOffset: assembled.histCount,
+      historyInput,
+      // A lookup for tools requested on this projection. Never append the
+      // unbounded list of all historical turn IDs to the event stream.
+      turnLocation(id) {
+        if (!indexAvailable || !id) return null;
+        if (windowTurnIds.has(id)) return "window";
+        return offWindowTurns.some(turn => turn.turnId === id) ? "outside" : null;
+      },
       estimatedTokens: assembled.estimatedTokens,
       maxOutputTokens: reserveOutput,
       meta: {

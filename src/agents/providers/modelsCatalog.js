@@ -12,7 +12,7 @@ const DEFAULT_TIMEOUT_MS = 8000;
 const CACHE_TTL_MS = 60_000;
 const { createHash } = require("crypto");
 const { resolveCodexClientVersion, resolveCodexUserAgent, resolveGrokClientVersion } = require("./clientIdentity");
-const { normalizeProvider } = require("./runtimeConfig");
+const { normalizeProvider, resolveResponsesRequestProfile } = require("./runtimeConfig");
 const { DEFAULT_AGY_BASE_URL, resolveAgyCredentials, buildAgyHeaders } = require("./credentials/agy");
 const { resolveAgyUrl } = require("./transports/antigravityTransport");
 const { buildModelDetails } = require("./modelCapabilities");
@@ -98,9 +98,9 @@ function resolveModelsUrl({ transport = "", baseUrl = "", provider = "", clientV
   return url;
 }
 
-function cacheKey({ transport = "", baseUrl = "", url = "", apiKey = "", provider = "", requestHeaders = {} } = {}) {
+function cacheKey({ transport = "", baseUrl = "", url = "", apiKey = "", provider = "", requestProfile = "", requestHeaders = {} } = {}) {
   const authHash = createHash("sha256").update(JSON.stringify([apiKey, requestHeaders])).digest("hex");
-  return `${provider}|${transport}|${url || baseUrl}|${authHash}`;
+  return `${provider}|${transport}|${requestProfile}|${url || baseUrl}|${authHash}`;
 }
 
 function extractModelMeta(payload, { visibleOnly = false } = {}) {
@@ -112,8 +112,11 @@ function extractModelMeta(payload, { visibleOnly = false } = {}) {
       if (visibleOnly && item.visibility && item.visibility !== "list") continue;
       const id = String(item.id || item.slug || item.model || item.name || "").trim();
       if (!id) continue;
-      if (item.supported_reasoning_levels || item.default_reasoning_level || item.supportedEffortLevels || item.defaultEffortLevel) {
+      if (item.supported_reasoning_levels || item.default_reasoning_level || item.supportedEffortLevels || item.defaultEffortLevel
+        || item.supportedReasoningEfforts || item.defaultReasoningEffort) {
         meta[id] = {
+          ...(item.supportedReasoningEfforts ? { supportedReasoningEfforts: item.supportedReasoningEfforts } : {}),
+          ...(item.defaultReasoningEffort ? { defaultReasoningEffort: item.defaultReasoningEffort } : {}),
           ...(item.supported_reasoning_levels ? { supported_reasoning_levels: item.supported_reasoning_levels } : {}),
           ...(item.default_reasoning_level ? { default_reasoning_level: item.default_reasoning_level } : {}),
           ...(item.supportedEffortLevels ? { supportedEffortLevels: item.supportedEffortLevels } : {}),
@@ -225,7 +228,14 @@ async function listProviderModels(options = {}) {
     };
   }
 
-  const key = cacheKey({ transport, baseUrl, url, apiKey: agy?.accessToken || apiKey, provider,
+  let requestProfile = options.requestProfile || "";
+  if (!requestProfile && transport.endsWith("-responses")) {
+    requestProfile = resolveResponsesRequestProfile(baseUrl);
+    if (requestProfile === "responses-compatible" && normalizeProvider(provider) === "codex") {
+      requestProfile = resolveResponsesRequestProfile(baseUrl, "oauth");
+    }
+  }
+  const key = cacheKey({ transport, baseUrl, url, apiKey: agy?.accessToken || apiKey, provider, requestProfile,
     requestHeaders: agy ? { project: agy.projectId, userAgent: agy.userAgent } : requestHeaders });
   if (!skipCache) {
     const hit = modelsCache.get(key);
@@ -273,6 +283,7 @@ async function listProviderModels(options = {}) {
       if (!response.ok) {
         const result = {
           ok: false,
+          ...(requestProfile && { requestProfile }),
           models: [],
           modelDetails: [],
           url,
@@ -300,11 +311,12 @@ async function listProviderModels(options = {}) {
         nextUrl = pageUrl.toString();
       }
     } while (nextUrl);
-    const modelDetails = buildModelDetails({ provider, models, serverMetaMap, codexHome: options.codexHome });
+    const modelDetails = buildModelDetails({ provider, models, serverMetaMap, codexHome: options.codexHome, requestProfile });
     const result = {
       ok: true,
       models,
       modelDetails,
+      ...(requestProfile && { requestProfile }),
       url,
       error: models.length === 0 ? "models route returned an empty catalog" : "",
       status,
@@ -319,6 +331,7 @@ async function listProviderModels(options = {}) {
       : (err && err.message ? err.message : String(err || "models route failed"));
     return {
       ok: false,
+      ...(requestProfile && { requestProfile }),
       models: [],
       url,
       error: message,

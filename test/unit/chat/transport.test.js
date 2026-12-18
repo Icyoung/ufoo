@@ -6,6 +6,32 @@ describe("chat transport", () => {
     jest.clearAllMocks();
   });
 
+  test("a silent daemon cannot keep a timed-out request or its socket alive", async () => {
+    const socket = new (require("events").EventEmitter)();
+    socket.write = jest.fn();
+    socket.destroy = jest.fn();
+    socket.end = jest.fn();
+    jest.doMock("net", () => ({ createConnection: (_path, ready) => {
+      queueMicrotask(ready); return socket;
+    } }));
+    jest.doMock("../../../src/runtime/daemon/endpoint", () => ({
+      resolveDaemonEndpoint: () => ({ socketPath: "/tmp/test-only.sock" }),
+      routeDaemonRequest: (_endpoint, payload) => payload,
+    }));
+    try {
+      const { requestDaemon } = require("../../../src/app/chat/transport");
+      await expect(requestDaemon("/tmp/project", { type: "agent_runtime", operation: "tasks" },
+        { timeoutMs: 20 })).rejects.toThrow("Daemon request timeout");
+      expect(socket.write).toHaveBeenCalledTimes(1);
+      expect(socket.destroy).toHaveBeenCalledTimes(1);
+      expect(socket.end).not.toHaveBeenCalled();
+      expect(socket.listenerCount("data")).toBe(0);
+    } finally {
+      jest.dontMock("net");
+      jest.dontMock("../../../src/runtime/daemon/endpoint");
+    }
+  });
+
   test.each([false, true])("requestDaemon preserves operation results only when requested: %s", async (fullResponse) => {
     const { EventEmitter } = require("events");
     const socket = new EventEmitter();

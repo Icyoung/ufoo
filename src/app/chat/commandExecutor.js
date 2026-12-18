@@ -9,6 +9,9 @@ const {
   saveConfig: saveProjectConfig,
   loadGlobalUcodeConfig,
   saveGlobalUcodeConfig,
+  saveGlobalDefaultWorkerAgent,
+  resolveDefaultWorkerAgent,
+  normalizeWorkerAgentSpec,
   SETTINGS_MODEL_DEFAULTS,
   defaultAgentModelForProvider,
 } = require("../../config");
@@ -104,6 +107,7 @@ async function withCapturedConsole(capture, fn) {
 }
 
 function createCommandExecutor(options = {}) {
+  const shownMissionDecisions = new Map();
   const hasRestartDaemon = typeof options.restartDaemon === "function";
   const {
     projectRoot,
@@ -331,13 +335,16 @@ function createCommandExecutor(options = {}) {
   }
 
   function logMcpHelp() {
-    logMessage("system", "{cyan-fg}MCP server:{/cyan-fg} singleton listener in the global controller daemon");
+    logMessage("system", "{cyan-fg}External MCP servers (for ufoo & ucode):{/cyan-fg}");
+    logMessage("system", "  • List configured servers: /mcp list  (or ufoo mcp list)");
+    logMessage("system", "  • Test a server: /mcp test <name>  (or ufoo mcp test <name>)");
+    logMessage("system", "  • Manage via CLI: ufoo mcp add|enable|disable|remove <name> [--global|--project]");
+    logMessage("system", "  • Desktop UI: Settings → Plugins → MCP");
+    logMessage("system", "{cyan-fg}ufoo MCP bridge (for external agents):{/cyan-fg} singleton listener in the global controller daemon");
     logMessage("system", "  • Configure Codex direct HTTP: ufoo mcp configure codex");
     logMessage("system", "  • Compatibility proxy command: ufoo mcp");
-    logMessage("system", "  • Disable daemon auto-start: ufoo mcp --no-auto-start");
     logMessage("system", "  • Listener control: ufoo mcp status | ufoo mcp restart");
-    logMessage("system", "  • Topology: one global tool router; project calls use registered project runtimes");
-    logMessage("system", "  • Chat diagnostics: /mcp status, /mcp tools, /mcp help");
+    logMessage("system", "  • Chat diagnostics: /mcp list, /mcp test <name>, /mcp status, /mcp tools, /mcp help");
   }
 
   async function readMcpStatus() {
@@ -361,11 +368,64 @@ function createCommandExecutor(options = {}) {
     return response && response.result ? response.result.structuredContent : null;
   }
 
+  function activeMcpRoot() {
+    const root = getActiveProjectRoot() || projectRoot;
+    return globalMode && (root === projectRoot || isGlobalControllerProjectRoot(root)) ? "" : root;
+  }
+
   async function handleMcpCommand(args = []) {
     const subcommand = String(args[0] || "status").trim().toLowerCase();
 
     if (subcommand === "help") {
       logMcpHelp();
+      renderScreen();
+      return;
+    }
+
+    if (subcommand === "list" || subcommand === "ls") {
+      try {
+        const { resolveEffectiveMcpServers } = require("../../runtime/mcp");
+        const { formatExternalMcpListText } = require("../cli/mcpExternalCommands");
+        const filterScope = args.includes("--global") || args.includes("-g")
+          ? "global"
+          : (args.includes("--project") ? "project" : "");
+        const resolved = resolveEffectiveMcpServers(activeMcpRoot());
+        const text = formatExternalMcpListText(resolved, filterScope);
+        for (const line of text.split("\n")) {
+          logMessage("system", escapeBlessed(line));
+        }
+      } catch (err) {
+        logMessage("error", `{white-fg}✗{/white-fg} MCP list failed: ${escapeBlessed(err.message)}`);
+      }
+      renderScreen();
+      return;
+    }
+
+    if (subcommand === "test") {
+      const targetName = String(args[1] || "").trim();
+      if (!targetName) {
+        logMessage("error", "{white-fg}✗{/white-fg} Usage: /mcp test <server-name>");
+        renderScreen();
+        return;
+      }
+      try {
+        const { probeExternalMcpServer } = require("../../runtime/mcp");
+        const res = await probeExternalMcpServer(activeMcpRoot(), targetName);
+        if (res.ok) {
+          logMessage("system", `{green-fg}✓{/green-fg} Connected to ${escapeBlessed(res.serverId)} (${escapeBlessed(res.scope)}, ${escapeBlessed(res.transport)}) in ${res.latencyMs}ms — ${res.tools.length} tool(s)`);
+          for (const tool of res.tools.slice(0, 15)) {
+            const desc = tool.description ? ` - ${tool.description.slice(0, 90)}` : "";
+            logMessage("system", `  • {cyan-fg}${escapeBlessed(tool.name)}{/cyan-fg}${escapeBlessed(desc)}`);
+          }
+          if (res.tools.length > 15) {
+            logMessage("system", `  … +${res.tools.length - 15} more`);
+          }
+        } else {
+          logMessage("error", `{white-fg}✗{/white-fg} MCP test failed for ${escapeBlessed(targetName)}: ${escapeBlessed(res.error || "unknown error")}`);
+        }
+      } catch (err) {
+        logMessage("error", `{white-fg}✗{/white-fg} MCP test failed: ${escapeBlessed(err.message)}`);
+      }
       renderScreen();
       return;
     }
@@ -419,7 +479,7 @@ function createCommandExecutor(options = {}) {
       return;
     }
 
-    logMessage("error", "{white-fg}✗{/white-fg} Unknown MCP command. Use: status, tools, help");
+    logMessage("error", "{white-fg}✗{/white-fg} Unknown MCP command. Use: list, test, status, tools, help");
     renderScreen();
   }
 
@@ -605,22 +665,20 @@ function createCommandExecutor(options = {}) {
   }
 
   async function handleLaunchCommand(args = []) {
-    if (args.length === 0) {
-      logMessage(
-        "error",
-        "{white-fg}✗{/white-fg} Usage: /launch <claude|codex|ucode|agy> [nickname=<name>] [profile=<id>] [count=<n>]"
-      );
-      return;
-    }
-
-    const normalizedAgent = normalizeInternalAgentType(args[0]);
+    const firstArg = String(args[0] || "").trim();
+    const firstIsOption = firstArg.includes("=");
+    const rawAgent = (!firstArg || firstIsOption)
+      ? resolveDefaultWorkerAgent(loadConfig(getActiveProjectRoot()) || {})
+      : firstArg;
+    const normalizedAgent = normalizeInternalAgentType(rawAgent);
     if (!normalizedAgent) {
-      logMessage("error", "Unknown internal agent type. Use: claude, codex, ucode, or agy");
+      logMessage("error", "Unknown internal agent type. Use: claude, codex, ucode, agy, or acp:<id>");
       return;
     }
 
     const parsedOptions = {};
-    for (let i = 1; i < args.length; i += 1) {
+    const optionStart = (!firstArg || firstIsOption) ? 0 : 1;
+    for (let i = optionStart; i < args.length; i += 1) {
       const arg = args[i];
       if (arg.includes("=")) {
         const [key, value] = arg.split("=", 2);
@@ -1009,6 +1067,21 @@ function createCommandExecutor(options = {}) {
       return;
     }
 
+    if (action === "pause" || action === "resume" || action === "pause-all" || action === "resume-all" || action === "pause_all" || action === "resume_all") {
+      const normalizedOp = action.replace("-", "_");
+      const target = String(args[1] || "").trim();
+      if (typeof requestCron === "function") {
+        requestCron({
+          operation: normalizedOp,
+          ...(target ? { id: target } : {}),
+        });
+        schedule(requestStatus, 200);
+        return;
+      }
+      logMessage("error", "{white-fg}✗{/white-fg} Daemon cron control is unavailable");
+      return;
+    }
+
     if (action === "stop" || action === "rm" || action === "remove") {
       const target = String(args[1] || "").trim();
       if (!target) {
@@ -1320,6 +1393,11 @@ function createCommandExecutor(options = {}) {
       return;
     }
 
+    if (section === "worker" || section === "workers") {
+      await handleWorkerSettingsCommand(args.slice(1));
+      return;
+    }
+
     if (section === "ucode") {
       const subArgs = args.slice(1);
       if (subArgs.length === 0) {
@@ -1330,7 +1408,32 @@ function createCommandExecutor(options = {}) {
       return;
     }
 
-    logMessage("error", "{white-fg}✗{/white-fg} Unknown settings section. Use: show, agent, ucode");
+    logMessage("error", "{white-fg}✗{/white-fg} Unknown settings section. Use: show, agent, worker, ucode");
+  }
+
+  async function handleWorkerSettingsCommand(args = []) {
+    const first = String(args[0] || "").trim().toLowerCase();
+    if (!first || first === "show" || first === "status") {
+      const current = resolveDefaultWorkerAgent(loadConfig(projectRoot) || {});
+      logMessage("system", "{cyan-fg}default worker engine:{/cyan-fg}");
+      logMessage("system", `  • default: ${current}`);
+      logMessage("system", "  • use: /settings worker <codex|claude|ucode|agy|acp:<id>>");
+      return;
+    }
+    const candidate = first === "set" ? String(args[1] || "").trim() : String(args[0] || "").trim();
+    const normalized = normalizeWorkerAgentSpec(candidate);
+    if (!normalized) {
+      logMessage("error", "{white-fg}✗{/white-fg} Invalid worker engine. Use: codex, claude, ucode, agy, or acp:<id>");
+      return;
+    }
+    if (options.applyAgentSettings) {
+      const res = await options.applyAgentSettings({ default_worker_agent: normalized });
+      if (!res.ok) logMessage("error", `{white-fg}✗{/white-fg} ${escapeBlessed(res.error || "Failed to update default worker engine")}`);
+      else logMessage("system", `{cyan-fg}✓{/cyan-fg} default worker engine set to ${normalized}`);
+      return;
+    }
+    saveGlobalDefaultWorkerAgent(normalized);
+    logMessage("system", `{cyan-fg}✓{/cyan-fg} default worker engine set to ${normalized}`);
   }
 
   async function handleSettingsOverviewCommand() {
@@ -1338,14 +1441,16 @@ function createCommandExecutor(options = {}) {
     const agentProvider = normalizeSettingsProvider(config.agentProvider);
     const agentKey = agentProviderKey(agentProvider);
     const agentModel = String(config.agentModel || "").trim();
+    const defaultWorker = resolveDefaultWorkerAgent(config);
     const ucodeConfig = loadUcodeConfig() || {};
     const ucodeProvider = String(ucodeConfig.ucodeProvider || "").trim();
     const ucodeModel = String(ucodeConfig.ucodeModel || "").trim();
 
     logMessage("system", "{cyan-fg}settings:{/cyan-fg}");
     logMessage("system", `  • agent: ${agentKey} · model ${agentModel || `(unset, recommended ${defaultAgentModelForProvider(agentProvider)})`}`);
+    logMessage("system", `  • worker: default engine ${defaultWorker}`);
     logMessage("system", `  • ucode: provider ${ucodeProvider || "(unset)"} · model ${ucodeModel || "(unset)"}`);
-    logMessage("system", "  • use: /settings agent | /settings ucode");
+    logMessage("system", "  • use: /settings agent | /settings worker | /settings ucode");
   }
 
   async function handleAgentSettingsCommand(args = []) {
@@ -1736,6 +1841,90 @@ function createCommandExecutor(options = {}) {
       case "session": {
         if (args[0] === "new") options.setRuntimeSession?.(`main-${require("crypto").randomUUID()}`);
         logMessage("system", `Conversation: ${options.getRuntimeSession?.() || "main-default"}`);
+        return true;
+      }
+      case "mission": {
+        const sub = String(args[0] || "list").trim().toLowerCase();
+        const missionId = String(args[1] || "").trim();
+        const activeRoot = typeof options.getActiveProjectRoot === "function"
+          ? options.getActiveProjectRoot()
+          : projectRoot;
+        const { summarizeProjectMissions, readMission, buildMissionDigest } = require("../../coordination/missions");
+        const { requestMission } = require("./missionClient");
+        const root = activeRoot || projectRoot;
+        const missionKey = JSON.stringify([root, missionId]);
+        const apply = async (payload) => {
+          const result = await requestMission(root, { ...payload, mission_id: missionId }, { request: options.requestDaemon, controllerRoot: options.controllerRoot });
+          if (!result.ok) {
+            logMessage("error", escapeBlessed(result.error));
+            return;
+          }
+          if (payload.action !== "note") shownMissionDecisions.delete(missionKey);
+          logMessage("system", escapeBlessed(`Mission ${missionId} · ${result.action} · ${result.status}`));
+          if (["cancelled", "paused"].includes(result.status)) {
+            logMessage("system", "New dispatches stopped. Running commands may finish. Existing changes are kept.");
+          }
+          options.requestStatus?.();
+        };
+        if (sub === "list" || sub === "ls") {
+          const summary = summarizeProjectMissions(activeRoot || projectRoot, { maxMissions: 20 });
+          const rows = [...(summary.active_missions || []), ...(summary.recent_terminal || summary.recent_completed || [])];
+          if (rows.length === 0) {
+            logMessage("system", "{cyan-fg}Missions:{/cyan-fg} none");
+          } else {
+            logMessage("system", `{cyan-fg}Missions:{/cyan-fg} active=${summary.counts.active} needs_you=${summary.counts.needs_you} paused=${summary.counts.paused} done=${summary.counts.completed} failed=${summary.counts.failed} cancelled=${summary.counts.cancelled}`);
+            for (const m of rows) {
+              const skipped = m.counts?.skipped ? ` · skipped ${m.counts.skipped}` : "";
+              logMessage("system", `  • ${escapeBlessed(m.id)} [${escapeBlessed(m.status)}] ${escapeBlessed(m.progress)}${skipped} — ${escapeBlessed(m.title)}`);
+            }
+          }
+          return true;
+        }
+        if (sub === "show" || sub === "get" || sub === "inspect") {
+          if (!missionId) {
+            logMessage("error", "Usage: /mission show <mission-id>");
+            return true;
+          }
+          const m = readMission(activeRoot || projectRoot, missionId);
+          if (!m) {
+            logMessage("error", `Mission not found: ${escapeBlessed(missionId)}`);
+            return true;
+          }
+          shownMissionDecisions.set(missionKey, m.steps.filter(s => m.status === "needs_you" && s.status === "needs_you" && s.blocker?.id)
+            .map(s => ({ step_id: s.id, blocker_id: s.blocker.id })));
+          logMessage("system", `{cyan-fg}Mission ${escapeBlessed(m.id)}:{/cyan-fg} ${escapeBlessed(m.title)} [${escapeBlessed(m.status)}, ${escapeBlessed(m.autonomy_mode)}]`);
+          const { formatMissionStep } = require("../../ui/format/mission");
+          const digest = buildMissionDigest(m);
+          if (digest.wake_retrying) logMessage("system", "  Retrying delivery to the main agent");
+          for (const step of digest.steps) {
+            for (const line of formatMissionStep(step)) logMessage("system", escapeBlessed(line));
+          }
+          return true;
+        }
+        if (["pause", "resume", "cancel"].includes(sub)) {
+          if (!missionId) {
+            logMessage("error", `Usage: /mission ${sub} <mission-id> [reason]`);
+            return true;
+          }
+          const current = readMission(root, missionId);
+          if (!current) {
+            logMessage("error", `Mission not found: ${escapeBlessed(missionId)}`);
+            return true;
+          }
+          await apply({ operation: sub, reason: args.slice(2).join(" ").trim(), expected_revision: current.revision || 0 });
+          return true;
+        }
+        if (["approve", "retry", "skip", "note"].includes(sub)) {
+          const seen = shownMissionDecisions.get(missionKey) || [];
+          const decision = args[2] ? seen.find(item => item.step_id === args[2]) : seen.length === 1 ? seen[0] : null;
+          if (!decision) {
+            logMessage("error", `Review /mission show ${escapeBlessed(missionId || "<id>")} first, then /mission ${sub} <id> <step> [note]`);
+            return true;
+          }
+          await apply({ operation: "resolve_blocker", ...decision, action: sub, note: args.slice(3).join(" ").trim() });
+          return true;
+        }
+        logMessage("error", "Usage: /mission list | show <id> | pause <id> | resume <id> | approve <id> [step] | retry <id> [step] | skip <id> [step] | note <id> <step> <text> | cancel <id>");
         return true;
       }
       case "task": {

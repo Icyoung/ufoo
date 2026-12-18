@@ -9,7 +9,7 @@ const { normalizeThinkingLevel, THINKING_LEVEL_ORDER } = require("../../../src/a
 
 describe("thinkingLevels & modelCapabilities", () => {
   test("THINKING_LEVEL_ORDER includes minimal and ultra without collapsing ultra to max", () => {
-    expect(THINKING_LEVEL_ORDER).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(THINKING_LEVEL_ORDER).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(normalizeThinkingLevel("minimal")).toBe("minimal");
     expect(normalizeThinkingLevel("ultra")).toBe("ultra");
     expect(normalizeThinkingLevel("xhigh")).toBe("xhigh");

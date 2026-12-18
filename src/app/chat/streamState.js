@@ -144,7 +144,7 @@ function createChatStreamState({
     const state = streams.get(key);
     if (!state) return;
     flushDeltas();
-    dispatch({ type: "stream/end", publisher: key });
+    dispatch({ type: "stream/end", publisher: key, ...(reason === "input.applied" && { continuing: true }) });
     if (typeof appendHistory === "function") {
       const full = state.parts.join("");
       const text = state.displayName

@@ -1,38 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="203.4863 389 845.1787 491" role="img" aria-labelledby="title">
+  <title id="title">ufoo — Painted Saturn</title>
   <defs>
-    <radialGradient id="bgGlow" cx="50%" cy="35%" r="65%">
-      <stop offset="0%" stop-color="#1e293b" />
-      <stop offset="60%" stop-color="#0e0e13" />
-      <stop offset="100%" stop-color="#09090b" />
-    </radialGradient>
-    <linearGradient id="planetGrad" x1="160" y1="150" x2="352" y2="362" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#60a5fa" />
-      <stop offset="50%" stop-color="#3b82f6" />
-      <stop offset="100%" stop-color="#1d4ed8" />
-    </linearGradient>
-    <linearGradient id="ringGrad" x1="72" y1="220" x2="440" y2="296" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.2" />
-      <stop offset="45%" stop-color="#e0f2fe" stop-opacity="0.95" />
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.3" />
-    </linearGradient>
+    <!-- The viewBox follows the orbit's horizontal bounds and the planet's vertical bounds. -->
+    <ellipse id="planet" cx="616" cy="634.5" rx="207" ry="245.5"/>
+    <clipPath id="planet-clip">
+      <use xlink:href="#planet"/>
+    </clipPath>
+    <path id="orbit" fill-rule="evenodd" d="M204 710 C214 647 399 567 633 544 C853 521 1031 532 1047 593 C1070 678 851 748 620 774 C392 801 192 785 204 710Z M315 680 C312 640 468 584 634 570 C800 551 927 559 933 595 C940 635 790 686 626 702 C450 721 319 716 315 680Z"/>
+    <clipPath id="front-half">
+      <path d="M0 746 L1254 572 V1254 H0Z"/>
+    </clipPath>
+    <mask id="rear-clearance" maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254">
+      <rect width="1254" height="1254" fill="white"/>
+      <use xlink:href="#planet" fill="black" stroke="black" stroke-width="20"/>
+    </mask>
+    <mask id="front-clearance" maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254">
+      <rect width="1254" height="1254" fill="white"/>
+      <use xlink:href="#orbit" clip-path="url(#front-half)" fill="black" stroke="black" stroke-width="20"/>
+    </mask>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
-  <rect x="8" y="8" width="496" height="496" rx="106" stroke="#ffffff" stroke-opacity="0.08" stroke-width="4" />
-  <ellipse
-    cx="256"
-    cy="264"
-    rx="184"
-    ry="56"
-    transform="rotate(-18 256 264)"
-    stroke="url(#ringGrad)"
-    stroke-width="22"
-  />
-  <circle cx="256" cy="256" r="108" fill="url(#planetGrad)" />
-  <circle cx="222" cy="218" r="34" fill="#ffffff" fill-opacity="0.18" />
-  <path
-    d="M84 316 C158 344 342 292 430 212"
-    stroke="url(#ringGrad)"
-    stroke-width="22"
-    stroke-linecap="round"
-  />
+  <g fill="#FA702B">
+    <use xlink:href="#orbit" mask="url(#rear-clearance)"/>
+    <g mask="url(#front-clearance)">
+      <g clip-path="url(#planet-clip)">
+        <use xlink:href="#planet" fill="#92271F"/>
+        <!-- Reuse the same curve for all three boundaries. -->
+        <defs>
+          <path id="ribbon-curve" d="M365.00 570.00 C387.33 563.68 409.67 557.36 432.00 555.00 C454.67 552.61 477.33 554.29 500.00 566.00 C533.33 583.22 566.67 622.11 600.00 648.00 C630.00 671.30 660.00 684.08 690.00 686.00 C716.67 687.71 743.33 680.85 770.00 672.00 C806.67 659.83 843.33 643.92 880.00 628.00 V250 H365.00Z"/>
+        </defs>
+        <use xlink:href="#ribbon-curve" transform="matrix(1 0.058 0 1 0 92.3)" fill="#CE4222"/>
+        <!-- Inherit the same solid orange as both passes of the orbit. -->
+        <use xlink:href="#ribbon-curve"/>
+        <use xlink:href="#ribbon-curve" transform="matrix(1 -0.058 0 1 0 -56.3)" fill="#FFBD60"/>
+      </g>
+    </g>
+    <use xlink:href="#orbit" clip-path="url(#front-half)"/>
+  </g>
 </svg>

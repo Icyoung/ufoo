@@ -5,6 +5,7 @@ export type RightInspectorTab = "changes" | "docs" | "context";
 export type WorktreePolicy = "auto" | "always" | "never";
 
 export type PermissionMode = "supervised" | "auto_edit" | "full_access";
+export type ReviewMode = "automatic" | "ask" | "manual";
 
 export type DiffViewMode = "unified" | "split";
 
@@ -14,7 +15,86 @@ export type BridgeTransportMode = "tauri" | "remote-p2p" | "remote-relay" | "pre
 
 export type MobileTab = "inbox" | "chat" | "changes";
 
-export type SettingsTabId = "general" | "models" | "engines" | "safety" | "remote" | "cli";
+export type SettingsTabId = "general" | "models" | "engines" | "plugins" | "safety" | "remote" | "cli";
+
+export type McpTransportType = "stdio" | "http" | "sse";
+export type McpScope = "global" | "project";
+
+export interface McpKeyValueView {
+  key: string;
+  value: string;
+  masked: boolean;
+  hasValue: boolean;
+}
+
+export interface McpToolSummary {
+  name: string;
+  description: string;
+  readOnly?: boolean;
+  disabled?: boolean;
+}
+
+export interface McpRuntimeStatus {
+  state: "idle" | "connected" | "error" | string;
+  toolCount: number | null;
+  tools?: McpToolSummary[];
+  latencyMs?: number | null;
+  updatedAt?: string | null;
+  error?: string;
+}
+
+export interface McpServerView {
+  id: string;
+  scope: McpScope;
+  effectiveScope: McpScope;
+  overridesGlobal?: boolean;
+  overriddenByProject?: boolean;
+  transport: McpTransportType;
+  enabled: boolean;
+  description?: string;
+  timeoutMs: number;
+  disabledTools: string[];
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  envEntries?: McpKeyValueView[];
+  envCount?: number;
+  url?: string;
+  headerEntries?: McpKeyValueView[];
+  headerCount?: number;
+  fingerprint?: string;
+  runtime?: McpRuntimeStatus;
+}
+
+export interface McpListResponse {
+  ok: boolean;
+  error?: string;
+  scope?: string;
+  hasProject?: boolean;
+  projectRoot?: string;
+  globalPath?: string;
+  projectPath?: string;
+  secretSentinel?: string;
+  globalServers?: McpServerView[];
+  projectServers?: McpServerView[];
+  effectiveServers?: McpServerView[];
+  errors?: Array<{ id: string; scope: string; message: string }>;
+}
+
+export interface McpProbeResponse {
+  ok: boolean;
+  error?: string;
+  serverId?: string;
+  scope?: string;
+  transport?: string;
+  state?: string;
+  latencyMs?: number;
+  serverInfo?: { name?: string; version?: string } | null;
+  tools?: McpToolSummary[];
+  resources?: Array<{ uri: string; name?: string; mimeType?: string }>;
+  prompts?: Array<{ name: string; description?: string }>;
+  snapshot?: McpListResponse;
+}
 
 export type RemotePairingState = "idle" | "pairing" | "connecting" | "connected" | "error";
 
@@ -175,6 +255,10 @@ export interface WorkerSummary {
   permission_mode?: PermissionMode | string;
   pinned?: boolean;
   pinned_at?: string;
+  created_at?: string;
+  last_active_at?: string;
+  online?: boolean;
+  runtime_status?: string;
 }
 
 export interface RecoverableItem {
@@ -189,6 +273,8 @@ export interface ArchivedSessionItem {
   label: string;
   type: string;
   archived_at?: string;
+  created_at?: string;
+  last_active_at?: string;
   worktree_branch?: string;
   recoverable?: boolean;
   active?: boolean;
@@ -197,6 +283,9 @@ export interface ArchivedSessionItem {
 
 export interface ProjectTreeNode {
   pinned?: boolean;
+  pinned_at?: string | null;
+  last_active_at?: string;
+  available?: boolean;
   id: string;
   label: string;
   root: string;
@@ -207,6 +296,11 @@ export interface ProjectTreeNode {
   selectedWorkerId: string;
   mainBusy: boolean;
   waitingUser: boolean;
+  activeMissionCount?: number;
+  needsYouMissionCount?: number;
+  missionProgress?: string;
+  automationActiveCount?: number;
+  automationPaused?: boolean;
   conversationId: string;
   workers: WorkerSummary[];
   recoverable: RecoverableItem[];
@@ -234,6 +328,17 @@ export interface PlanItem {
   status: PlanItemStatus;
 }
 
+export interface GeneratedImage {
+  path: string;
+  open_path?: string;
+  width: number;
+  height: number;
+  bytes: number;
+  revision: string;
+}
+
+export type TurnOutcome = "completed" | "paused" | "cancelled" | "failed" | "interrupted";
+
 export interface TranscriptEntry {
   id: string;
   kind: string;
@@ -256,7 +361,10 @@ export interface TranscriptEntry {
   turn_id?: string;
   tool_name?: string;
   tool_status?: "running" | "done" | "error";
+  generated_image?: GeneratedImage;
   duration_ms?: number;
+  ended_at?: string;
+  turn_outcome?: TurnOutcome | string;
   changed_files?: SessionChangedFile[];
 }
 
@@ -270,6 +378,9 @@ export interface PendingInteraction {
   taskRunId?: string;
   createdAt?: string;
   queue_count?: number;
+  blocker?: { draining?: boolean; last_note?: string };
+  missionId?: string;
+  stepId?: string;
   projectRoot?: string;
   agentId?: string;
   toolName?: string;
@@ -290,6 +401,10 @@ export interface MultiPaneFrame {
   pending_interaction?: PendingInteraction | null;
   changed_files?: SessionChangedFile[];
   revision?: number;
+  started_at?: number;
+  last_turn_duration_ms?: number;
+  last_turn_outcome?: string;
+  last_turn_ended_at?: string;
   activity_detail?: string;
   input: string;
   input_revision: number;
@@ -318,6 +433,10 @@ export interface WorkerViewFrame {
   reports?: WorkerReportItem[];
   status: string;
   busy: boolean;
+  started_at?: number;
+  last_turn_duration_ms?: number;
+  last_turn_outcome?: string;
+  last_turn_ended_at?: string;
   usage: string;
   plan: string[];
   plan_items?: PlanItem[];
@@ -501,6 +620,69 @@ export interface MemoryItem {
   updated_at: string;
 }
 
+export interface MissionStepDigest {
+  id: string;
+  title: string;
+  status: string;
+  depends_on: string[];
+  assignee?: string;
+  delegated_task_id?: string;
+  retry: string;
+  gate: boolean;
+  has_verify: boolean;
+  verification?: "not_run" | "passed" | "failed" | "unknown" | "stale";
+  execution?: "main" | "worker" | "integrate";
+  attempt?: number;
+  version?: string;
+  write_scope?: string[];
+  read_only?: boolean;
+  acceptance_criteria?: string[];
+  pending_verification?: boolean;
+  stale_input?: string;
+  replan_pending?: string;
+  evidence?: string[];
+  checks?: Array<{ command: string; ok: boolean; exit?: number }>;
+  delivery?: {
+    phase: string;
+    pending: number;
+    accepted: number;
+    missing: Array<{ task_id: string; worker_id: string; reason: string }>;
+    previous_workers?: string[];
+    waiting_for_user?: boolean;
+    summary?: string;
+    evidence?: string[];
+  };
+  summary?: string;
+  blocker?: { kind?: string; reason?: string; excerpt?: string; draining?: boolean };
+}
+
+export interface MissionDigestItem {
+  id: string;
+  title: string;
+  goal: string;
+  status: string;
+  autonomy_mode: string;
+  revision: number;
+  progress: string;
+  counts?: { done: number; skipped: number; total: number };
+  blocker?: { kind?: string; reason?: string; step_id?: string } | null;
+  updated_at: string;
+  steps: MissionStepDigest[];
+  wake_retrying?: boolean;
+  pending_wakes?: number;
+}
+
+export interface AutomationTaskDigest {
+  id: string;
+  kind: "schedule" | "heartbeat" | string;
+  title: string;
+  missionId?: string;
+  paused: boolean;
+  tickCount: number;
+  maxRuns: number;
+  targets: string[];
+}
+
 export interface WorkspaceContextSnapshot {
   projectRoot: string;
   decisions: DecisionItem[];
@@ -508,6 +690,26 @@ export interface WorkspaceContextSnapshot {
   archivedDecisionCount?: number;
   resolvedDecisionCount?: number;
   memories: MemoryItem[];
+  missions?: {
+    counts: {
+      total: number;
+      active: number;
+      needs_you: number;
+      paused: number;
+      completed: number;
+      failed: number;
+    };
+    active_missions: MissionDigestItem[];
+    recent_completed?: MissionDigestItem[];
+    recent_terminal?: MissionDigestItem[];
+  };
+  automations?: {
+    global_paused: boolean;
+    total: number;
+    active: number;
+    paused: number;
+    tasks: AutomationTaskDigest[];
+  };
 }
 
 export interface CompletionItem {
@@ -584,8 +786,14 @@ export interface SettingsSnapshot {
   agent_thinking?: string;
   agent_base_url?: string;
   custom_base_url?: string;
+  image_provider?: "auto" | "codex" | "agy" | "gemini" | "grok" | "openai" | "off";
   worktree_policy?: WorktreePolicy;
   permission_mode?: PermissionMode;
+  agent_permission_mode?: PermissionMode;
+  change_review_enabled?: boolean;
+  change_review_mode?: ReviewMode;
+  change_review_metrics?: boolean;
+  default_worker_agent?: string;
   acp_agents?: Array<{ id: string; label?: string; command: string; args?: string[] }>;
   worker_defaults?: WorkerDefaultsConfig;
   provider_options?: Array<{ value: string; label: string }>;

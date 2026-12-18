@@ -144,7 +144,10 @@ describe("projects registry", () => {
     const result = archiveMissingProjectRuntimes({ runtimeDir, dryRun: false });
     expect(result.projects.map((row) => row.project_id)).toEqual([missing.project_id]);
     expect(listProjectRuntimes({ runtimeDir })).toHaveLength(3);
-    const original = JSON.parse(fs.readFileSync(path.join(result.archive_dir, `${missing.project_id}.json`), "utf8"));
+    const archivedRows = listProjectRuntimes({ runtimeDir, includeArchived: true });
+    const original = archivedRows.find((row) => row.project_id === missing.project_id);
+    expect(original).toBeDefined();
+    expect(original.visibility).toBe("archived");
     expect(original.project_root).toBe(missing.project_root);
   });
 

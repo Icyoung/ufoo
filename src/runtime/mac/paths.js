@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
+const { getUfooHome } = require("../../storage/home");
 
 /**
  * Resolve the user-scoped macOS runtime home directory (`~/.ufoo/mac/`).
@@ -11,7 +12,7 @@ const path = require("path");
 function macHomeDir(env = process.env) {
   const override = String(env.UFOO_MAC_HOME || "").trim();
   if (override) return path.resolve(override);
-  return path.join(os.homedir(), ".ufoo", "mac");
+  return path.join(getUfooHome(env), "mac");
 }
 
 function macBinDir(env = process.env) {

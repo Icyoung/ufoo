@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useCallback } from "react";
+import { t } from "../appearance";
 import {
   ufooBridge,
   type RemoteDeepLinkParams,
@@ -68,10 +69,12 @@ export interface WorkspaceState {
   packageVersion: string;
   statusText: string;
   busy: boolean;
+  busyStartedAt: number;
   controllerRoot: string;
   activeRoot: string;
   scope: "controller" | "project";
   stageTarget: StageTarget;
+  treeRevision: number;
   projects: ProjectTreeNode[];
   engineCatalog: EngineCatalogItem[];
   entries: TranscriptEntry[];
@@ -138,10 +141,12 @@ const initialState: WorkspaceState = {
   packageVersion: "",
   statusText: "Connecting to GlobalDaemon…",
   busy: false,
+  busyStartedAt: 0,
   controllerRoot: "",
   activeRoot: "",
   scope: "controller",
   stageTarget: { kind: "project_main", agentId: "" },
+  treeRevision: 0,
   projects: [],
   engineCatalog: DEFAULT_ENGINES,
   entries: [],
@@ -165,6 +170,7 @@ const initialState: WorkspaceState = {
     agent_thinking: "medium",
     worktree_policy: "never",
     permission_mode: "auto_edit",
+    default_worker_agent: "codex",
   },
   completions: [],
   completionsText: "",
@@ -240,6 +246,32 @@ function frameForTarget(state: WorkspaceState, root: string, target: StageTarget
     ? frame : null;
 }
 
+function mainBusyForRoot(projects: ProjectTreeNode[], root: string): boolean {
+  if (!root) return false;
+  const match = projects.find((p) => p.root === root);
+  return Boolean(match?.mainBusy);
+}
+
+function projectSwitchReset(projects: ProjectTreeNode[], nextRoot: string) {
+  const nextBusy = mainBusyForRoot(projects, nextRoot);
+  return {
+    entries: [] as TranscriptEntry[],
+    busy: nextBusy,
+    busyStartedAt: 0,
+    statusText: nextBusy ? "Thinking…" : "ready",
+    planLines: [] as string[],
+    planItems: [] as PlanItem[],
+    pendingInteraction: null as PendingInteraction | null,
+    pendingInteractions: [] as PendingInteraction[],
+    cronTasks: [] as CronTask[],
+    backgroundTasks: [] as BackgroundTask[],
+    completions: [] as CompletionItem[],
+    completionsText: "",
+    targetAgent: "",
+    promptPrefix: "› ",
+  };
+}
+
 function withNavHistory(nextState: WorkspaceState): WorkspaceState {
   const entry = buildNavEntry(nextState.scope, nextState.activeRoot, nextState.stageTarget);
   if (!entry) return nextState;
@@ -286,7 +318,7 @@ type Action =
   | { type: "TRANSPORT_UPDATE"; snapshot: RemoteTransportSnapshot }
   | { type: "TOGGLE_LEFT_SIDEBAR" }
   | { type: "TOGGLE_RIGHT_INSPECTOR"; open?: boolean }
-  | { type: "SET_RIGHT_TAB"; tab: RightInspectorTab }
+  | { type: "SET_RIGHT_TAB"; tab: RightInspectorTab; docs?: WorkspaceDocsSnapshot }
   | { type: "SET_DIFF_VIEW_MODE"; mode: DiffViewMode }
   | { type: "SET_LEFT_SIDEBAR_WIDTH"; width: number }
   | { type: "SET_RIGHT_INSPECTOR_WIDTH"; width: number }
@@ -311,6 +343,12 @@ type Action =
   | { type: "SET_MAIN_BUSY_OPTIMISTIC"; busy: boolean; statusText?: string }
   | { type: "CLEAR_COMPLETIONS" }
   | { type: "SHOW_TOAST"; message: string };
+
+// Mission blockers belong to the cross-project inbox. Only a chat
+// interaction may take over the composer or its keyboard shortcuts.
+function chatHead(queue: PendingInteraction[]) {
+  return queue.find(item => item.kind !== "mission_blocker") || null;
+}
 
 function normalizePendingInteractions(
   queueRaw: unknown,
@@ -357,7 +395,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         rightInspectorOpen: action.open !== undefined ? action.open : !state.rightInspectorOpen,
       };
     case "SET_RIGHT_TAB":
-      return { ...state, rightTab: action.tab, rightInspectorOpen: true };
+      return { ...state, rightTab: action.tab, rightInspectorOpen: true, docsSnapshot: action.docs ?? state.docsSnapshot };
     case "SET_DIFF_VIEW_MODE":
       return { ...state, diffViewMode: action.mode };
     case "SET_LEFT_SIDEBAR_WIDTH":
@@ -387,13 +425,14 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       const nextRoot = action.scope === "controller" ? state.controllerRoot : (action.root ?? state.activeRoot);
       const nextEntry = buildNavEntry(nextScope, nextRoot, action.target);
       const pendingKey = navEntryKey(nextEntry);
+      const switchingRoot = Boolean(nextRoot && nextRoot !== state.activeRoot);
       const recorded = withNavHistory({
         ...state,
         scope: nextScope,
         activeRoot: nextRoot,
         stageTarget: action.target,
         workerSingleFrame: frameForTarget(state, nextRoot, action.target),
-        ...(nextRoot !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
+        ...(switchingRoot ? projectSwitchReset(state.projects, nextRoot) : {}),
         navPendingKey: "",
         navPendingUntil: 0,
       });
@@ -406,16 +445,18 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     case "NAV_SET_INDEX": {
       const target = action.target;
       const pendingKey = navEntryKey(target);
+      const nextRoot = target.scope === "controller" ? state.controllerRoot : target.root;
+      const switchingRoot = Boolean(nextRoot && nextRoot !== state.activeRoot);
       return {
         ...state,
         navIndex: action.index,
         navPendingKey: pendingKey,
         navPendingUntil: Date.now() + 1800,
         scope: target.scope,
-        activeRoot: target.scope === "controller" ? state.controllerRoot : target.root,
+        activeRoot: nextRoot,
         stageTarget: target.stageTarget,
         workerSingleFrame: frameForTarget(state, target.root, target.stageTarget),
-        ...(target.root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
+        ...(switchingRoot ? projectSwitchReset(state.projects, nextRoot) : {}),
       };
     }
     case "SET_WINDOW_MODE_OPTIMISTIC":
@@ -448,6 +489,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return {
         ...state,
         busy: action.busy,
+        busyStartedAt: action.busy ? (state.busy && state.busyStartedAt ? state.busyStartedAt : Date.now()) : 0,
         statusText: action.statusText || (action.busy ? "Thinking…" : "ready"),
       };
     case "CLEAR_COMPLETIONS":
@@ -462,17 +504,52 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           ...state,
           connected: true,
           connectionState: "connected",
+          treeRevision: 0,
           packageVersion: String(payload.package_version || state.packageVersion),
           statusText: "ready",
         };
       }
       const projectId = action.envelope.scope?.project_id;
-      if (name.startsWith("transcript.") && projectId && projectId !== state.activeRoot) return state;
+      const isProjectScopedSessionEvent =
+        name.startsWith("transcript.") ||
+        name.startsWith("stream.") ||
+        name.startsWith("thinking.") ||
+        name.startsWith("tool.") ||
+        name === "status.set" ||
+        name === "plan.set" ||
+        name === "prompt.set_prefix" ||
+        name === "agents.snapshot" ||
+        name === "queue.snapshot" ||
+        name === "cron.snapshot" ||
+        name === "interaction.request" ||
+        name === "interaction.clear" ||
+        name === "multi.pane.frame";
+      if (isProjectScopedSessionEvent && projectId && state.activeRoot && projectId !== state.activeRoot) {
+        return state;
+      }
+      const incomingTreeRev = typeof payload.tree_revision === "number" ? payload.tree_revision : null;
+      const canApplyProjects =
+        Array.isArray(payload.projects) &&
+        (incomingTreeRev === null || incomingTreeRev >= state.treeRevision);
+      const nextProjects = canApplyProjects ? (payload.projects as ProjectTreeNode[]) : state.projects;
+      const nextTreeRevision =
+        canApplyProjects && incomingTreeRev !== null ? incomingTreeRev : state.treeRevision;
       if (state.navPendingKey && Date.now() < state.navPendingUntil && payload.stage_target &&
           (name === "projects.tree" || name === "app.snapshot" || name === "handoff.state")) {
         const root = payload.active_root || payload.project_root || state.activeRoot;
         const scope = payload.scope || state.scope;
-        if (navEntryKey(buildNavEntry(scope, root, payload.stage_target)) !== state.navPendingKey) return state;
+        if (navEntryKey(buildNavEntry(scope, root, payload.stage_target)) !== state.navPendingKey) {
+          // Never drop sidebar tree updates during optimistic navigation; only
+          // suppress stale stageTarget/activeRoot rebound.
+          if (canApplyProjects && (name === "projects.tree" || name === "app.snapshot")) {
+            return {
+              ...state,
+              projects: nextProjects,
+              treeRevision: nextTreeRevision,
+            };
+          }
+          return state;
+        }
       }
       if (name === "host.connection") {
         const raw = String(payload.state || (payload.connected ? "connected" : "reconnecting"));
@@ -510,7 +587,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const switchedProject = Boolean(nextActiveRoot && state.activeRoot && nextActiveRoot !== state.activeRoot);
         const nextStageTarget = payload.stage_target || state.stageTarget;
         const nextQueue = normalizePendingInteractions(payload.pending_interactions, payload.pending_interaction);
-        const nextHead = (payload.pending_interaction as PendingInteraction | null) || nextQueue[0] || null;
+        const nextHead = chatHead(nextQueue);
         return withNavHistory({
           ...state,
           connected: nextConn === "connected",
@@ -518,6 +595,9 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           packageVersion: String(payload.package_version || state.packageVersion),
           statusText: String(payload.status || "ready"),
           busy: typeof payload.busy === "boolean" ? payload.busy : false,
+          busyStartedAt: payload.busy
+            ? (Number(payload.started_at) || (!switchedProject && state.busy && state.busyStartedAt ? state.busyStartedAt : Date.now()))
+            : 0,
           controllerRoot: String(payload.controller_root || state.controllerRoot),
           activeRoot: nextActiveRoot,
           scope: payload.scope === "project" ? "project" : "controller",
@@ -547,7 +627,8 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
               : state.queuedMessages,
           cronTasks: Array.isArray(payload.cron) ? payload.cron : switchedProject ? [] : state.cronTasks,
           windowMode: (win.mode as WindowMode) || "main",
-          projects: Array.isArray(payload.projects) ? payload.projects : state.projects,
+          treeRevision: nextTreeRevision,
+          projects: nextProjects,
           engineCatalog: Array.isArray(payload.engine_catalog) && payload.engine_catalog.length > 0
             ? (payload.engine_catalog as EngineCatalogItem[])
             : state.engineCatalog,
@@ -563,17 +644,20 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       }
       if (name === "projects.tree") {
         const upgraded = state.connectionState === "connecting" ? "connected" : state.connectionState;
+        const nextRoot = String(payload.active_root || state.activeRoot);
+        const switchingRoot = Boolean(payload.active_root && payload.active_root !== state.activeRoot);
         return withNavHistory({
           ...state,
           connected: upgraded === "connected",
           connectionState: upgraded,
           controllerRoot: String(payload.controller_root || state.controllerRoot),
-          activeRoot: String(payload.active_root || state.activeRoot),
+          activeRoot: nextRoot,
           scope: payload.scope === "project" ? "project" : "controller",
-          workerSingleFrame: frameForTarget(state, payload.active_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.active_root && payload.active_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
+          workerSingleFrame: frameForTarget(state, nextRoot, payload.stage_target || state.stageTarget),
+          ...(switchingRoot ? projectSwitchReset(nextProjects, nextRoot) : {}),
           stageTarget: payload.stage_target || state.stageTarget,
-          projects: Array.isArray(payload.projects) ? payload.projects : state.projects,
+          treeRevision: nextTreeRevision,
+          projects: nextProjects,
         });
       }
       if (name === "transcript.reset") {
@@ -592,10 +676,12 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       }
       if (name === "stream.start") {
         const id = String(payload.id || `stream-${Date.now()}`);
-        if (state.entries.some((e) => e.id === id)) return { ...state, busy: true };
+        const nextBusyStart = state.busyStartedAt || Date.now();
+        if (state.entries.some((e) => e.id === id)) return { ...state, busy: true, busyStartedAt: nextBusyStart };
         return {
           ...state,
           busy: true,
+          busyStartedAt: nextBusyStart,
           entries: [
             ...state.entries,
             {
@@ -612,10 +698,12 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const id = String(payload.id || "");
         const delta = String(payload.text || payload.delta || "");
         const found = state.entries.some((e) => e.id === id);
+        const nextBusyStart = state.busyStartedAt || Date.now();
         if (!found) {
           return {
             ...state,
             busy: true,
+            busyStartedAt: nextBusyStart,
             entries: [
               ...state.entries,
               {
@@ -631,6 +719,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         return {
           ...state,
           busy: true,
+          busyStartedAt: nextBusyStart,
           entries: state.entries.map((e) =>
             e.id === id ? { ...e, text: payload.reset ? delta : e.text + delta, streaming: true } : e
           ),
@@ -640,9 +729,12 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const id = String(payload.id || "");
         return {
           ...state,
-          busy: false,
+          busy: payload.continuing ? state.busy : false,
+          busyStartedAt: payload.continuing ? state.busyStartedAt : 0,
           entries: state.entries.map((e) => {
             if (!id || e.id === id) return { ...e, streaming: false };
+            if (payload.continuing) return e;
+            if (e.kind === "thinking" && e.streaming) return { ...e, streaming: false };
             if (e.kind === "tool" && e.tool_status === "running") return { ...e, tool_status: "done" };
             return e;
           }),
@@ -652,18 +744,21 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const id = String(payload.id || "thinking-live");
         const chunk = String(payload.text || "");
         const found = state.entries.some((e) => e.id === id);
+        const nextBusyStart = state.busyStartedAt || Date.now();
         if (!found) {
           return {
             ...state,
             busy: true,
-            entries: [...state.entries, { id, kind: "thinking", text: chunk, expanded: false }],
+            busyStartedAt: nextBusyStart,
+            entries: [...state.entries, { id, kind: "thinking", text: chunk, expanded: false, streaming: true }],
           };
         }
         return {
           ...state,
           busy: true,
+          busyStartedAt: nextBusyStart,
           entries: state.entries.map((e) =>
-            e.id === id ? { ...e, text: payload.reset ? chunk : e.text + chunk } : e
+            e.id === id ? { ...e, text: payload.reset ? chunk : e.text + chunk, streaming: true } : e
           ),
         };
       }
@@ -672,14 +767,20 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const summary = String(payload.summary || payload.text || "Tool execution");
         const detail = String(payload.detail || payload.expanded_text || "");
         const toolName = payload.tool_name ? String(payload.tool_name) : undefined;
+        const image = payload.generated_image as TranscriptEntry["generated_image"];
+        const durationMs = typeof payload.duration_ms === "number" && Number.isFinite(payload.duration_ms)
+          ? payload.duration_ms
+          : undefined;
         const toolStatus = (payload.tool_status || (name === "tool.start" ? "running" : "done")) as
           | "running"
           | "done"
           | "error";
         const exists = state.entries.some((e) => e.id === id);
+        const nextBusy = name === "tool.start" ? true : state.busy;
         return {
           ...state,
-          busy: name === "tool.start" ? true : state.busy,
+          busy: nextBusy,
+          busyStartedAt: nextBusy ? (state.busyStartedAt || Date.now()) : state.busyStartedAt,
           entries: exists
             ? state.entries.map((e) =>
                 e.id === id
@@ -688,7 +789,9 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
                       text: summary,
                       detail: detail || e.detail,
                       ...(toolName ? { tool_name: toolName } : {}),
+                      ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
                       tool_status: toolStatus,
+                      generated_image: image,
                     }
                   : e
               )
@@ -700,7 +803,9 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
                   text: summary,
                   detail,
                   ...(toolName ? { tool_name: toolName } : {}),
+                  ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
                   tool_status: toolStatus,
+                  generated_image: image,
                   expanded: false,
                 },
               ],
@@ -708,17 +813,23 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       }
       if (name === "status.set") {
         const nextBusy = typeof payload.busy === "boolean" ? payload.busy : state.busy;
+        const payloadStartedAt = typeof payload.started_at === "number" && Number.isFinite(payload.started_at) && payload.started_at > 0
+          ? payload.started_at
+          : 0;
         return {
           ...state,
           statusText: String(payload.text || "ready"),
           busy: nextBusy,
+          busyStartedAt: nextBusy
+            ? (payloadStartedAt || state.busyStartedAt || Date.now())
+            : 0,
           ...(!nextBusy
             ? {
-                entries: state.entries.map((e) =>
-                  e.kind === "tool" && e.tool_status === "running"
-                    ? { ...e, tool_status: "done" }
-                    : e
-                ),
+                entries: state.entries.map((e) => {
+                  if (e.kind === "tool" && e.tool_status === "running") return { ...e, tool_status: "done" };
+                  if (e.streaming) return { ...e, streaming: false };
+                  return e;
+                }),
               }
             : {}),
         };
@@ -731,7 +842,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         const queue = normalizePendingInteractions(payload.queue, head);
         return {
           ...state,
-          pendingInteraction: head && head.id ? head : (queue[0] || null),
+          pendingInteraction: chatHead(queue),
           pendingInteractions: queue,
         };
       }
@@ -741,7 +852,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           return {
             ...state,
             pendingInteractions: nextQueue,
-            pendingInteraction: nextQueue[0] || null,
+            pendingInteraction: chatHead(nextQueue),
           };
         }
         const targetId = String(payload?.id || "").trim();
@@ -750,7 +861,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           const nextHead =
             state.pendingInteraction && state.pendingInteraction.id !== targetId
               ? state.pendingInteraction
-              : (nextQueue[0] || null);
+              : (chatHead(nextQueue));
           return {
             ...state,
             pendingInteraction: nextHead,
@@ -830,11 +941,13 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
         return { ...state, workerSingleFrame: frame };
       }
       if (name === "handoff.state") {
+        const nextRoot = String(payload.project_root || state.activeRoot);
+        const switchingRoot = Boolean(payload.project_root && payload.project_root !== state.activeRoot);
         return withNavHistory({
           ...state,
-          activeRoot: String(payload.project_root || state.activeRoot),
-          workerSingleFrame: frameForTarget(state, payload.project_root || state.activeRoot, payload.stage_target || state.stageTarget),
-          ...(payload.project_root && payload.project_root !== state.activeRoot ? { entries: [], cronTasks: [], backgroundTasks: [], completions: [], completionsText: "" } : {}),
+          activeRoot: nextRoot,
+          workerSingleFrame: frameForTarget(state, nextRoot, payload.stage_target || state.stageTarget),
+          ...(switchingRoot ? projectSwitchReset(state.projects, nextRoot) : {}),
           stageTarget: payload.stage_target || state.stageTarget,
           windowMode: (payload.window_mode as WindowMode) || state.windowMode,
           ...(payload.doc_path ? { rightTab: "docs" as RightInspectorTab, rightInspectorOpen: true } : {}),
@@ -927,7 +1040,8 @@ interface WorkspaceContextValue {
     id: string,
     answer: string,
     cancelled?: boolean,
-    dismissAll?: boolean
+    dismissAll?: boolean,
+    missionAction?: string
   ) => Promise<void>;
   notifyToast: (msg: string) => void;
 }
@@ -1176,16 +1290,25 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [notifyToast]);
 
   const openDocInInspector = useCallback(async (filePath: string) => {
-    dispatch({ type: "SET_RIGHT_TAB", tab: "docs" });
-    if (window.matchMedia("(max-width: 767px)").matches) dispatch({ type: "SET_MOBILE_TAB", tab: "changes" });
-    await ufooBridge.sendCommand("workspace.docs", { filePath });
-  }, []);
+    try {
+      // Mount the reader with the selected file. An empty DocsPane would
+      // request the default document and race the explicit selection.
+      const result = await ufooBridge.sendCommand<{ ok: boolean; data?: WorkspaceDocsSnapshot; error?: string }>(
+        "workspace.docs", { filePath }
+      );
+      if (!result.ok) throw new Error(result.error || t("Could not open file"));
+      dispatch({ type: "SET_RIGHT_TAB", tab: "docs", docs: result.data });
+      if (window.matchMedia("(max-width: 767px)").matches) dispatch({ type: "SET_MOBILE_TAB", tab: "changes" });
+    } catch (error) {
+      notifyToast(error instanceof Error ? error.message : t("Could not open file"));
+    }
+  }, [notifyToast]);
 
   const setPermissionMode = useCallback(async (mode: PermissionMode, agentId = "") => {
     try {
       const res = await ufooBridge.sendCommand<{ ok: boolean; error?: string }>(
         "session.set_permission",
-        agentId ? { mode, agent_id: agentId } : { mode }
+        { mode, agent_id: agentId, project_root: state.activeRoot }
       );
       if (res?.ok) {
         const labels: Record<PermissionMode, string> = {
@@ -1200,7 +1323,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       notifyToast(err instanceof Error ? err.message : "Failed to update permission mode");
     }
-  }, [notifyToast]);
+  }, [notifyToast, state.activeRoot]);
 
   const configureAgentRuntime = useCallback(async (
     agentId: string,
@@ -1251,13 +1374,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [notifyToast]);
 
   const respondInteraction = useCallback(
-    async (id: string, answer: string, cancelled = false, dismissAll = false) => {
-      await ufooBridge.sendCommand("interaction.respond", {
+    async (id: string, answer: string, cancelled = false, dismissAll = false, missionAction?: string) => {
+      const result = await ufooBridge.sendCommand("interaction.respond", {
+        ...(missionAction && { mission_action: missionAction }),
         id,
         text: answer,
         cancelled,
         ...(dismissAll ? { dismiss_all: true } : {}),
       });
+      if (result?.ok === false) throw new Error(result.error || "Response failed");
+      if (missionAction && (result?.ok !== true || result.action !== missionAction || !result.mission_id)) {
+        throw new Error(t("Action not confirmed. Check the mission before retrying."));
+      }
     },
     []
   );

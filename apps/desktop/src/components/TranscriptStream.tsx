@@ -1,17 +1,17 @@
-import { t } from "../appearance";
+import { t, useAppearance, type Language } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CaretDown, CaretRight, CaretUp, Copy, Eraser, FileText, Image as ImageIcon, Sparkle } from "@phosphor-icons/react";
-import type { PendingInteraction, PlanItem, PlanItemStatus, SessionChangedFile, TranscriptEntry } from "../types";
-import { BrandIcon } from "./BrandIcon";
+import { CaretDown, CaretRight, CaretUp, Check, Copy, Eraser, FileText, Image as ImageIcon, Sparkle } from "@phosphor-icons/react";
+import type { GeneratedImage, PendingInteraction, PlanItem, PlanItemStatus, SessionChangedFile, TranscriptEntry, TurnOutcome } from "../types";
+import { BrandIcon, McpIcon, UFOO_LOGO_SRC } from "./BrandIcon";
 import { DotGridLoader } from "./DotGridLoader";
-import { MarkdownBlock } from "./MarkdownBlock";
+import { MarkdownBlock, type ImageRenderer } from "./MarkdownBlock";
+import { ChatImageCard } from "./WorkspaceFilePreview";
 import { extractSkillTags } from "./skillMarkup";
-
-const ufooWatermarkSrc = new URL("../assets/ufoo-watermark.png", import.meta.url).href;
 
 interface TranscriptStreamProps {
   entries: TranscriptEntry[];
+  imageRoot?: string;
   planLines?: string[];
   planItems?: PlanItem[];
   pendingInteraction?: PendingInteraction | null;
@@ -19,6 +19,7 @@ interface TranscriptStreamProps {
   onInspectWorkerInSide?: (agentHint: string) => void;
   onClearConversation?: () => Promise<void> | void;
   busy?: boolean;
+  busyStartedAt?: number;
   statusText?: string;
   changedFiles?: SessionChangedFile[];
   defaultSpeaker?: string;
@@ -30,6 +31,100 @@ interface TranscriptStreamProps {
   emptyHint?: string;
   emptyTitle?: string;
   emptySubtitle?: string;
+}
+
+function formatTurnDuration(ms: number): string {
+  const safeMs = Math.max(0, Math.round(ms));
+  if (safeMs < 1000) return "<1s";
+  const totalSecs = Math.floor(safeMs / 1000);
+  if (totalSecs < 60) return `${totalSecs}s`;
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  if (mins < 60) return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
+}
+
+function formatLiveElapsed(ms: number): string {
+  const safeMs = Math.max(0, Math.floor(ms));
+  const totalSecs = Math.floor(safeMs / 1000);
+  if (totalSecs < 60) return `${totalSecs}s`;
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  if (mins < 60) return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
+}
+
+function formatRelativeEndTime(iso: string, nowMs: number, language: Language): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 45) return t("Just now");
+  if (diffSec < 3600) {
+    const mins = Math.max(1, Math.floor(diffSec / 60));
+    if (language === "zh-Hans") return `${mins} 分钟前`;
+    if (language === "zh-Hant") return `${mins} 分鐘前`;
+    return mins === 1 ? "1 min ago" : `${mins} mins ago`;
+  }
+  if (diffSec < 86400) {
+    const hrs = Math.floor(diffSec / 3600);
+    if (language === "zh-Hans") return `${hrs} 小时前`;
+    if (language === "zh-Hant") return `${hrs} 小時前`;
+    return hrs === 1 ? "1 hr ago" : `${hrs} hrs ago`;
+  }
+  const days = Math.floor(diffSec / 86400);
+  if (days === 1) return t("Yesterday");
+  if (days < 30) {
+    if (language === "zh-Hans" || language === "zh-Hant") return `${days} 天前`;
+    return `${days} days ago`;
+  }
+  if (days < 365) {
+    const months = Math.max(1, Math.floor(days / 30));
+    if (language === "zh-Hans") return `${months} 个月前`;
+    if (language === "zh-Hant") return `${months} 個月前`;
+    return months === 1 ? "1 mo ago" : `${months} mos ago`;
+  }
+  const years = Math.max(1, Math.floor(days / 365));
+  if (language === "zh-Hans" || language === "zh-Hant") return `${years} 年前`;
+  return years === 1 ? "1 yr ago" : `${years} yrs ago`;
+}
+
+function formatExactTimestamp(iso: string): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function normalizeSpeakerDisplay(raw?: string): string {
@@ -276,6 +371,13 @@ function splitFileDisplay(relPath: string): { name: string; dir: string } {
   return { name: clean.slice(idx + 1), dir: clean.slice(0, idx) };
 }
 
+function isMcpToolEntry(entry?: TranscriptEntry): boolean {
+  if (!entry || entry.kind !== "tool") return false;
+  const name = String(entry.tool_name || "").trim().toLowerCase();
+  if (name === "mcp" || name.startsWith("mcp__")) return true;
+  return /^(?:failed:\s*)?mcp\b/i.test(cleanToolSummary(entry.text));
+}
+
 function describeClusterSummary(items: TranscriptEntry[]): string {
   const tools = items.filter((i) => i.kind === "tool");
   const thoughts = items.filter((i) => i.kind === "thinking");
@@ -287,11 +389,14 @@ function describeClusterSummary(items: TranscriptEntry[]): string {
   let edits = 0;
   let reads = 0;
   let messages = 0;
+  let mcpCalls = 0;
   let other = 0;
-  for (const t of tools) {
-    const name = String(t.tool_name || "").toLowerCase();
-    const text = cleanToolSummary(t.text).toLowerCase();
-    if (name === "bash" || name === "shell" || text.startsWith("bash ") || text.startsWith("ran ") || text.startsWith("failed: bash ") || text.startsWith("failed: ran ")) {
+  for (const item of tools) {
+    const name = String(item.tool_name || "").toLowerCase();
+    const text = cleanToolSummary(item.text).toLowerCase();
+    if (isMcpToolEntry(item)) {
+      mcpCalls += 1;
+    } else if (name === "bash" || name === "shell" || text.startsWith("bash ") || text.startsWith("ran ") || text.startsWith("failed: bash ") || text.startsWith("failed: ran ")) {
       commands += 1;
     } else if (
       /patch|edit|write|create|delete/.test(name) ||
@@ -309,6 +414,7 @@ function describeClusterSummary(items: TranscriptEntry[]): string {
 
   const parts: string[] = [];
   if (thoughts.length > 0 && tools.length <= 2) parts.push("Thought");
+  if (mcpCalls > 0) parts.push(`${mcpCalls} ${mcpCalls === 1 ? t("MCP call") : t("MCP calls")}`);
   if (commands > 0) parts.push(`${commands} ${commands === 1 ? t("command") : t("commands")}`);
   if (edits > 0) parts.push(`${edits} ${edits === 1 ? t("edit") : t("edits")}`);
   if (reads > 0) parts.push(`${reads} ${reads === 1 ? t("read") : t("reads")}`);
@@ -316,6 +422,7 @@ function describeClusterSummary(items: TranscriptEntry[]): string {
   if (other > 0) parts.push(`${other} ${other === 1 ? t("tool") : t("tools")}`);
 
   if (tools.length === 1 && thoughts.length === 0) {
+    if (tools[0].tool_name === "generate_image" && tools[0].tool_status === "error") return t("Image generation failed");
     return cleanToolSummary(tools[0].text);
   }
   return parts.join(", ");
@@ -377,16 +484,23 @@ function ActivityStepRow({
   const detail = stripAnsi(entry.detail || "").trim();
   const hasDetail = detail.length > 0 && detail !== summary;
   const isRunning = entry.tool_status === "running";
+  const isMcp = isMcpToolEntry(entry);
 
   return (
     <div className="text-[11.5px]">
       <button
         type="button"
         onClick={() => hasDetail && setOpen((v) => !v)}
-        className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors ${
+        className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors ${
           hasDetail ? "hover:bg-white/[0.04] cursor-pointer" : "cursor-default"
         }`}
       >
+        {isMcp && (
+          <McpIcon
+            size={12}
+            className={entry.tool_status === "error" ? "text-ui-rose-400" : "text-zinc-400"}
+          />
+        )}
         <span className="min-w-0 flex-1 overflow-hidden font-mono text-[11.5px]">
           <span
             className={`inline-block max-w-full truncate align-bottom ${
@@ -396,6 +510,11 @@ function ActivityStepRow({
             {summary}
           </span>
         </span>
+        {!isRunning && typeof entry.duration_ms === "number" && entry.duration_ms >= 1000 && (
+          <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-zinc-600">
+            {formatTurnDuration(entry.duration_ms)}
+          </span>
+        )}
         {hasDetail && (
           <span className="shrink-0 text-zinc-600">
             {open ? <CaretDown size={10} /> : <CaretRight size={10} />}
@@ -415,11 +534,13 @@ function ActivityCluster({
   items,
   isLive,
   statusText,
+  liveElapsed,
   onOpenFile,
 }: {
   items: TranscriptEntry[];
   isLive: boolean;
   statusText?: string;
+  liveElapsed?: string;
   onOpenFile?: (path: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -430,6 +551,7 @@ function ActivityCluster({
       return hint || "Thinking…";
     }
     if (latest?.kind === "tool") {
+      if (latest.tool_name === "generate_image" && latest.tool_status === "running") return t("Generating image…");
       if (latest.tool_status !== "running" && statusText === "Thinking…") return statusText;
       return cleanToolSummary(latest.text);
     }
@@ -437,6 +559,15 @@ function ActivityCluster({
   })();
 
   const completedSummary = describeClusterSummary(items);
+  const clusterTools = items.filter((i) => i.kind === "tool");
+  const showLiveMcpIcon =
+    latest?.kind === "tool" &&
+    isMcpToolEntry(latest) &&
+    !(latest.tool_status !== "running" && statusText === "Thinking…");
+  const showCompletedMcpIcon =
+    clusterTools.length > 0 && clusterTools.every((item) => isMcpToolEntry(item));
+  const completedMcpHasError =
+    showCompletedMcpIcon && clusterTools.some((item) => item.tool_status === "error");
 
   return (
     <div className="my-1">
@@ -444,9 +575,15 @@ function ActivityCluster({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="group flex max-w-full items-center gap-2 py-1 text-left text-[12.5px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+          className="group flex max-w-full items-center gap-1.5 py-1 text-left text-[12.5px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
         >
+          {showLiveMcpIcon && <McpIcon size={13} className="text-zinc-400 group-hover:text-zinc-200 transition-colors" />}
           <span className="inline-block min-w-0 max-w-full truncate agy-text-shimmer">{liveHeadline}</span>
+          {liveElapsed && (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+              {liveElapsed}
+            </span>
+          )}
           <span className="shrink-0 text-zinc-500 group-hover:text-zinc-300">
             {expanded ? <CaretDown size={11} /> : <CaretRight size={11} />}
           </span>
@@ -457,6 +594,16 @@ function ActivityCluster({
           onClick={() => setExpanded((v) => !v)}
           className="group inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-[12px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
         >
+          {showCompletedMcpIcon && (
+            <McpIcon
+              size={13}
+              className={
+                completedMcpHasError
+                  ? "text-ui-rose-400"
+                  : "text-zinc-500 group-hover:text-zinc-200 transition-colors"
+              }
+            />
+          )}
           <span className="truncate">{completedSummary}</span>
           <span className="shrink-0 text-zinc-600 group-hover:text-zinc-300">
             {expanded ? <CaretDown size={11} /> : <CaretRight size={11} />}
@@ -470,6 +617,151 @@ function ActivityCluster({
             <ActivityStepRow key={item.id} entry={item} onOpenFile={onOpenFile} />
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+function TurnHeaderSummary({
+  durationMs,
+  outcome,
+  activityItems,
+  onOpenFile,
+}: {
+  durationMs: number | null;
+  outcome: TurnOutcome | "";
+  activityItems: TranscriptEntry[];
+  onOpenFile?: (path: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const durText = durationMs !== null ? formatTurnDuration(durationMs) : "";
+  const hasSteps = activityItems.length > 0;
+  const tools = activityItems.filter((item) => item.kind === "tool");
+  const showMcpIcon = tools.length > 0 && tools.every((item) => isMcpToolEntry(item));
+  const mcpHasError = showMcpIcon && tools.some((item) => item.tool_status === "error");
+
+  const label = (() => {
+    if (outcome === "cancelled") return durText ? `${t("Stopped")} · ${durText}` : t("Stopped");
+    if (outcome === "failed") return durText ? `${t("Failed")} · ${durText}` : t("Failed");
+    if (outcome === "interrupted") return durText ? `${t("Interrupted")} · ${durText}` : t("Interrupted");
+    if (outcome === "paused") return durText ? `${t("Waiting for reply")} · ${durText}` : t("Waiting for reply");
+    if (durText) return `${t("Worked for")} ${durText}`;
+    if (hasSteps) return describeClusterSummary(activityItems);
+    return "";
+  })();
+
+  if (!label) return null;
+
+  const toneClass =
+    outcome === "failed" || outcome === "interrupted"
+      ? "text-ui-rose-400/85 hover:text-ui-rose-300"
+      : outcome === "paused"
+      ? "text-amber-400/85 hover:text-amber-300"
+      : outcome === "cancelled"
+      ? "text-zinc-400 hover:text-zinc-200"
+      : "text-zinc-500 hover:text-zinc-200";
+
+  const staticToneClass =
+    outcome === "failed" || outcome === "interrupted"
+      ? "text-ui-rose-400/85"
+      : outcome === "paused"
+      ? "text-amber-400/85"
+      : outcome === "cancelled"
+      ? "text-zinc-400"
+      : "text-zinc-500";
+
+  return (
+    <div className="my-0.5 select-none">
+      {hasSteps ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className={`group inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-[12px] tabular-nums transition-colors cursor-pointer ${toneClass}`}
+        >
+          {showMcpIcon && (
+            <McpIcon
+              size={13}
+              className={
+                mcpHasError
+                  ? "text-ui-rose-400"
+                  : "text-zinc-500 group-hover:text-zinc-200 transition-colors"
+              }
+            />
+          )}
+          <span className="truncate">{label}</span>
+          <span className="shrink-0 text-zinc-600 group-hover:text-zinc-300">
+            {expanded ? <CaretDown size={11} /> : <CaretRight size={11} />}
+          </span>
+        </button>
+      ) : (
+        <div className={`inline-flex max-w-full items-center gap-1.5 py-0.5 text-[12px] tabular-nums ${staticToneClass}`}>
+          <span className="truncate">{label}</span>
+        </div>
+      )}
+
+      {expanded && hasSteps && (
+        <div className="ml-2 mt-1 border-l border-white/[0.08] pl-2.5 py-0.5 space-y-0.5 select-text">
+          {activityItems.map((item) => (
+            <ActivityStepRow key={item.id} entry={item} onOpenFile={onOpenFile} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TurnFooterBar({
+  copyText,
+  endedAt,
+  nowMs,
+  language,
+}: {
+  copyText: string;
+  endedAt: string;
+  nowMs: number;
+  language: Language;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const relativeTime = endedAt ? formatRelativeEndTime(endedAt, nowMs, language) : "";
+  const exactTime = endedAt ? formatExactTimestamp(endedAt) : "";
+
+  if (!copyText && !relativeTime) return null;
+
+  const handleCopy = async () => {
+    const ok = await copyTextToClipboard(copyText);
+    if (!ok) return;
+    setCopied(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setCopied(false);
+    }, 2000);
+  };
+
+  return (
+    <div className="flex items-center gap-2 pt-0.5 pl-0.5 text-[11px] text-zinc-500 select-none">
+      {copyText && (
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          title={copied ? t("Copied") : t("Copy reply")}
+          aria-label={copied ? t("Copied") : t("Copy reply")}
+          className="inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200 transition-colors cursor-pointer"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+        </button>
+      )}
+      {relativeTime && (
+        <span title={exactTime} className="tabular-nums text-zinc-500/85">
+          {relativeTime}
+        </span>
       )}
     </div>
   );
@@ -710,8 +1002,10 @@ function PeerAgentStackCard({
   resolveSpeakerBrand,
   resolveSpeakerColor,
   onOpenFile,
+  renderImage,
 }: {
   items: PeerAgentMessage[];
+  renderImage?: ImageRenderer;
   resolveSpeakerBrand: (speakerName?: string, explicitBrand?: string) => string;
   resolveSpeakerColor: (speakerName?: string, senderId?: string, explicitColor?: string) => string;
   onOpenFile?: (path: string) => void;
@@ -732,7 +1026,7 @@ function PeerAgentStackCard({
         </div>
         {only.bodyText && (
           <div className="pl-0.5">
-            <MarkdownBlock text={only.bodyText} onOpenFile={onOpenFile} />
+            <MarkdownBlock text={only.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
           </div>
         )}
         <div className="pl-0.5">
@@ -857,7 +1151,7 @@ function PeerAgentStackCard({
         >
           {latest.bodyText && (
             <div className="text-[13px] leading-relaxed">
-              <MarkdownBlock text={latest.bodyText} onOpenFile={onOpenFile} />
+              <MarkdownBlock text={latest.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
             </div>
           )}
           <PeerAgentAttachments
@@ -883,7 +1177,7 @@ function PeerAgentStackCard({
                 </div>
                 {item.bodyText && (
                   <div className="pl-7 text-[13px] leading-relaxed">
-                    <MarkdownBlock text={item.bodyText} onOpenFile={onOpenFile} />
+                    <MarkdownBlock text={item.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
                   </div>
                 )}
                 <div className="pl-7">
@@ -903,6 +1197,7 @@ function PeerAgentStackCard({
 
 type StreamBlock =
   | { type: "entry"; entry: TranscriptEntry }
+  | { type: "image"; id: string; image: GeneratedImage }
   | { type: "plan"; id: string; title?: string; items: PlanItem[] }
   | { type: "cluster"; id: string; items: TranscriptEntry[] }
   | { type: "peer_cluster"; id: string; items: PeerAgentMessage[] };
@@ -911,7 +1206,21 @@ interface ConversationTurn {
   id: string;
   userEntry: TranscriptEntry | null;
   blocks: StreamBlock[];
+  activityItems: TranscriptEntry[];
   editedFiles: SessionChangedFile[];
+  durationMs: number | null;
+  endedAt: string;
+  outcome: TurnOutcome | "";
+  hasTurnMeta: boolean;
+  copyText: string;
+}
+
+function normalizeTurnOutcome(raw?: string): TurnOutcome | "" {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "completed" || s === "paused" || s === "cancelled" || s === "failed" || s === "interrupted") {
+    return s;
+  }
+  return "";
 }
 
 function groupConversationTurns(
@@ -923,15 +1232,41 @@ function groupConversationTurns(
   const turns: ConversationTurn[] = [];
   let current: ConversationTurn | null = null;
   let currentFilesMap = new Map<string, SessionChangedFile>();
+  let currentLastTs = "";
+  let currentReplyParts: string[] = [];
   const allSeenPaths = new Set<string>();
 
+  const finalizeCurrentMetadata = () => {
+    if (!current) return;
+    current.copyText = currentReplyParts.join("\n\n").trim();
+    if (!current.endedAt && currentLastTs) {
+      current.endedAt = currentLastTs;
+    }
+    if (current.durationMs === null && !current.hasTurnMeta && current.userEntry?.ts && current.endedAt) {
+      const startMs = Date.parse(current.userEntry.ts);
+      const endMs = Date.parse(current.endedAt);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs && endMs - startMs < 12 * 3600_000) {
+        current.durationMs = endMs - startMs;
+      }
+    }
+  };
+
   const startTurn = (userEntry: TranscriptEntry | null, idx: number) => {
+    finalizeCurrentMetadata();
     currentFilesMap = new Map<string, SessionChangedFile>();
+    currentLastTs = "";
+    currentReplyParts = [];
     current = {
       id: userEntry ? `turn-${userEntry.id}` : `turn-init-${idx}`,
       userEntry,
       blocks: [],
+      activityItems: [],
       editedFiles: [],
+      durationMs: null,
+      endedAt: "",
+      outcome: "",
+      hasTurnMeta: false,
+      copyText: "",
     };
     turns.push(current);
   };
@@ -955,15 +1290,35 @@ function groupConversationTurns(
   entries.forEach((entry, idx) => {
     if (entry.kind === "spacer" || entry.kind === "banner") return;
 
+    if (entry.kind === "turn_meta") {
+      if (!current) return;
+      if (typeof entry.duration_ms === "number" && Number.isFinite(entry.duration_ms) && entry.duration_ms >= 0) {
+        current.durationMs = Math.round(entry.duration_ms);
+      }
+      if (entry.ended_at) {
+        current.endedAt = entry.ended_at;
+      } else if (entry.ts) {
+        current.endedAt = entry.ts;
+      }
+      const normOutcome = normalizeTurnOutcome(entry.turn_outcome);
+      if (normOutcome) current.outcome = normOutcome;
+      current.hasTurnMeta = true;
+      return;
+    }
+
     // Human user message always opens a new conversation turn
     if (entry.kind === "user" && !isExternalUserSender(entry)) {
       startTurn(entry, idx);
       return;
     }
 
-    if (!current) {
+    // If the previous turn already settled (e.g. sequential delegated tasks in a worker pane),
+    // start a fresh turn for the next incoming prompt or response.
+    if (!current || current.hasTurnMeta) {
       startTurn(null, idx);
     }
+
+    if (entry.ts) currentLastTs = entry.ts;
 
     if (entry.kind === "plan") {
       const items = Array.isArray(entry.plan_items) && entry.plan_items.length > 0
@@ -981,12 +1336,18 @@ function groupConversationTurns(
     }
 
     if (entry.kind === "thinking" || entry.kind === "tool") {
+      if (entry.tool_name === "generate_image" && entry.tool_status === "done" && entry.generated_image) {
+        current!.blocks.push({ type: "image", id: `image-${entry.id}`, image: entry.generated_image });
+        allSeenPaths.add(entry.generated_image.path);
+        return;
+      }
       if (entry.changed_files && entry.changed_files.length > 0) {
         addTurnFiles(entry.changed_files);
       }
       if (isPlanBookkeepingTool(entry)) {
         return;
       }
+      current!.activityItems.push(entry);
       const prev = current!.blocks[current!.blocks.length - 1];
       if (prev && prev.type === "cluster") {
         prev.items.push(entry);
@@ -1012,8 +1373,17 @@ function groupConversationTurns(
       return;
     }
 
+    if (entry.kind === "assistant" || entry.kind === "agent" || entry.kind === "report") {
+      const clean = stripAnsi(entry.text || "").trim();
+      const attributedFallback = !entry.speaker ? parseAttributedSpeakerLine(clean) : null;
+      const body = (attributedFallback ? attributedFallback.body : clean).trim();
+      if (body) currentReplyParts.push(body);
+    }
+
     current!.blocks.push({ type: "entry", entry });
   });
+
+  finalizeCurrentMetadata();
 
   // Merge any worktree/session files edited outside tracked tool calls onto the latest turn
   if (turns.length > 0 && Array.isArray(sessionFallbackFiles) && sessionFallbackFiles.length > 0) {
@@ -1173,12 +1543,14 @@ function TranscriptContextMenu({
 
 export function TranscriptStream({
   entries,
+  imageRoot,
   planLines = [],
   planItems = [],
   pendingInteraction = null,
   onOpenFile,
   onClearConversation,
   busy = false,
+  busyStartedAt = 0,
   statusText = "",
   changedFiles = [],
   defaultSpeaker = "",
@@ -1190,6 +1562,20 @@ export function TranscriptStream({
   emptyHint,
   emptySubtitle,
 }: TranscriptStreamProps) {
+  const { language } = useAppearance();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const fallbackBusyStartRef = useRef<number>(0);
+  useEffect(() => {
+    if (busy) {
+      if (!busyStartedAt && !fallbackBusyStartRef.current) {
+        fallbackBusyStartRef.current = Date.now();
+      }
+      setNowMs(Date.now());
+    } else {
+      fallbackBusyStartRef.current = 0;
+    }
+  }, [busy, busyStartedAt]);
+  const effectiveBusyStart = busy ? (busyStartedAt > 0 ? busyStartedAt : fallbackBusyStartRef.current) : 0;
   const resolveSpeakerBrand = (speakerName?: string, explicitBrand?: string) => {
     if (explicitBrand) return explicitBrand;
     const raw = String(speakerName || "").trim();
@@ -1249,6 +1635,14 @@ export function TranscriptStream({
     () => groupConversationTurns(entries, changedFiles, defaultSpeakerNorm, fallbackPlanItems),
     [entries, changedFiles, defaultSpeakerNorm, fallbackPlanItems]
   );
+  const hasEndedTimestamps = useMemo(() => turns.some((turn) => Boolean(turn.endedAt)), [turns]);
+  useEffect(() => {
+    if (!busy && !hasEndedTimestamps) return;
+    const intervalMs = busy ? 1000 : 30_000;
+    const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [busy, hasEndedTimestamps]);
+  const liveElapsedText = busy && effectiveBusyStart > 0 ? formatLiveElapsed(Math.max(0, nowMs - effectiveBusyStart)) : "";
   const isEmpty = turns.length === 0 && !pendingInteraction && !busy;
   const friendlyPrompt = emptyHint || emptySubtitle || "What do you want to do now?";
 
@@ -1286,6 +1680,18 @@ export function TranscriptStream({
     if (resumeTimer.current === null) followBottom();
   }, [entries.length, entries[entries.length - 1]?.text, pendingInteraction?.id, busy]);
 
+  // Linked previews learn their aspect ratio after decoding. Follow a size
+  // change only if the reader was already following the latest message.
+  useLayoutEffect(() => {
+    const content = scrollRef.current?.firstElementChild;
+    if (!content || isEmpty || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (resumeTimer.current === null) followBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isEmpty]);
+
   return (
     <div
       ref={scrollRef}
@@ -1303,7 +1709,7 @@ export function TranscriptStream({
           }`}
         >
           <img
-            src={ufooWatermarkSrc}
+            src={UFOO_LOGO_SRC}
             alt=""
             aria-hidden="true"
             className={`pointer-events-none object-contain grayscale brightness-[1.9] ${
@@ -1315,7 +1721,7 @@ export function TranscriptStream({
               compact ? "mt-2 text-[14px]" : "mt-3 text-[18px]"
             }`}
           >
-            {friendlyPrompt}
+            {t(friendlyPrompt)}
           </p>
         </div>
       ) : (
@@ -1323,6 +1729,14 @@ export function TranscriptStream({
           {turns.map((turn, turnIndex) => {
             const isLastTurn = turnIndex === turns.length - 1;
             const turnIsLive = isLastTurn && busy;
+            const imagePath = (file: string) => file.startsWith("/") ? file : `${imageRoot}/${file}`;
+            const generated = new Set(turn.blocks.flatMap(block =>
+              block.type === "image" ? [imagePath(block.image.open_path || block.image.path)] : []));
+            const renderImage: ImageRenderer | undefined = imageRoot ? (file, label) => {
+              const filePath = imagePath(file);
+              if (generated.has(filePath)) return null;
+              return <ChatImageCard key={filePath} filePath={filePath} label={label} onOpenFile={onOpenFile} />;
+            } : undefined;
 
             return (
               <div key={turn.id} className="space-y-3">
@@ -1369,7 +1783,7 @@ export function TranscriptStream({
                         </div>
                         {bodyText && (
                           <div className="pl-0.5">
-                            <MarkdownBlock text={bodyText} onOpenFile={onOpenFile} />
+                            <MarkdownBlock text={bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
                           </div>
                         )}
                         {parsedAtts.length > 0 && (
@@ -1469,116 +1883,174 @@ export function TranscriptStream({
                   );
                 })()}
 
-                {turn.blocks.map((block, blockIndex) => {
-                  if (block.type === "plan") {
-                    return (
-                      <PlanCard
-                        key={block.id}
-                        items={block.items}
-                        isLive={turnIsLive}
-                      />
-                    );
-                  }
+                {(() => {
+                  const settledBlocks = turnIsLive
+                    ? turn.blocks
+                    : turn.blocks.filter((b) => b.type !== "cluster");
+                  const hasLeadingIncomingPeer =
+                    !turnIsLive &&
+                    !turn.userEntry &&
+                    settledBlocks.length > 0 &&
+                    settledBlocks[0].type === "peer_cluster" &&
+                    settledBlocks[0].items.some((item) => item.entry.kind === "user");
+                  const showTurnHeader =
+                    !turnIsLive &&
+                    (turn.hasTurnMeta || turn.durationMs !== null || turn.activityItems.length > 0);
+                  const turnHeaderNode = showTurnHeader ? (
+                    <TurnHeaderSummary
+                      key={`${turn.id}-header`}
+                      durationMs={turn.durationMs}
+                      outcome={turn.outcome}
+                      activityItems={turn.activityItems}
+                      onOpenFile={onOpenFile}
+                    />
+                  ) : null;
 
-                  if (block.type === "cluster") {
-                    const isVeryLastBlock = isLastTurn && blockIndex === turn.blocks.length - 1;
-                    const clusterHasRunning = block.items.some((item) => item.tool_status === "running");
-                    const isLive = isVeryLastBlock && (busy || clusterHasRunning);
-                    return (
-                      <ActivityCluster
-                        key={block.id}
-                        items={block.items}
-                        isLive={isLive}
-                        statusText={statusText}
-                        onOpenFile={onOpenFile}
-                      />
-                    );
-                  }
-
-                  if (block.type === "peer_cluster") {
-                    return (
-                      <PeerAgentStackCard
-                        key={block.id}
-                        items={block.items}
-                        resolveSpeakerBrand={resolveSpeakerBrand}
-                        resolveSpeakerColor={resolveSpeakerColor}
-                        onOpenFile={onOpenFile}
-                      />
-                    );
-                  }
-
-                  const { entry } = block;
-                  const cleanText = stripAnsi(entry.text || "");
-
-                  if (entry.kind === "error") {
-                    return (
-                      <div
-                        key={entry.id}
-                        className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-ui-rose-300 selectable-text"
-                      >
-                        <div className="whitespace-pre-wrap">{cleanText}</div>
-                      </div>
-                    );
-                  }
-
-                  if (entry.kind === "system" || entry.kind === "meta" || entry.kind === "success") {
-                    const attributed = parseAttributedSpeakerLine(cleanText);
-                    if (attributed) {
-                      const speakerLabel = normalizeSpeakerDisplay(attributed.speaker);
-                      const speakerBrand = resolveSpeakerBrand(attributed.speaker, entry.sender_type);
-                      const speakerColor = resolveSpeakerColor(attributed.speaker, entry.sender_id);
-                      return (
-                        <div key={entry.id} className="pt-1">
-                          <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
-                            <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
-                            <span>{speakerLabel}</span>
-                          </div>
-                          <div className="pl-0.5">
-                            <MarkdownBlock text={attributed.body} onOpenFile={onOpenFile} />
-                          </div>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div
-                        key={entry.id}
-                        className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-1.5 text-[12px] text-zinc-400 selectable-text"
-                      >
-                        <span className="font-mono whitespace-pre-wrap">{cleanText}</span>
-                      </div>
-                    );
-                  }
-
-                  // Assistant / Agent / Report / Bus message
-                  const attributedFallback = !entry.speaker ? parseAttributedSpeakerLine(cleanText) : null;
-                  const rawSpeaker = entry.speaker || attributedFallback?.speaker || defaultSpeaker || (entry.kind === "report" ? "ufoo" : "");
-                  const speakerLabel = normalizeSpeakerDisplay(rawSpeaker);
-                  const displayBody = attributedFallback ? attributedFallback.body : cleanText;
-                  const speakerBrand = resolveSpeakerBrand(rawSpeaker, entry.sender_type || (rawSpeaker === defaultSpeaker ? defaultSpeakerBrand : ""));
-                  const speakerColor = resolveSpeakerColor(
-                    rawSpeaker,
-                    entry.sender_id,
-                    rawSpeaker === defaultSpeaker ? defaultSpeakerColor : ""
-                  );
                   return (
-                    <div key={entry.id} className="pt-1">
-                      {speakerLabel && (
-                        <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
-                          <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
-                          <span>{speakerLabel}</span>
-                          {entry.streaming && <DotGridLoader size="xs" />}
-                        </div>
-                      )}
-                      <div className="pl-0.5">
-                        <MarkdownBlock text={displayBody} onOpenFile={onOpenFile} />
-                      </div>
-                    </div>
+                    <>
+                      {!hasLeadingIncomingPeer && turnHeaderNode}
+                      {settledBlocks.map((block, blockIndex) => {
+                        const renderBlock = () => {
+                          if (block.type === "plan") {
+                            return (
+                              <PlanCard
+                                key={block.id}
+                                items={block.items}
+                                isLive={turnIsLive}
+                              />
+                            );
+                          }
+
+                          if (block.type === "image") {
+                            return <ChatImageCard key={block.id} generated={block.image}
+                              filePath={block.image.open_path || block.image.path} onOpenFile={onOpenFile} />;
+                          }
+
+                          if (block.type === "cluster") {
+                            const isVeryLastBlock = isLastTurn && blockIndex === settledBlocks.length - 1;
+                            const clusterHasRunning = block.items.some((item) => item.tool_status === "running");
+                            const isLive = isVeryLastBlock && (busy || clusterHasRunning);
+                            return (
+                              <ActivityCluster
+                                key={block.id}
+                                items={block.items}
+                                isLive={isLive}
+                                statusText={statusText}
+                                liveElapsed={isLive ? liveElapsedText : undefined}
+                                onOpenFile={onOpenFile}
+                              />
+                            );
+                          }
+
+                          if (block.type === "peer_cluster") {
+                            return (
+                              <PeerAgentStackCard
+                                key={block.id}
+                                items={block.items}
+                                resolveSpeakerBrand={resolveSpeakerBrand}
+                                resolveSpeakerColor={resolveSpeakerColor}
+                                onOpenFile={onOpenFile}
+                                renderImage={renderImage}
+                              />
+                            );
+                          }
+
+                          const { entry } = block;
+                          const cleanText = stripAnsi(entry.text || "");
+
+                          if (entry.kind === "error") {
+                            return (
+                              <div
+                                key={entry.id}
+                                className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-ui-rose-300 selectable-text"
+                              >
+                                <div className="whitespace-pre-wrap">{cleanText}</div>
+                              </div>
+                            );
+                          }
+
+                          if (entry.kind === "system" || entry.kind === "meta" || entry.kind === "success") {
+                            const attributed = parseAttributedSpeakerLine(cleanText);
+                            if (attributed) {
+                              const speakerLabel = normalizeSpeakerDisplay(attributed.speaker);
+                              const speakerBrand = resolveSpeakerBrand(attributed.speaker, entry.sender_type);
+                              const speakerColor = resolveSpeakerColor(attributed.speaker, entry.sender_id);
+                              return (
+                                <div key={entry.id} className="pt-1">
+                                  <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
+                                    <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
+                                    <span>{speakerLabel}</span>
+                                  </div>
+                                  <div className="pl-0.5">
+                                    <MarkdownBlock text={attributed.body} onOpenFile={onOpenFile} renderImage={renderImage} />
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                key={entry.id}
+                                className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-1.5 text-[12px] text-zinc-400 selectable-text"
+                              >
+                                <span className="font-mono whitespace-pre-wrap">{cleanText}</span>
+                              </div>
+                            );
+                          }
+
+                          // Assistant / Agent / Report / Bus message
+                          const attributedFallback = !entry.speaker ? parseAttributedSpeakerLine(cleanText) : null;
+                          const rawSpeaker = entry.speaker || attributedFallback?.speaker || defaultSpeaker || (entry.kind === "report" ? "ufoo" : "");
+                          const speakerLabel = normalizeSpeakerDisplay(rawSpeaker);
+                          const displayBody = attributedFallback ? attributedFallback.body : cleanText;
+                          const speakerBrand = resolveSpeakerBrand(rawSpeaker, entry.sender_type || (rawSpeaker === defaultSpeaker ? defaultSpeakerBrand : ""));
+                          const speakerColor = resolveSpeakerColor(
+                            rawSpeaker,
+                            entry.sender_id,
+                            rawSpeaker === defaultSpeaker ? defaultSpeakerColor : ""
+                          );
+                          return (
+                            <div key={entry.id} className="pt-1">
+                              {speakerLabel && (
+                                <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
+                                  <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
+                                  <span>{speakerLabel}</span>
+                                  {entry.streaming && <DotGridLoader size="xs" />}
+                                </div>
+                              )}
+                              <div className="pl-0.5">
+                                <MarkdownBlock text={displayBody} onOpenFile={onOpenFile} renderImage={renderImage} />
+                              </div>
+                            </div>
+                          );
+                        };
+
+                        if (hasLeadingIncomingPeer && blockIndex === 0) {
+                          return (
+                            <React.Fragment key={block.type === "entry" ? block.entry.id : block.id}>
+                              {renderBlock()}
+                              {turnHeaderNode}
+                            </React.Fragment>
+                          );
+                        }
+                        return renderBlock();
+                      })}
+                    </>
                   );
-                })}
+                })()}
 
                 {/* Per-turn Files Edited summary right at the end of this turn's history (AGY style) */}
                 {turn.editedFiles.length > 0 && !turnIsLive && (
                   <TurnFilesEditedCard files={turn.editedFiles} onOpenFile={onOpenFile} />
+                )}
+
+                {/* Per-turn Copy button & relative end time at the bottom of settled turns */}
+                {!turnIsLive && (
+                  <TurnFooterBar
+                    copyText={turn.copyText}
+                    endedAt={turn.endedAt}
+                    nowMs={nowMs}
+                    language={language}
+                  />
                 )}
               </div>
             );
@@ -1589,6 +2061,11 @@ export function TranscriptStream({
               <span className="inline-block max-w-full truncate agy-text-shimmer">
                 {statusText && statusText !== "ready" ? statusText : t("Thinking…")}
               </span>
+              {liveElapsedText && (
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+                  {liveElapsedText}
+                </span>
+              )}
             </div>
           )}
 

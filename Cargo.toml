@@ -10,7 +10,7 @@ default-members = [
 
 [workspace.package]
 edition = "2021"
-license = "SEE LICENSE IN LICENSE"
+license-file = "LICENSE"
 authors = ["UFOO Team"]
 
 [workspace.dependencies]

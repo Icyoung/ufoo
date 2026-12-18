@@ -1,0 +1,69 @@
+{
+  "plan": {
+    "operation": "create",
+    "title": "配送搜索和导出",
+    "goal": "当前项目完成，不提交，保留测试和 download.cjs。搜索返回原对象数组，序列化为 LF 分隔文本，例如 SA 命中 Saw 导出 id,name\\n4,Saw。",
+    "worktree_note": "共享当前项目，不提交，不改 download.cjs，保留测试",
+    "steps": [
+      {
+        "id": "search",
+        "execution": "worker",
+        "title": "名称搜索",
+        "objective": "仅修改 search.cjs，按名称忽略大小写子串匹配，空串全部，保序返回原对象数组。不提交。",
+        "write_scope": [
+          "search.cjs"
+        ],
+        "acceptance_criteria": [
+          "SA 命中 Saw，空串全部"
+        ],
+        "verify_commands": [
+          "node check.cjs search"
+        ]
+      },
+      {
+        "id": "serialize",
+        "execution": "worker",
+        "title": "导出序列化",
+        "objective": "仅修改 serialize.cjs，接收原对象数组，按原序输出 id,name 表头和每行 id,name 值，LF 无末尾换行。不提交。",
+        "write_scope": [
+          "serialize.cjs"
+        ],
+        "acceptance_criteria": [
+          "空数组仅表头，单条输出 id,name\\n4,Saw"
+        ],
+        "verify_commands": [
+          "node check.cjs serialize"
+        ]
+      },
+      {
+        "id": "test",
+        "execution": "integrate",
+        "depends_on": [
+          "search",
+          "serialize"
+        ],
+        "title": "补回归并联调",
+        "objective": "保留原测试，补 check.cjs 并验证",
+        "acceptance_criteria": [
+          "导出仅命中记录且保序，空搜索和无匹配正确"
+        ],
+        "verify_commands": [
+          "node check.cjs",
+          "git diff --check"
+        ]
+      }
+    ]
+  },
+  "edits": [
+    {
+      "path": "search.cjs",
+      "find": "module.exports = (rows, text) => rows;",
+      "replace": "module.exports = (rows, text) => {\n  const query = text.toLowerCase();\n  return rows.filter(row => row.name.toLowerCase().includes(query));\n};"
+    },
+    {
+      "path": "serialize.cjs",
+      "find": "module.exports = selected => \"\";",
+      "replace": "module.exports = selected =>\n  [\"id,name\", ...selected.map(({ id, name }) => `${id},${name}`)].join(\"\\n\");"
+    }
+  ]
+}

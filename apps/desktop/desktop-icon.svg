@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <title>Ufoo desktop</title>
+  <defs>
+    <linearGradient id="tile" x2="0.8" y2="1">
+      <stop stop-color="#10111D"/>
+      <stop offset="1" stop-color="#08080E"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0.8" y2="1">
+      <stop stop-color="#505463"/>
+      <stop offset="0.44" stop-color="#21222F"/>
+      <stop offset="0.72" stop-color="#13141D"/>
+      <stop offset="1" stop-color="#373A48"/>
+    </linearGradient>
+  </defs>
+  <rect x="44" y="48" width="424" height="424" rx="100" fill="#06060B" opacity="0.38"/>
+  <rect x="45" y="43" width="422" height="422" rx="97" fill="url(#tile)" stroke="url(#rim)" stroke-width="2"/>
+  <!-- Place the transparent planet at its original size on the desktop tile. -->
+  <image x="203.4863" y="211.91065" width="845.1787" height="845.1787" transform="scale(0.40829346)" xlink:href="public/icon.svg"/>
+</svg>

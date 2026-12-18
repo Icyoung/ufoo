@@ -1,7 +1,7 @@
 import { t } from "../appearance";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, LockSimple, Shield, ShieldWarning } from "@phosphor-icons/react";
+import { CaretDown, Check, LockSimple } from "@phosphor-icons/react";
 import { ufooBridge } from "../bridge/ufooClient";
 import { useWorkspace } from "../store/workspaceStore";
 import type {
@@ -11,20 +11,9 @@ import type {
   WorkerModelCatalogResponse,
 } from "../types";
 import { BrandIcon, resolveBrandKey } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 import { DotGridLoader } from "./DotGridLoader";
-
-const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-
-const EFFORT_LABELS: Record<string, string> = {
-  off: "Off",
-  minimal: "Min",
-  low: "Low",
-  medium: "Med",
-  high: "High",
-  xhigh: "XHigh",
-  max: "Max",
-  ultra: "Ultra",
-};
+import { clampEffortValue, effortHint, effortLabel } from "../modelEffort";
 
 const PROVIDER_SHORT_LABELS: Record<string, string> = {
   "codex-cli": "Codex",
@@ -36,25 +25,6 @@ const PROVIDER_SHORT_LABELS: Record<string, string> = {
 };
 
 const DEFAULT_EFFORTS = ["off", "low", "medium", "high"];
-
-function clampEffortClient(levels: string[], requested: string, defaultEffort = ""): string {
-  if (!levels.length) return "";
-  const norm = String(requested || "").trim().toLowerCase();
-  if (norm && levels.includes(norm)) return norm;
-  const reqIdx = EFFORT_ORDER.indexOf(norm);
-  if (reqIdx === -1) return defaultEffort && levels.includes(defaultEffort) ? defaultEffort : levels[0];
-  let best = levels[0];
-  let bestDist = Infinity;
-  for (const lvl of levels) {
-    const idx = EFFORT_ORDER.indexOf(lvl);
-    const dist = idx === -1 ? 99 : Math.abs(idx - reqIdx);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = lvl;
-    }
-  }
-  return best;
-}
 
 function isBridgedHarnessProvider(agentType: string, provider: string): boolean {
   const tNorm = String(agentType || "").trim().toLowerCase();
@@ -102,6 +72,7 @@ export function ModelEffortPicker({
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState<WorkerModelCatalogResponse | null>(null);
   const [viewingProvider, setViewingProvider] = useState("");
+  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [customModel, setCustomModel] = useState("");
   const [optimisticProvider, setOptimisticProvider] = useState("");
@@ -110,6 +81,7 @@ export function ModelEffortPicker({
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const providerMenuRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const selectedItemRef = useRef<HTMLButtonElement | null>(null);
   const scrolledForOpenRef = useRef(false);
@@ -134,9 +106,16 @@ export function ModelEffortPicker({
   useEffect(() => {
     if (!open) {
       setViewingProvider("");
+      setProviderMenuOpen(false);
       scrolledForOpenRef.current = false;
     }
   }, [open]);
+
+  useEffect(() => {
+    setViewingProvider("");
+    setProviderMenuOpen(false);
+    scrolledForOpenRef.current = false;
+  }, [agentId, state.activeRoot]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -160,9 +139,6 @@ export function ModelEffortPicker({
       .then((res) => {
         if (!cancelled && res?.ok) {
           setCatalog(res);
-          if (!viewingProvider && res.provider) {
-            setViewingProvider(res.provider);
-          }
         }
       })
       .catch(() => {})
@@ -178,12 +154,21 @@ export function ModelEffortPicker({
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
+      if (providerMenuRef.current && !providerMenuRef.current.contains(target)) {
+        setProviderMenuOpen(false);
+      }
       if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        if (providerMenuOpen) {
+          setProviderMenuOpen(false);
+        } else {
+          setOpen(false);
+        }
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -191,21 +176,23 @@ export function ModelEffortPicker({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, providerMenuOpen]);
 
   const browseProvider = viewingProvider || catalog?.provider || activeWorkerProvider;
   const isViewingActiveProvider = !activeWorkerProvider || !browseProvider || browseProvider === activeWorkerProvider;
+  const catalogMatchesProvider = !browseProvider || !catalog?.provider || catalog.provider === browseProvider;
 
   const modelDetailMap = useMemo(() => {
     const map = new Map<string, ModelCapabilityDetail>();
+    if (!catalogMatchesProvider) return map;
     for (const item of catalog?.model_details || []) {
       if (item?.id) map.set(item.id, item);
     }
     return map;
-  }, [catalog?.model_details]);
+  }, [catalog?.model_details, catalogMatchesProvider]);
 
   const models = useMemo(() => {
-    const base = Array.isArray(catalog?.models) ? catalog.models : [];
+    const base = catalogMatchesProvider && Array.isArray(catalog?.models) ? catalog.models : [];
     const list = Array.from(
       new Set([
         ...base,
@@ -214,7 +201,7 @@ export function ModelEffortPicker({
     );
     const q = filter.trim().toLowerCase();
     return q ? list.filter((m) => m.toLowerCase().includes(q)) : list;
-  }, [catalog?.models, effectiveModel, filter, isViewingActiveProvider]);
+  }, [catalog?.models, catalogMatchesProvider, effectiveModel, filter, isViewingActiveProvider]);
 
   useLayoutEffect(() => {
     if (!open || scrolledForOpenRef.current) return;
@@ -238,14 +225,16 @@ export function ModelEffortPicker({
   const thinkingLevels = activeModelDetail
     ? activeModelDetail.effort_levels
     : (catalog?.thinking_levels?.length ? catalog.thinking_levels : DEFAULT_EFFORTS);
-  const displayedEffort = supportsEffort
-    ? (clampEffortClient(thinkingLevels, effectiveThinking, activeModelDetail?.default_effort || "") || effectiveThinking)
+  const displayedEffort = !catalog ? effectiveThinking : supportsEffort
+    ? (clampEffortValue(thinkingLevels, effectiveThinking, activeModelDetail?.default_effort || "") || effectiveThinking)
     : "";
 
   const availableProviders: AvailableProviderItem[] = useMemo(() => {
     const raw = Array.isArray(catalog?.available_providers) ? catalog.available_providers : [];
     return raw.filter((p) => p.ready || p.id === activeWorkerProvider || p.id === browseProvider);
   }, [catalog?.available_providers, activeWorkerProvider, browseProvider]);
+
+  const canSwitchProvider = Boolean(catalog?.supports_provider_switch && availableProviders.length > 1);
 
   const handleSelectModel = async (nextModel: string) => {
     const trimmed = nextModel.trim();
@@ -261,7 +250,7 @@ export function ModelEffortPicker({
     const clampedNextEffort = tierMatch
       ? tierMatch[1].toLowerCase()
       : detail && detail.supports_effort && detail.effort_levels.length
-        ? clampEffortClient(detail.effort_levels, effectiveThinking, detail.default_effort)
+        ? clampEffortValue(detail.effort_levels, effectiveThinking, detail.default_effort)
         : undefined;
 
     if (providerSwitching) setOptimisticProvider(browseProvider);
@@ -282,6 +271,7 @@ export function ModelEffortPicker({
           prev
             ? {
                 ...prev,
+                provider: providerSwitching ? browseProvider : prev.provider,
                 current_provider: providerSwitching ? browseProvider : prev.current_provider,
                 current_model: trimmed,
                 ...(clampedNextEffort ? { current_thinking: clampedNextEffort } : {}),
@@ -315,7 +305,7 @@ export function ModelEffortPicker({
     }
   };
 
-  const effortTag = displayedEffort ? (EFFORT_LABELS[displayedEffort] || displayedEffort) : "";
+  const effortTag = effortLabel(displayedEffort, true);
   const modelBrandKey = resolveBrandKey(effectiveModel);
   const providerBrandKey = resolveBrandKey(activeWorkerProvider);
   const brandHint =
@@ -349,65 +339,102 @@ export function ModelEffortPicker({
           <div
             ref={popoverRef}
             style={popoverStyle}
-            className="fixed z-50 overflow-hidden rounded-xl border border-white/[0.11] bg-ui-raised shadow-2xl"
+            className="fixed z-50 overflow-visible rounded-xl border border-white/[0.11] bg-ui-raised shadow-2xl"
           >
-            {/* Per-Worker Provider Switcher Strip (internal workers only, never Ufoo main) */}
-            {catalog?.supports_provider_switch && availableProviders.length > 0 && (
-              <div className="border-b border-white/[0.07] bg-zinc-950/60 px-2 py-1.5">
-                <div className="flex items-center justify-between px-1 pb-1">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    {t("Provider")}
-                  </span>
+            {/* Model Section with Compact Top-Right Provider Switcher */}
+            <div className="rounded-t-xl p-2">
+              <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[10.5px] font-medium text-zinc-500">{t("Model")}</span>
                   {viewingBridged && (
-                    <span className="rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-ui-blue-300">
+                    <span className={badgeClass({ tone: "accent", size: "xs" })}>
                       {t("Bridged")}
                     </span>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  {availableProviders.map((prov) => {
-                    const selected = prov.id === browseProvider;
-                    const isActive = prov.id === activeWorkerProvider;
-                    return (
+                {browseProvider && (
+                  canSwitchProvider ? (
+                    <div ref={providerMenuRef} className="relative shrink-0">
                       <button
-                        key={prov.id}
                         type="button"
                         disabled={saving}
-                        onClick={() => {
-                          scrolledForOpenRef.current = false;
-                          setViewingProvider(prov.id);
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                          selected
-                            ? "bg-white/[0.13] text-white"
-                            : "bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
+                        aria-haspopup="listbox"
+                        aria-expanded={providerMenuOpen}
+                        title={t("Switch provider")}
+                        onClick={() => setProviderMenuOpen((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors cursor-pointer disabled:opacity-50 ${
+                          providerMenuOpen || !isViewingActiveProvider
+                            ? "border-blue-400/35 bg-white/[0.09] text-zinc-100"
+                            : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08] hover:text-zinc-100"
                         }`}
                       >
-                        <BrandIcon brand={prov.id} size={11} />
-                        <span>{PROVIDER_SHORT_LABELS[prov.id] || prov.label}</span>
-                        {isActive && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title={t("Active provider")} />
+                        <BrandIcon brand={browseProvider} size={11} />
+                        <span>{PROVIDER_SHORT_LABELS[browseProvider] || browseProvider}</span>
+                        {!isViewingActiveProvider && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-ui-blue-400" />
                         )}
+                        <CaretDown
+                          size={10}
+                          className={`text-zinc-400 transition-transform duration-150 ${providerMenuOpen ? "rotate-180" : ""}`}
+                        />
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Model Section */}
-            <div className="p-2">
-              <div className="flex items-center justify-between px-1.5 pb-1.5">
-                <span className="text-[10.5px] font-medium text-zinc-500">{t("Model")}</span>
-                {browseProvider && !catalog?.supports_provider_switch && (
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
-                    <BrandIcon brand={browseProvider} size={12} />
-                    <span>{PROVIDER_SHORT_LABELS[browseProvider] || browseProvider}</span>
-                  </span>
+                      {providerMenuOpen && (
+                        <div
+                          role="listbox"
+                          aria-label={t("Provider")}
+                          className="absolute right-0 top-full z-30 mt-1 min-w-[152px] rounded-xl border border-white/[0.11] bg-ui-raised p-1 shadow-2xl"
+                        >
+                          {availableProviders.map((prov) => {
+                            const selected = prov.id === browseProvider;
+                            const isActive = prov.id === activeWorkerProvider;
+                            return (
+                              <button
+                                key={prov.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                disabled={saving}
+                                onClick={() => {
+                                  setProviderMenuOpen(false);
+                                  if (prov.id === browseProvider) return;
+                                  scrolledForOpenRef.current = false;
+                                  setViewingProvider(prov.id);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-medium transition-colors cursor-pointer ${
+                                  selected
+                                    ? "bg-white/[0.1] text-white"
+                                    : "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                                }`}
+                              >
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                  <BrandIcon brand={prov.id} size={12} />
+                                  <span className="truncate">{PROVIDER_SHORT_LABELS[prov.id] || prov.label}</span>
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                  {isActive && (
+                                    <span
+                                      className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                                      title={t("Active provider")}
+                                    />
+                                  )}
+                                  {selected && <Check size={11} weight="bold" className="text-ui-blue-400" />}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
+                      <BrandIcon brand={browseProvider} size={12} />
+                      <span>{PROVIDER_SHORT_LABELS[browseProvider] || browseProvider}</span>
+                    </span>
+                  )
                 )}
               </div>
 
-              {(catalog?.models?.length || 0) > 7 && (
+              {catalogMatchesProvider && (catalog?.models?.length || 0) > 7 && (
                 <input
                   type="text"
                   value={filter}
@@ -418,7 +445,7 @@ export function ModelEffortPicker({
               )}
 
               <div ref={listRef} className="max-h-64 overflow-y-auto space-y-0.5">
-                {loading && models.length === 0 ? (
+                {loading && (!catalogMatchesProvider || models.length === 0) ? (
                   <div className="flex items-center justify-center gap-2 px-2.5 py-3 text-[12px] text-zinc-500">
                     <DotGridLoader size="xs" colorClass="bg-zinc-400" />
                     <span>{t("Loading models…")}</span>
@@ -437,7 +464,7 @@ export function ModelEffortPicker({
                         type="button"
                         disabled={saving}
                         onClick={() => void handleSelectModel(m)}
-                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[12px] leading-snug transition-colors cursor-pointer ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[12px] leading-snug transition-colors cursor-pointer disabled:opacity-60 ${
                           selected
                             ? "bg-white/[0.1] text-white"
                             : "text-zinc-200 hover:bg-white/[0.06] hover:text-white"
@@ -451,7 +478,7 @@ export function ModelEffortPicker({
                 )}
               </div>
 
-              {catalog?.allow_custom && (
+              {catalogMatchesProvider && catalog?.allow_custom && (
                 <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2">
                   <input
                     type="text"
@@ -483,7 +510,7 @@ export function ModelEffortPicker({
             </div>
 
             {/* Linked Thinking Effort Section */}
-            <div className="border-t border-white/[0.07] bg-zinc-950/70 p-2.5 space-y-1.5">
+            <div className="rounded-b-xl border-t border-white/[0.07] bg-zinc-950/70 p-2.5 space-y-1.5">
               <div className="flex items-center justify-between px-0.5 text-[10.5px]">
                 <span className="font-medium text-zinc-500">{t("Thinking Effort")}</span>
                 <span className="font-mono text-zinc-400">
@@ -491,13 +518,15 @@ export function ModelEffortPicker({
                 </span>
               </div>
               {supportsEffort && thinkingLevels.length > 0 ? (
-                <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-zinc-900 p-0.5">
+                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-white/[0.07] bg-zinc-900 p-0.5">
                   {thinkingLevels.map((lvl) => {
                     const active = displayedEffort === lvl;
                     return (
                       <button
                         key={lvl}
                         type="button"
+                        aria-pressed={active}
+                        title={effortHint(lvl)}
                         disabled={saving || !isViewingActiveProvider}
                         onClick={() => void handleSelectThinking(lvl)}
                         className={`flex-1 rounded-md px-1 py-1 text-[10.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default ${
@@ -506,7 +535,7 @@ export function ModelEffortPicker({
                             : "text-zinc-400 hover:text-zinc-200"
                         }`}
                       >
-                        {EFFORT_LABELS[lvl] || lvl}
+                        {effortLabel(lvl, true)}
                       </button>
                     );
                   })}
@@ -524,31 +553,70 @@ export function ModelEffortPicker({
   );
 }
 
+const SHIELD_OUTLINE_PATH =
+  "M4.2 7.1C4.2 6.2 4.75 5.45 5.6 5.1L11.2 2.85Q12 2.52 12.8 2.85L18.4 5.1C19.25 5.45 19.8 6.2 19.8 7.1V11.6C19.8 16.05 16.75 19.55 12.65 21.15Q12 21.4 11.35 21.15C7.25 19.55 4.2 16.05 4.2 11.6Z";
+
+type PermissionIconComponent = React.ComponentType<{ size?: number; className?: string }>;
+
+function ShieldOutlineIcon({ size = 15, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.65}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={SHIELD_OUTLINE_PATH} />
+    </svg>
+  );
+}
+
+function ShieldWarningOutlineIcon({ size = 15, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.65}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={SHIELD_OUTLINE_PATH} />
+      <path d="M12 8.2v4.6" />
+      <circle cx="12" cy="16.1" r="0.95" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 const PERMISSION_OPTIONS: ReadonlyArray<{
   id: PermissionMode;
   label: string;
-  desc: string;
-  isDefault?: boolean;
-  Icon: typeof Shield;
+  Icon: PermissionIconComponent;
 }> = [
   {
     id: "supervised",
     label: "Supervised",
-    desc: "Ask before file edits and commands.",
     Icon: LockSimple,
   },
   {
     id: "auto_edit",
     label: "Auto-Edit",
-    desc: "Allow file edits; ask before risky commands.",
-    isDefault: true,
-    Icon: Shield,
+    Icon: ShieldOutlineIcon,
   },
   {
     id: "full_access",
     label: "Full Access",
-    desc: "Run edits and commands without prompts.",
-    Icon: ShieldWarning,
+    Icon: ShieldWarningOutlineIcon,
   },
 ];
 
@@ -558,17 +626,19 @@ export function PermissionPicker({
   align = "right",
 }: {
   agentId?: string;
+  agentType?: string;
   value?: PermissionMode | string;
   align?: "left" | "right";
 }) {
-  const { setPermissionMode } = useWorkspace();
+  const { state, setPermissionMode } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [optimistic, setOptimistic] = useState<PermissionMode | "">("");
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  const normalized = (optimistic || value || "auto_edit") as PermissionMode;
+  const defaultMode = (state.settings.permission_mode || "auto_edit") as PermissionMode;
+  const normalized = (optimistic || value || defaultMode) as PermissionMode;
   const current = PERMISSION_OPTIONS.find((o) => o.id === normalized) || PERMISSION_OPTIONS[1];
   const CurrentIcon = current.Icon;
 
@@ -578,7 +648,7 @@ export function PermissionPicker({
 
   useLayoutEffect(() => {
     if (!open) return;
-    const reposition = () => setPopoverStyle(computeUpwardPopoverStyle(triggerRef.current, 288, align));
+    const reposition = () => setPopoverStyle(computeUpwardPopoverStyle(triggerRef.current, 212, align));
     reposition();
     window.addEventListener("resize", reposition);
     return () => window.removeEventListener("resize", reposition);
@@ -607,7 +677,7 @@ export function PermissionPicker({
     setOpen(false);
     if (mode === current.id) return;
     setOptimistic(mode);
-    await setPermissionMode(mode, agentId);
+    try { await setPermissionMode(mode, agentId); } finally { setOptimistic(""); }
   };
 
   return (
@@ -618,7 +688,7 @@ export function PermissionPicker({
         onClick={() => setOpen((v) => !v)}
         aria-label={`Permission mode: ${current.label}`}
         aria-expanded={open}
-        title={`Permission: ${current.label} — ${current.desc}`}
+        title={t(current.label)}
         className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
           open
             ? "bg-white/[0.1] text-zinc-100"
@@ -633,14 +703,12 @@ export function PermissionPicker({
           <div
             ref={popoverRef}
             style={popoverStyle}
-            className="fixed z-50 overflow-hidden rounded-2xl border border-white/[0.1] bg-ui-raised p-1.5 shadow-2xl"
+            className="fixed z-50 max-h-[80vh] overflow-y-auto rounded-2xl border border-white/[0.1] bg-ui-raised p-1.5 shadow-2xl"
           >
-            <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-zinc-500">
-              {t("This Conversation")}
-            </div>
             <div className="space-y-0.5">
               {PERMISSION_OPTIONS.map((opt) => {
                 const active = opt.id === current.id;
+                const isDefault = opt.id === defaultMode;
                 const OptionIcon = opt.Icon;
                 return (
                   <button
@@ -651,19 +719,14 @@ export function PermissionPicker({
                       active ? "bg-white/[0.08] text-white" : "text-zinc-200 hover:bg-white/[0.05]"
                     }`}
                   >
-                    <OptionIcon size={16} className="shrink-0 text-zinc-400" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[12.5px] font-medium leading-tight">
-                        <span>{opt.label}</span>
-                        {opt.isDefault && (
-                          <span className="rounded-full bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-normal text-zinc-400">
-                            {t("Default")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">
-                        {opt.desc}
-                      </div>
+                    <OptionIcon size={15} className="shrink-0 text-zinc-400" />
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] font-medium leading-tight">
+                      <span className="truncate">{t(opt.label)}</span>
+                      {isDefault && (
+                        <span className={badgeClass({ tone: "accent", size: "xs" })}>
+                          {t("Default")}
+                        </span>
+                      )}
                     </div>
                     {active && <Check size={14} weight="bold" className="shrink-0 text-zinc-100" />}
                   </button>

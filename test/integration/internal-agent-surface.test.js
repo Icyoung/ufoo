@@ -10,6 +10,8 @@ const { createRustMultiSession } = require("../../src/ui/rustMultiSession");
 const { writeMultiPaneBusEvent } = require("../../src/ui/multiPaneBusMirror");
 const { DeliveryQueue } = require("../../src/coordination/bus/deliveryQueue");
 const { createAgentSurfaceReader } = require("../../src/coordination/history/agentSurface");
+const { getUfooPaths } = require("../../src/coordination/state/paths");
+const { loadAgentsData } = require("../../src/coordination/state/agentsStore");
 
 async function waitFor(predicate) {
   const deadline = Date.now() + 2500;
@@ -29,7 +31,7 @@ test("a group member streams peer work into an already open pane without daemon 
   }
   const [architect, builder, reviewer] = ids;
   const frames = [];
-  const meta = (id) => JSON.parse(fs.readFileSync(path.join(root, ".ufoo/agent/all-agents.json"), "utf8")).agents[id];
+  const meta = (id) => loadAgentsData(getUfooPaths(root).agentsFile).agents[id];
   const session = createRustMultiSession({ projectRoot: root, getActiveAgents: () => ids,
     getAgentMeta: meta, publish: () => {}, publishLossy: (name, payload) => frames.push(payload) });
   const sender = createBusSender(root, reviewer);
@@ -57,7 +59,7 @@ test("a group member streams peer work into an already open pane without daemon 
       expect.objectContaining({ kind: "user", text: "review the coastal scene" }),
       expect.objectContaining({ kind: "tool", text: expect.stringContaining("node --check main.js") }),
     ]));
-    expect(DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ufoo-agent").readPending()).toEqual([]);
+    expect(DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent").readPending()).toEqual([]);
     const observations = createAgentSurfaceReader(root).read([reviewer]);
     const before = frame().entries;
     for (const event of observations) session.acceptEvent(reviewer, event.data.surface, event.seq);
@@ -80,7 +82,7 @@ test("a group member streams peer work into an already open pane without daemon 
 
 test("surface tail retains split UTF-8 rows and late appends, deduplicates reads and handles replacement", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-surface-reader-"));
-  const dir = path.join(root, ".ufoo/bus/events");
+  const dir = getUfooPaths(root).busEventsDir;
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "2026-10-09.jsonl");
   const reader = createAgentSurfaceReader(root);
@@ -109,7 +111,7 @@ test("peer task output reaches the hidden surface before completion, survives la
   await bus.init();
   const child = await bus.join("child", "codex", "coder", { launchMode: "internal", parentPid: process.pid });
   const peer = await bus.join("peer", "claude-code", "peer", { launchMode: "internal", parentPid: process.pid });
-  const meta = (id) => JSON.parse(fs.readFileSync(path.join(root, ".ufoo/agent/all-agents.json"), "utf8")).agents[id];
+  const meta = (id) => loadAgentsData(getUfooPaths(root).agentsFile).agents[id];
   const frames = [];
   const session = createRustMultiSession({ projectRoot: root, getActiveAgents: () => [child, peer], getAgentMeta: meta,
     publish: () => {}, publishLossy: (name, payload) => frames.push(payload) });
@@ -147,7 +149,7 @@ test("peer task output reaches the hidden surface before completion, survives la
       expect.objectContaining({ kind: "assistant", text: "VISIBLE_BEFORE_DONE" }),
     ]) });
     expect(onMessage).not.toHaveBeenCalled();
-    expect(DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), peer).readPending()).toHaveLength(0);
+    expect(DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, peer).readPending()).toHaveLength(0);
     release(); await running;
     await bridge.refresh();
     session.setLayout("main");
@@ -158,7 +160,7 @@ test("peer task output reaches the hidden surface before completion, survives la
     expect(childFrame.entries.filter((row) => row.kind === "assistant").map((row) => row.text)).toEqual(["VISIBLE_BEFORE_DONE", "FINISHED"]);
     expect(childFrame.entries.find((row) => row.kind === "tool").detail).toContain("a.js\nb.js");
     expect(onMessage).not.toHaveBeenCalled();
-    const replies = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), peer).readPending();
+    const replies = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, peer).readPending();
     expect(replies).toHaveLength(1);
     expect(replies[0].data.message).toBe("FINISHED");
     // A new host reconstructs the same semantic history from the durable log.

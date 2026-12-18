@@ -16,6 +16,11 @@ const {
   renderSkillManifestSection,
   renderActiveSkillBlock,
 } = require("./manifest");
+const {
+  loadSkillsEnableState,
+  evaluateSkillState,
+  setSkillEnabledState,
+} = require("./stateStore");
 
 function showSkill({ name = "", workspaceRoot = process.cwd(), asJson = false } = {}) {
   const outcome = listUcodeSkills({ workspaceRoot });
@@ -81,5 +86,8 @@ module.exports = {
   buildSkillManifests,
   renderSkillManifestSection,
   renderActiveSkillBlock,
+  loadSkillsEnableState,
+  evaluateSkillState,
+  setSkillEnabledState,
   showSkill,
 };

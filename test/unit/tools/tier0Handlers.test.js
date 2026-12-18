@@ -4,7 +4,7 @@ const path = require("path");
 
 const EventBus = require("../../../src/coordination/bus");
 const DecisionsManager = require("../../../src/coordination/context/decisions");
-const { upsertProjectRuntime } = require("../../../src/runtime/projects/registry");
+const { upsertProjectRuntime, listProjectRuntimes } = require("../../../src/runtime/projects/registry");
 const { readBusSummaryHandler } = require("../../../src/tools/handlers/readBusSummary");
 const { readPromptHistoryHandler } = require("../../../src/tools/handlers/readPromptHistory");
 const { readOpenDecisionsHandler } = require("../../../src/tools/handlers/readOpenDecisions");
@@ -137,7 +137,8 @@ describe("tier0 tool handlers", () => {
     const second = readProjectRegistryHandler({}, { runtimeDir, limit: 2, offset: first.next_offset });
     expect(second).toMatchObject({ count: 2, total: 4, next_offset: null });
     expect(new Set([...first.projects, ...second.projects].map((row) => row.project_id)).size).toBe(4);
-    expect(fs.readdirSync(runtimeDir).filter((name) => name.endsWith(".json"))).toHaveLength(5);
+    expect(fs.existsSync(path.join(runtimeDir, "state.db"))).toBe(true);
+    expect(listProjectRuntimes({ runtimeDir, validate: false })).toHaveLength(5);
     expect(readProjectRegistryHandler({}, { runtimeDir, include_missing: true }).count).toBe(5);
   });
 

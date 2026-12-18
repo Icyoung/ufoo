@@ -22,6 +22,9 @@ const CLOUD_CODE_ORIGINS = new Set([
   "https://cloudcode-pa.googleapis.com",
   "https://daily-cloudcode-pa.sandbox.googleapis.com",
 ]);
+function isCloudCodeOrigin(origin) {
+  return CLOUD_CODE_ORIGINS.has(origin);
+}
 const KEYRING_ENCODING = "go-keyring-base64:";
 const execFileAsync = (...args) => promisify(execFile)(...args);
 let refreshInFlight;
@@ -150,7 +153,7 @@ async function resolveAgyCredentials({
     projectId ||= String(data.project_id || "").trim();
     storedUserAgent = data.user_agent;
   } else {
-    if (!CLOUD_CODE_ORIGINS.has(new URL(baseUrl).origin)) {
+    if (!isCloudCodeOrigin(new URL(baseUrl).origin)) {
       throw new Error("Set explicit Antigravity credentials for the configured API URL.");
     }
     const options = { env, homeDir, platform, runCommand };
@@ -170,7 +173,7 @@ async function resolveAgyCredentials({
     env.UFOO_AGY_USER_AGENT || storedUserAgent || buildDefaultAgyUserAgent(platform, process.arch)
   ).trim();
   if (!projectId && requireProject) {
-    if (!CLOUD_CODE_ORIGINS.has(new URL(baseUrl).origin)) {
+    if (!isCloudCodeOrigin(new URL(baseUrl).origin)) {
       throw new Error("Set UFOO_AGY_PROJECT_ID for the configured Antigravity API URL.");
     }
     projectId = await discoverAgyProject({ baseUrl, credential, fetchImpl, signal });
@@ -180,6 +183,7 @@ async function resolveAgyCredentials({
 
 module.exports = {
   DEFAULT_AGY_BASE_URL,
+  isCloudCodeOrigin,
   DEFAULT_AGY_HUB_VERSION,
   DEFAULT_AGY_HUB_CHANGELIST,
   AGY_SETUP_HINT,

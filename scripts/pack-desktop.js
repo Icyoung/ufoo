@@ -12,8 +12,8 @@
  *   - `shims/`       (Portable CLI shims: ufoo, ucode)
  *
  * Usage:
- *   node scripts/pack-desktop.js --icons-only               # generate app icons only
- *   node scripts/pack-desktop.js --stage-only [--skip-icons] # build frontend + tui + stage runtime
+ *   node scripts/pack-desktop.js --icons-only               # export logo assets (requires rsvg-convert)
+ *   node scripts/pack-desktop.js --stage-only               # build frontend + tui + stage runtime
  *   node scripts/pack-desktop.js                            # full stage + cargo build -p ufoo-desktop --release
  */
 
@@ -48,29 +48,40 @@ function createIcoFromPng(pngBuf, size = 32) {
 }
 
 function ensureDesktopIcons() {
-  fs.mkdirSync(ICONS_DIR, { recursive: true });
-  const browserIcon = (size) => path.join(BROWSER_ICONS_DIR, `icon-${size}.png`);
-  const png32 = fs.readFileSync(browserIcon(32));
-  fs.writeFileSync(path.join(ICONS_DIR, "icon.ico"), createIcoFromPng(png32, 32));
+  const web = path.join(ROOT, "apps", "desktop", "public");
+  const mark = path.join(web, "icon.svg");
+  const desktop = path.join(ROOT, "apps", "desktop", "desktop-icon.svg");
+  const render = (source, dir, name, size) => {
+    runChecked("rsvg-convert", ["-w", String(size), "-h", String(size), source, "-o", path.join(dir, name)]);
+  };
 
-  const variants = [["32x32.png", 32], ["128x128.png", 128], ["128x128@2x.png", 256]];
+  for (const size of [16, 32, 48, 128]) render(mark, BROWSER_ICONS_DIR, `icon-${size}.png`, size);
+  for (const [name, size] of [["favicon-96x96.png", 96], ["apple-touch-icon.png", 180], ["icon-192.png", 192], ["icon-512.png", 512]]) {
+    render(mark, web, name, size);
+  }
+  fs.writeFileSync(path.join(web, "favicon.ico"), createIcoFromPng(fs.readFileSync(path.join(BROWSER_ICONS_DIR, "icon-32.png"))));
+
+  // Only native desktop launchers use the framed artwork.
+  for (const [name, size] of [["32x32.png", 32], ["128x128.png", 128], ["128x128@2x.png", 256], ["icon.png", 512]]) {
+    render(desktop, ICONS_DIR, name, size);
+  }
+  fs.writeFileSync(path.join(ICONS_DIR, "icon.ico"), createIcoFromPng(fs.readFileSync(path.join(ICONS_DIR, "32x32.png"))));
+
   if (process.platform === "darwin") {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-icon-"));
     try {
-      const master = path.join(temp, "macos.png");
-      runChecked("swift", ["-module-cache-path", path.join(temp, "modules"),
-        path.join(DESKTOP_CRATE, "render-icon.swift"), path.join(BROWSER_ICONS_DIR, "logo.png"), master]);
-      for (const [filename, size] of [...variants, ["icon.png", 512]]) {
-        runChecked("sips", ["-z", String(size), String(size), master, "--out", path.join(ICONS_DIR, filename)]);
+      const iconset = path.join(temp, "Ufoo.iconset");
+      fs.mkdirSync(iconset);
+      for (const size of [16, 32, 128, 256, 512]) {
+        render(desktop, iconset, `icon_${size}x${size}.png`, size);
+        render(desktop, iconset, `icon_${size}x${size}@2x.png`, size * 2);
       }
-      runChecked("sips", ["-s", "format", "icns", path.join(ICONS_DIR, "icon.png"), "--out", path.join(ICONS_DIR, "icon.icns")]);
+      runChecked("iconutil", ["-c", "icns", iconset, "-o", path.join(ICONS_DIR, "icon.icns")]);
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
-  } else {
-    for (const [filename, size] of variants) fs.copyFileSync(browserIcon(size), path.join(ICONS_DIR, filename));
   }
-  console.log(`[pack-desktop] generated icons in ${ICONS_DIR}`);
+  console.log("[pack-desktop] generated transparent web and extension icons and framed desktop icons");
 }
 
 function runChecked(cmd, args, cwd = ROOT) {
@@ -85,6 +96,8 @@ function copyTreeFiltered(src, dest) {
   fs.cpSync(src, dest, {
     recursive: true,
     dereference: false,
+    // Keep npm's relative bin links inside the staged runtime after relocation.
+    verbatimSymlinks: true,
     filter: (sourcePath) => {
       const base = path.basename(sourcePath);
       return base !== ".DS_Store" && base !== ".git";
@@ -104,12 +117,20 @@ function stageBundledRuntime(localBundle) {
 
   // 1. Stage Node executable
   const installedNode = "/Applications/Ufoo.app/Contents/Resources/resources/runtime/bin/node";
+  // Homebrew Node may depend on a sibling libnode.dylib that won't be
+  // available after the binary is copied into a self-contained runtime.
+  const useInstalledNode = process.platform === "darwin" && !process.env.CI && fs.existsSync(installedNode)
+    && (localBundle || process.execPath.includes("/Cellar/node"));
   const sourceNode = process.env.UFOO_BUNDLE_NODE_PATH
-    || (localBundle && fs.existsSync(installedNode) ? installedNode : process.execPath);
+    || (useInstalledNode ? installedNode : process.execPath);
   const stagedNode = path.join(binDir, "node");
   fs.copyFileSync(sourceNode, stagedNode);
   fs.chmodSync(stagedNode, 0o755);
-  runChecked(stagedNode, ["--version"]);
+  const probe = spawnSync(stagedNode, ["-p", "process.version + ' ' + process.arch"], { encoding: "utf8" });
+  if (probe.status !== 0 || !probe.stdout.trim().endsWith(" " + process.arch)) {
+    throw new Error(`Cannot run the staged Node binary from ${sourceNode}. Set UFOO_BUNDLE_NODE_PATH to a standalone ${process.arch} Node executable. ${probe.error?.message || probe.stderr || ""}`);
+  }
+  console.log(`[pack-desktop] staged Node ${probe.stdout.trim()}`);
 
   // 2. Ensure & stage ufoo-tui binary
   runChecked(process.execPath, [path.join(ROOT, "scripts", "pack-tui.js")]);
@@ -122,6 +143,9 @@ function stageBundledRuntime(localBundle) {
   }
 
   // 3. Stage ufoo-core JS runtime & production dependencies
+  // The bundled package.json refers to this exact file. Fail the build if it
+  // is missing rather than distributing a runtime without the agreement.
+  fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(coreDir, "LICENSE"));
   for (const rel of ["bin", "src", "extensions", "templates", "SKILLS", "OPTIONAL_SKILLS", "package.json"]) {
     const from = path.join(ROOT, rel);
     if (!fs.existsSync(from)) continue;
@@ -156,11 +180,13 @@ function hasExistingDesktopIcons() {
 }
 
 function main(argv = process.argv.slice(2)) {
-  const skipIcons = argv.includes("--skip-icons") && hasExistingDesktopIcons();
-  if (!skipIcons) {
+  if (argv.includes("--icons-only")) {
     ensureDesktopIcons();
+    return;
   }
-  if (argv.includes("--icons-only")) return;
+  if (!hasExistingDesktopIcons()) {
+    throw new Error("Desktop icons are missing. Run node scripts/pack-desktop.js --icons-only on macOS to regenerate them.");
+  }
 
   runChecked("npm", ["--prefix", path.join(ROOT, "apps", "desktop"), "run", "build"]);
   const localBundle = process.platform === "darwin" && !argv.includes("--stage-only");

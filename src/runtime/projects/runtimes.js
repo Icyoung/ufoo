@@ -1,3 +1,5 @@
+"use strict";
+
 function parseTimestampMs(value) {
   const parsed = Date.parse(String(value || ""));
   return Number.isFinite(parsed) ? parsed : 0;
@@ -13,11 +15,18 @@ function normalizeInteractionMs(value) {
   return num;
 }
 
+/**
+ * Visible projects are governed by user visibility (`active`), never by whether
+ * the background daemon happens to be stopped or dormant.
+ */
 function filterVisibleProjectRuntimes(rows = []) {
   const sourceRows = Array.isArray(rows) ? rows : [];
   return sourceRows.filter((row) => {
-    const status = String((row && row.status) || "").trim().toLowerCase();
-    return status === "running" || status === "dormant";
+    if (!row || typeof row !== "object") return false;
+    if (row.visibility && row.visibility !== "active") return false;
+    const status = String(row.status || "").trim().toLowerCase();
+    if (status === "stopped" || status === "stale" || status === "failed") return false;
+    return true;
   });
 }
 
@@ -29,7 +38,6 @@ function sortProjectRuntimes(options = {}) {
     getInteractionMs = () => 0,
   } = options;
   const sourceRows = Array.isArray(rows) ? rows.slice() : [];
-  // Keep arg usage for backward compatibility with existing callers/tests.
   void activeProjectRoot;
   void resolveProjectRoot;
 

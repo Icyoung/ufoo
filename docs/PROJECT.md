@@ -11,9 +11,21 @@ reports, group orchestration, terminal launch, and tool routing across Claude
 Code, Codex, Antigravity, Grok Build, Kimi Code, and native `ucode` agents.
 
 The core design rule is simple: chat is a client, the daemon owns runtime state,
-and agents coordinate through `.ufoo/` state plus bus/tool contracts.
+and all runtime state lives under the user-level `$UFOO_HOME` (default `~/.ufoo/`:
+`state.db` SQLite WAL SSOT, `workspaces/<slug>-<8hex>/`, `controller/`, and `run/`).
+Project repositories remain clean; optional repo-committed `<project>/.ufoo/`
+files (such as `.ufoo/skills/`, `.ufoo/templates/`, `.ufoo/mcp.json`, or
+`.ufoo/config.json`) are read-only declarative inputs and are never auto-created
+or mutated by runtime execution.
 
 ## Entry Points
+
+The transparent planet in `apps/desktop/public/icon.svg` is shared by Ufoo,
+ucode, web/PWA icons, and the Chrome extension. The artwork fills the icon
+width. Only macOS, Windows, and Linux launcher icons use the dark frame in
+`apps/desktop/desktop-icon.svg`. After editing either SVG, run
+`node scripts/pack-desktop.js --icons-only` on macOS with `rsvg-convert`
+installed to regenerate the assets.
 
 The optional installation and automatic connection flow for the
 ufoo-owned Chrome extension is documented in
@@ -73,6 +85,18 @@ original request deadline. Retries stop once a protocol event has been consumed,
 so partial streams and completed tools are never replayed by this transport.
 Native inference and `/model` discovery share refreshed credential resolution,
 including the Codex subscription token and account header.
+
+The main agent and native ucode load the `mcp` capability when external servers
+are enabled. Manage them through Settings → Plugins or `ufoo mcp` subcommands.
+Workspace overrides (`~/.ufoo/workspaces/<key>/mcp.json`, layered over optional
+repo-local `<project>/.ufoo/mcp.json`) override matching IDs in `~/.ufoo/mcp.json`,
+including disabled entries. Treat enabled servers as trusted configuration.
+Discovery can start a stdio command in the workspace, and the server supplies
+the `readOnlyHint` used by Plan Mode. This hint cannot enforce read-only
+execution. Supervised mode denies `mcp.call` by default. The project agent host
+owns its connections across turns, native ucode releases them at task end,
+and CLI and chat probes close their own connections. Cancellation requests
+server cooperation and cannot undo an action already performed.
 
 The main agent and standalone/internal ucode expose the
 shared `browser` capability (`src/agents/capabilities/browser/`). Its fixed tool
@@ -146,10 +170,18 @@ indexing, persisting to journals, or counting against history. Overflow or
 tight budgets use a deterministic Level 1–3 eviction ladder instead of inline
 tool-less LLM summarization calls, and the `turn-recall` capability
 (`src/agents/capabilities/turnRecall/`, `recall_turn`) lets `main` and `ucode`
-search off-window turns or paginate full raw transcripts on demand.
+search off-window turns or paginate the retained transcript on demand.
+Local selection ranks the current session's index snapshot. Under a tight
+budget, the highest-priority references survive first, then appear in turn
+order. Repeated tool requests reuse the saved projection and skip unchanged
+window writes. A different writer invalidates the snapshot on the next read.
+Use `recall_turn` with `mode="detail"`, `turn_id` and a literal `query`
+to seek to a matching page. Explicit page numbers retain their original
+boundaries. Without an ID, a bounded literal lookup returns a page only for a
+unique match in the current namespace. See [history read metrics](OBSERVABILITY.md#旧历史有没有读回来).
 Emergency eviction refreshes summaries against the retained window and pins
 that projection, including tool-result truncation limits, for subsequent calls
-in the same logical turn. Further budget pressure may shrink it again; ordinary
+in the same logical turn. Further budget pressure may shrink it again. Ordinary
 tool rounds do not restore evicted content and rewrite the prefix. Latest tool
 results are truncated only when necessary, and irreducible oversized inputs
 stop before the provider call while retaining the original transcript.
@@ -212,6 +244,22 @@ API calls and SDK turns remain separate, and execution completion never implies
 acceptance. See [OBSERVABILITY.md](OBSERVABILITY.md) for metric definitions,
 privacy boundaries and a repeatable optimization workflow.
 
+`ufoo metrics --harness [--follow]` and the desktop Context → Missions → Task
+monitor show native ufoo and ucode tasks, delivery state, and historical reads.
+`src/agents/runtime/protocol/historyObservation.js` identifies projected tool
+results. `src/coordination/history/harnessMetrics.js` pairs foreground requests
+with responses, groups execution segments and joins current Mission checks.
+The desktop reads a limited projection in `src/ui/harnessMonitor.js` while the
+monitor is open. The local view excludes message bodies and search terms.
+
+The daemon reads task metadata, pending interactions and unresolved command
+receipts through narrow projections in `src/agents/runtime/context/runtimeStore.js`.
+Conversation replay selects accepted requests and terminal events before copying
+them. Evidence checks select completed calls by ID. The full journal remains
+available for detailed inspection. Live child handles are registered by
+`src/runtime/daemon/agentProcessManager.js` until exit or detachment so routine
+status checks can avoid starting a separate process for every managed worker.
+
 New delegation omits `target`; an existing target must resolve to a live worker.
 Responses tools explicitly use `strict: false` unless their schema opts into
 strict mode, preserving optional fields. Correctable delegation/acceptance
@@ -265,6 +313,13 @@ Important boundaries:
   leaking another runtime's status into its agent panes.
 - UI code may render state and call injected callbacks; it should not directly
   write bus queues, launch processes, or own daemon state.
+- Desktop and terminal steering target the active run via `steer_task_run_id`.
+  Main records `request.steered` in the current task. Native workers claim
+  matching desktop messages from their delivery queue. The shared loop lets
+  the current step finish, pairs unstarted calls with `user_input_pending`,
+  then persists the new user input before emitting `input.applied`. This
+  boundary keeps the task active and preserves the tool call/result order.
+  An explicit stop still uses the cancellation path.
 - The dashboard communication directory and main-agent tools include all active
   registered agents: internal children, terminal wrappers and MCP agents can be
   addressed with `@`, routed to, and delegated work; their replies/reports can
@@ -305,13 +360,12 @@ Important boundaries:
   setting or environment switch. Initialization
   failures retain the underlying provider error for the agent surface.
   One bottom input follows the selected agent; each draft stays independent.
-  Internal Codex defaults to `danger-full-access`, `approvalPolicy: never`,
-  and network access enabled on both new and resumed SDK threads. This temporary
-  host-access policy supports simulators, system services and build caches;
-  granular permission controls and approval flows are deferred. Explicit caller
-  `threadOptions` override these defaults. Existing loaded workers must be
-  relaunched to adopt the policy. Host access remains bounded by the OS user's
-  permissions, not root privileges.
+  Internal workers load the configured permission mode (Auto-Edit by default).
+  The [permission matrix](../README.md#workspace-and-permissions) documents the
+  adapter defaults. Codex enables networking in all three modes unless explicitly
+  overridden. Supervised still allows workspace writes in the Codex SDK, while
+  main and native ucode deny write, shell, browser and Mac control tools. The
+  main host also checks the execute permission before running Mission checks.
   Child drafts update locally and carry per-agent input revisions and explicit
   identities over `multi.raw`; stale output frames cannot clear newer edits.
   Client ready/resync replays all visible transcripts, including quiet agents.
@@ -341,14 +395,17 @@ Important boundaries:
   `src/orchestration/groups/modelConfig.js` validates and translates selected
   settings into launch arguments. Preview and runtime records expose model,
   reasoning effort and source; resume preserves the saved choice.
-  Internal auto agy members retain the native ucode host and persist
-  `model_provider: agy`; launch and resume explicitly select agy so unrelated
-  coding-provider settings cannot override the group's model assignment.
-  Explicit ucode members also resolve role defaults and overrides against their
-  effective native provider, persisting it for launch and recovery. Native
-  reasoning effort uses `UFOO_UCODE_THINKING`, not vendor CLI flags.
-  Internal group launches validate every member before starting workers; auto
-  members use ucode with API providers. Group status reconciles the stored roster
+  `defaultWorkerAgent` (default `"codex"`, stored globally in `~/.ufoo/config.json`
+  with optional per-project override and exposed in Settings → `Engines & ACP`)
+  selects the default internal worker engine (`codex`, `claude`, `ucode`, `agy`,
+  or `acp:<id>`) independently of `agentProvider` (which only configures the
+  main/native model provider). Omitted `agent` in `delegate_task`, `launch_agent`,
+  `ufoo launch`, `/launch`, solo runs, and group `"type": "auto"` members all
+  resolve through `defaultWorkerAgent`. Explicit and `auto`-resolved `ucode`
+  members resolve role defaults and overrides against their effective native
+  provider, persisting it for launch and recovery. Native reasoning effort uses
+  `UFOO_UCODE_THINKING`, not vendor CLI flags.
+  Internal group launches validate every member before starting workers. Group status reconciles the stored roster
   against live registrations:
   groups with some live members report `partial`, and those with none report
   `inactive`. Main-agent dispatch rejects missing or inactive workers and
@@ -499,10 +556,11 @@ remain intact. Wrappers still own terminal rendering, activity, and lifecycle.
 | `crates/ufoo-tui/` | Rust TTY UI | Required `ufoo-ui/1` child process (ratatui). |
 | `crates/ufoo-desktop/` | macOS Desktop host | Tauri v2 native macOS shell with vibrancy, bundled Node runtime supervisor, and `ufoo-ui/1` socket bridge. |
 | `apps/desktop/` | Desktop WebView UI | React + TypeScript + Tailwind three-pane Codex-style workbench (`LeftSidebar`, `CenterStage`, `RightInspector`). |
+| `src/runtime/mcp/` | External MCP client | Project and global config storage, stdio, Streamable HTTP and SSE clients, paginated discovery and connection lifecycle. |
 | `src/runtime/browser/` | Optional browser runtime | Component installer, Native Messaging Host, user-scoped `BrowserBroker`, per-session CDP relay, and Playwright MCP session lifecycle. |
 | `src/runtime/mac/` | macOS app & Agent Mouse runtime | Cached Swift native helper compiler, Unix-socket `NSApplication` helper (`AXUIElement`, shadowless screenshots, `CGEvent`, Agent Mouse HUD, human takeover monitor), and per-session state/leases. |
 | `extensions/ufoo-browser/` | Ufoo Chrome extension | Manifest V3 Chrome extension ("Ufoo"), popup control panel, Native Messaging auto-discovery, and Apache-2.0 attribution/build docs. |
-| `src/runtime/daemon/` | Global daemon and project runtime control plane | `GlobalDaemon`, immutable `ProjectContext`, `ProjectRuntimeManager`, global Streamable HTTP listener, stateless stdio proxy, endpoint routing, MCP leases/configuration, prompt routing, launch/resume/close, cron, reports, status, group orchestration. |
+| `src/runtime/daemon/` | Global daemon and project runtime control plane | `GlobalDaemon`, immutable `ProjectContext`, `ProjectRuntimeManager`, `missionEngine`, `globalPortfolio`, global Streamable HTTP listener, stateless stdio proxy, endpoint routing, MCP leases/configuration, prompt routing, launch/resume/close, Schedule/Heartbeat cron, reports, status, group orchestration. |
 | `src/runtime/projects/` | Project registry | Project identity and runtime registry. |
 | `src/runtime/terminal/` | Terminal adapters | Host, tmux, internal, external, Terminal.app, iTerm2. |
 | `src/runtime/contracts/` | Runtime contracts | Daemon IPC, PTY socket, MCP/JSON-RPC, and `ufoo-ui/1` host↔TUI protocol. |
@@ -511,7 +569,9 @@ remain intact. Wrappers still own terminal rendering, activity, and lifecycle.
 | `src/coordination/bus/` | Event bus | Queues, envelopes, injection helpers, nicknames, and subscribers. |
 | `src/coordination/context/` | Decisions | Decision files, sync, and context doctor. |
 | `src/coordination/memory/` | Memory | Durable memory and history search. |
-| `src/coordination/history/` | Prompt timeline | Input/prompt history. |
+| `src/coordination/missions/` | Missions | Durable project-level Mission DAGs, atomic state store, dependency promotion, and active-mission digests. |
+| `src/coordination/reviews/` | Change reviews | Git scope, selected patches, line anchors, report validation and private local snapshot store. |
+| `src/coordination/history/` | History and counters | Input/prompt history and opt-in change review metrics. |
 | `src/coordination/report/` | Reports | Agent report store and controller inbox records. |
 | `src/coordination/state/` | `.ufoo` state | Path resolution, agent registry persistence, registry diagnostics. |
 | `src/coordination/status/` | Status | Project and coordination status summaries. |
@@ -525,7 +585,7 @@ remain intact. Wrappers still own terminal rendering, activity, and lifecycle.
 | `src/agents/activity/` | Activity tracking | Ready/activity detectors and state publishing. |
 | `src/agents/controller/` | Coordination tool execution | Shared controller tool executor bound to daemon ports. |
 | `src/agents/runtime/` | Shared native execution | Capability composition, injected model/tool loop, tool registration/schema/host-grant checks, generic protocol helpers, durable request/command journals, namespaced snapshots, cancellation, and resource-aware scheduling. No coding/daemon/UI implementation imports in the core. |
-| `src/agents/capabilities/` | Business capabilities | Coding, planning/interaction, skills, agent management/routing, discovery, memory, reports, groups, and scheduling. Business policy stays outside the shared core. |
+| `src/agents/capabilities/` | Business capabilities | Coding, planning/interaction, skills, agent management/routing, discovery, memory, missions, reports, groups, scheduling, and global portfolio supervision. Business policy stays outside the shared core. |
 | `src/agents/profiles/` | Agent combinations | Declarative coding, project main, and read-only global-router capability selections; host grants remain authoritative. |
 | `src/code/` | Native `ucode` host | Native entry composition, coding tools, coding context/task state, session codecs/metadata/GC, skills, TUI, `UcodeController`, launcher helpers. Existing protocol/provider entries forward to shared implementations where extracted. |
 | `src/tools/` | Shared tool registry | Controller/worker tool definitions, schemas, handlers, tier permissions. |
@@ -557,11 +617,106 @@ Do not recreate compatibility directories for old paths.
 
 ## Local State
 
+### Coordinated Missions
+
+Ask the main agent to own a multi-step goal in one project. Use the desktop
+Missions inspector or `/mission list` and `/mission show <id>` for assignments,
+dependencies, checks, blockers and delivery evidence. Pause or resume from the
+same controls. A note adds context. Only an explicit user decision resolves a
+gate. Pausing or ending a Mission keeps existing workspace changes.
+
+The controller selects a plan using `manage_mission`. Existing plans and
+manual `delegate_task` assignments remain supported. The
+[executable sample](../test/fixtures/mission-coordination/drive.js) shows the
+contract for coordinated work.
+
+- `execution=worker` requires acceptance criteria and either `read_only=true`
+  or literal project-relative `write_scope` paths. For a writing worker,
+  include a downstream `execution=integrate` step owned by the main agent.
+  Checks are run under the current project permissions. An integration step
+  without a check command requires evidence from successful workspace tools.
+- Creation, review and `advance` dispatch eligible work in the assigning
+  session. One Mission uses at most two concurrent workers and two automatic
+  retries per step by default. `max_workers=1` serializes assignments.
+  `max_retries` can lower the initial retry ceiling. A blocked retry needs a
+  user decision. `replan` preserves spent retries and unrelated results.
+- Project-local reservations serialize overlapping declared worker writes.
+  File and directory snapshots reject links and special files, and cover up
+  to 2,048 entries and 32 MiB per scope. Working in the same checkout still
+  requires coordination with other writers. The permission policy controls
+  file access. A changed upstream version requires rechecking the affected
+  work. Only the controller can identify new dependencies outside the plan.
+- The project daemon stores steps and pending owner notifications under
+  `.ufoo/missions/`. Message receipts and review decisions use the existing
+  agent management journal. Queued, delivered, started, reported and
+  accepted have distinct meanings. Outstanding required reports block
+  verification. Missing work can be replaced by task ID or explicitly fixed
+  by the owner with `resolved_task_ids` and a summary.
+- Startup and background reconciliation inspect durable receipts. If a
+  notification failed, the same request ID is retried. An uncertain dispatch
+  or interrupted command needs reconciliation before any retry. A paused
+  assignment may still be running in its original process. A silent worker
+  alone never justifies issuing the same write twice.
+
+- An internal worker claims an assignment before reporting its start. The
+  first daemon check (every 15 seconds while active, also at startup) can
+  transfer an unclaimed message if the worker process has exited, the exact
+  queue receipt matches and the assigned files and inputs are unchanged.
+  The owner authorizes dispatch in a fresh turn with the same task ID, trace
+  and remaining budget. An active process, ambiguous receipt, prior execution,
+  Group or external worker requires reconciliation.
+- The runner sends lifecycle reports for internal assignments. After dispatch,
+  two consecutive status-only rounds can yield to a report wake when no owner
+  action is ready. The main session can still answer user requests. A native
+  ucode worker can pause for input in its own pane. A direct answer continues
+  that assignment. Queued peer messages cannot answer a question.
+
+Run `node test/fixtures/mission-coordination/drive.js` for four local CSV
+scenarios using real checks, scripted workers and no provider credentials.
+On macOS with Chrome, `node test/fixtures/mission-coordination/benchmark/run.cjs --replay`
+also exercises the host, worker turns, browser checks and recovery under a
+scripted transport. See the [product goals](product-optimization-plan.md)
+and [evaluation results](coordination-evaluation.md) for the separate live trials.
+
+### Astra and reasoning effort
+
+Choose `gpt-6.3-astra` in the model menu or use `/model gpt-6.3-astra high`.
+The configured model remains unchanged until selected. Worker defaults and
+Group overrides can select an effort separately from the main session.
+
+| Connection | Astra choices |
+| --- | --- |
+| Codex subscription | The account catalog can offer `low`, `medium`, `high`, `xhigh`, `max`, `ultra` and `persistent`. The bundled Codex SDK handles its own worker modes. |
+| Official OpenAI Responses API | [Five fixed efforts](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) with the hosted clock and deadline. |
+| Other OpenAI-compatible endpoints | The five fixed efforts are the fallback. Individual providers can limit the available set. |
+
+On the native subscription transport `ultra` uses the model's multi-agent
+effort and guidance for the available coordination tools. `persistent` adds
+long-running task guidance with the local run deadline. The public Responses
+protocol carries deadline and clock items across tool calls. Neither mode
+raises permissions or overrides shorter run limits, approvals or cancellation.
+The default Codex model and the separately installed system CLI are unchanged.
+
+### Desktop change reviews
+
+The desktop Changes footer sends a local `workspace.review` request. The host verifies the active project, and the project daemon owns a single run in `src/runtime/daemon/reviewCommit.js`. The global `changeReviewMode` preference selects automatic, ask or manual. Remote clients cannot start, change or approve a run.
+
+- The group orchestrator builds a fixed roster from `src/orchestration/groups/reviewCommit.js`. Each run gets fresh planner, reviewer and fixer identities. ufoo delegates through the normal managed worker queue, consumes automatic reports and verifies structured tool receipts bound to each task and tree.
+- The planner uses the selected Mission and recent human prompts from the active main conversation. It receives one assignment covering all eligible staged, unstaged and non-ignored untracked hunks. It groups related implementation, tests and required dependencies by outcome. Unrelated work and unsupported technical changes stay local. Only unattributed tasks and unresolved conflicts in user intent need a scope decision in ask mode. Without user intent, every proposed inclusion requires a decision. Fully automatic mode skips those changes.
+- Local screening withholds suspicious hunks and unsupported files. It checks each credential assignment separately, with narrow exceptions for format placeholders, documentation examples and synthetic test inputs. A test filename alone grants no exception. The same checks run on snapshot reads and private edits. The report records the rule and location without the matched value. A worker can flag additional risks. Sensitive and inseparable changes stay outside the selectable scope. If a reviewer flags a file, ufoo removes it and reviews the remaining proposal again. A scope confirmation cannot include a blocked item. Credentials and private information can still escape heuristic checks. Keep worker transcripts and the project runtime directory private.
+- Workers use the ucode tool loop and the restricted `review-commit` capability. Workers use a change index to navigate the entire snapshot. Paging bounds each tool response while the same worker retains the assignment. A decision requires all patch pages to have reached a model turn and every scope ID to occur exactly once. Only the fixer can edit private copies of flagged files. It has no shell. The reviewer checks the entire proposal after each repair and supplies the commit subject on approval. Two unsuccessful repair rounds stop the run. Scope, review, repair and each verification dispatch have independent one-hour deadlines. If a worker times out before producing findings, the latest report offers a fresh review of that checkout. Retrying reads the current changes and intent again and requires a new decision if appropriate.
+- `src/coordination/reviews/commitTransaction.js` assembles separate indexes for the proposed commit and remaining staged work. Git runs hooks and signing on a private HEAD. The daemon checks the reviewed tree, branch, original inputs and task intent before publishing a local commit. Overlap, stale data and incomplete coverage stop publication. No automatic push or PR follows.
+
+The latest summary is in `.ufoo/reviews/review-commit.json`. When review is blocked, a repair fails or the two rounds leave defects, automatic and ask modes queue a repair plan in the originating project conversation. In manual mode or for an earlier failed report, the user can request it from the dialog. `src/runtime/daemon/reviewPlan.js` sends a screened report to the configured main model. The planning turn has no tools and receives no patch or previous conversation. The failure and the plan have separate statuses. Opening a report cannot start a task. A retry requires an explicit action tied to the failed plan. Interrupted operations never resume or retry a commit automatically. The older text-review service remains available for prior clients and reports in `.ufoo/reviews/current.json`. The desktop action always uses the fixed group.
+
+### Project layout
+
 `ufoo init --targets context,bus` creates the project-local runtime root:
 
 ```text
 .ufoo/
   memory/
+  missions/
   context/
     decisions/
     decisions.jsonl

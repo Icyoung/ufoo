@@ -3,9 +3,12 @@
 const fs = require("fs");
 const path = require("path");
 const { getUfooPaths } = require("../state/paths");
+const { loadAgentsData } = require("../state/agentsStore");
 const { redactSecrets } = require("../../runtime/privacy/redactor");
 const { normalizeTraceContext } = require("../../agents/runtime/protocol/traceContext");
 const { observationFingerprint } = require("../../agents/runtime/protocol/runObservation");
+const { describeRead } = require("../../agents/runtime/protocol/historyObservation");
+const { readMissionOutcomes } = require("./harnessMetrics");
 const { summarizeAgentPerformance } = require("./agentPerformance");
 
 const TYPES = { run_config: "run.config", task_started: "task.started", task_completed: "task.completed", task_failed: "task.failed", task_cancelled: "task.cancelled", task_paused: "task.paused",
@@ -74,6 +77,8 @@ function readAgentTrace(projectRoot, options = {}) {
   }
   function normalize(event) {
     const result = event.result || {};
+    const historyRead = event.historyRead || describeRead(event.toolName, event.args, event.result);
+    const request = event.request;
     return { type: event.type, time: event.time || event.timestamp || "", sequence: event.sequence,
       sessionId: event.sessionId, agentId: event.agentId || (event.sessionId === "control" ? "ufoo-agent" : ""),
       traceId: event.traceId, taskId: event.taskId || event.request?.taskId, taskRunId: event.taskRunId, parentTaskRunId: event.parentTaskRunId || event.request?.parentTaskRunId,
@@ -82,6 +87,9 @@ function readAgentTrace(projectRoot, options = {}) {
       firstTextAt: event.firstTextAt, firstThinkingAt: event.firstThinkingAt, streamedCharacters: event.streamedCharacters,
       durationMs: event.durationMs, usage: event.usage || result.usage, status: event.status,
       ...(event.configuration ? { configuration: event.configuration } : {}),
+      ...(request && { requestKind: request.runtimeEvent ? "system_wake" : request.report ? "worker-report" : request.requestKind }),
+      ...(event.historyInput && { historyInput: event.historyInput }),
+      ...(historyRead && { historyRead }),
       ...(event.repeatedSteps !== undefined ? { repeatedSteps: event.repeatedSteps } : {}),
       ...(typeof event.text === "string" ? { textCharacters: [...event.text].length } : {}),
       ...(typeof result.text === "string" ? { finalTextCharacters: [...result.text].length } : {}),
@@ -125,7 +133,12 @@ function readAgentTrace(projectRoot, options = {}) {
       }
       continue;
     }
-    add(normalize(e), record);
+    const normalized = normalize(e);
+    // Admission and some queued cancellation events predate the runtime's
+    // metadata wrapper. Retain them under a session filter as well.
+    if (!normalized.sessionId) normalized.sessionId = path.basename(path.dirname(record.source));
+    if (!normalized.agentId && record.source.includes("/main/runtimes/")) normalized.agentId = "ufoo-agent";
+    add(normalized, record);
   }
   const busFiles = entries(paths.busEventsDir).filter(e => e.isFile() && e.name.endsWith(".jsonl")).map(e => path.join(paths.busEventsDir, e.name)).sort().reverse();
   if (busFiles.length > 14) warnings.push({ code: "bus_day_limit", total: busFiles.length, read: 14 });
@@ -184,10 +197,11 @@ function readAgentTrace(projectRoot, options = {}) {
     }
   }
   let agents = {};
-  try { agents = JSON.parse(fs.readFileSync(paths.agentsFile, "utf8")).agents || {}; } catch { /* optional registration */ }
+  try { agents = loadAgentsData(paths.agentsFile).agents || {}; } catch { /* optional registration */ }
   const requestedAgent = options.agent_id || "";
   const agentId = Object.keys(agents).find(id => id === requestedAgent || agents[id].nickname === requestedAgent) || requestedAgent;
   const selected = String(options.task_id || "");
+  const { missions, owners } = readMissionOutcomes(paths.missionsDir, remaining, warnings, tasks);
   const related = new Set(selected ? [selected] : []);
   if (selected) {
     // Expand only descendants; include parent lifecycle as evidence without
@@ -195,10 +209,11 @@ function readAgentTrace(projectRoot, options = {}) {
     let changed = true;
     while (changed) {
       changed = false;
-      for (const task of tasks.values()) if (related.has(task.taskId || task.taskRunId || task.id) || related.has(task.parentTaskRunId)) {
+      for (const task of tasks.values()) if (related.has(task.taskId || task.taskRunId || task.id)
+        || related.has(task.parentTaskRunId) || related.has(owners.get(task.taskId))) {
         for (const id of [task.taskId, task.taskRunId, task.id].filter(Boolean)) if (!related.has(id)) { related.add(id); changed = true; }
       }
-      for (const e of events) if (related.has(e.taskId) && e.taskRunId && !related.has(e.taskRunId)) { related.add(e.taskRunId); changed = true; }
+      for (const e of events) if ((related.has(e.taskId) || related.has(e.parentTaskRunId)) && e.taskRunId && !related.has(e.taskRunId)) { related.add(e.taskRunId); changed = true; }
     }
   }
   const selectedTasks = [...tasks.values()].filter(t => (!selected || related.has(t.taskId || t.taskRunId || t.id)) && (!agentId || t.workerId === agentId || t.id === agentId));
@@ -227,8 +242,11 @@ function readAgentTrace(projectRoot, options = {}) {
   const taskView = task => options.details ? task : { taskId: task.taskId || task.id, taskRunId: task.taskRunId,
     traceId: task.traceId, workerId: task.workerId, parentTaskRunId: task.parentTaskRunId, parentSessionId: task.parentSessionId,
     status: task.status, reportPhase: task.report?.phase, summary: clip(task.report?.error || task.report?.summary || task.report?.message), acceptance: task.acceptance };
+  const harnessAssignments = [...tasks.values()].filter(t => t.taskId && t.workerId)
+    .map(t => ({ taskId: t.taskId, parentTaskRunId: t.parentTaskRunId, missionOwner: owners.get(t.taskId),
+      status: t.status, report: t.report }));
   const performance = summarizeAgentPerformance(scoped.filter(e => !selected || related.has(e.taskId) || related.has(e.taskRunId)), selectedTasks, selectedQueues,
-    { ...(options.performanceQuery || { since: options.since, includeRuns: false }), warnings });
+    { ...(options.performanceQuery || { since: options.since, includeRuns: false }), warnings, missions, harnessAssignments });
   return redactSecrets({ version: 1, projectRoot: root, taskId: selected || null, total: matched.length, offset,
     next_offset: last < matched.length ? last : null, has_more_before: offset > 0,
     events: matched.slice(offset, last), tasks: selectedTasks.slice(-100).map(taskView),
@@ -253,4 +271,12 @@ function readAgentPerformance(projectRoot, options = {}) {
   return { projectRoot: trace.projectRoot, taskId: trace.taskId, ...trace.performance };
 }
 
-module.exports = { readAgentTrace, readAgentPerformance };
+// Narrow local view for the desktop and the CLI follower. In particular,
+// leave out paths, error messages, prompts, tool arguments and transcripts.
+function readHarnessSnapshot(projectRoot, options = {}) {
+  const { generatedAt, window, incomplete, warnings, harness } = readAgentPerformance(projectRoot, options);
+  return { ...harness, generatedAt, window, incomplete,
+    warnings: [...new Set(warnings.map(w => /^[a-zA-Z0-9_]{1,64}$/.test(w.code) ? w.code : "unavailable"))] };
+}
+
+module.exports = { readAgentTrace, readAgentPerformance, readHarnessSnapshot };

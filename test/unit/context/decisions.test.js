@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 
 const DecisionsManager = require("../../../src/coordination/context/decisions");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("DecisionsManager", () => {
   let projectRoot;
@@ -35,7 +36,7 @@ describe("DecisionsManager", () => {
     });
 
     test("prefers lowercase decisions directory", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
+      const ctxDir = getUfooPaths(projectRoot).contextDir;
       const lower = path.join(ctxDir, "decisions");
       fs.mkdirSync(lower, { recursive: true });
       expect(DecisionsManager.resolveDecisionsDir(projectRoot, ctxDir)).toBe(
@@ -44,7 +45,7 @@ describe("DecisionsManager", () => {
     });
 
     test("falls back to lowercase default when neither exists", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
+      const ctxDir = getUfooPaths(projectRoot).contextDir;
       fs.mkdirSync(ctxDir, { recursive: true });
       // Neither decisions nor DECISIONS exist — should return lowercase
       const result = DecisionsManager.resolveDecisionsDir(projectRoot, ctxDir);
@@ -53,7 +54,7 @@ describe("DecisionsManager", () => {
 
     test("uses contextDir from projectRoot when not provided", () => {
       const result = DecisionsManager.resolveDecisionsDir(projectRoot);
-      const expected = path.join(projectRoot, ".ufoo", "context", "decisions");
+      const expected = getUfooPaths(projectRoot).decisionsDir;
       expect(result).toBe(expected);
     });
   });
@@ -65,8 +66,7 @@ describe("DecisionsManager", () => {
     });
 
     test("reads and parses decision files with frontmatter", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -83,8 +83,7 @@ describe("DecisionsManager", () => {
     });
 
     test("handles files without frontmatter", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -100,8 +99,7 @@ describe("DecisionsManager", () => {
     });
 
     test("handles files without title", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -116,8 +114,7 @@ describe("DecisionsManager", () => {
     });
 
     test("returns newest first", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -136,8 +133,7 @@ describe("DecisionsManager", () => {
     });
 
     test("ignores non-md files", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(path.join(decisionsDir, "notes.txt"), "not a decision");
@@ -155,8 +151,7 @@ describe("DecisionsManager", () => {
     });
 
     test("increments from highest existing number", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(path.join(decisionsDir, "0005-something.md"), "# 5");
@@ -374,8 +369,7 @@ describe("DecisionsManager", () => {
 
   describe("list", () => {
     test("lists decisions filtered by status", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -396,8 +390,7 @@ describe("DecisionsManager", () => {
 
   describe("show", () => {
     test("shows latest N decisions", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -416,8 +409,7 @@ describe("DecisionsManager", () => {
     });
 
     test("shows all when all=true", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -441,8 +433,7 @@ describe("DecisionsManager", () => {
     });
 
     test("shows message when no decisions match status filter", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -461,8 +452,7 @@ describe("DecisionsManager", () => {
 
   describe("writeIndex", () => {
     test("writes jsonl index file", () => {
-      const ctxDir = path.join(projectRoot, ".ufoo", "context");
-      const decisionsDir = path.join(ctxDir, "decisions");
+      const decisionsDir = getUfooPaths(projectRoot).decisionsDir;
       fs.mkdirSync(decisionsDir, { recursive: true });
 
       fs.writeFileSync(
@@ -485,7 +475,7 @@ describe("DecisionsManager", () => {
     test("writes empty file when no decisions", () => {
       const mgr = new DecisionsManager(projectRoot);
       // Create context dir so writeIndex can write
-      fs.mkdirSync(path.join(projectRoot, ".ufoo", "context"), {
+      fs.mkdirSync(getUfooPaths(projectRoot).contextDir, {
         recursive: true,
       });
       mgr.writeIndex();

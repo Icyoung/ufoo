@@ -271,4 +271,78 @@ describe("daemon cronOps", () => {
       controller.stopAll();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+
+  test("supports 5-field cron expressions, heartbeat busy coalescing, max_runs, pause/resume, and stopByMission", async () => {
+    const { parseCronExpression, computeNextCronTimeMs } = require("../../../src/runtime/daemon/cronOps");
+    expect(parseCronExpression("*/15 * * * *")).toBeTruthy();
+    expect(parseCronExpression("@daily")).toBeTruthy();
+    expect(parseCronExpression("99 * * * *")).toBeNull();
+    const base = new Date(2026, 5, 1, 10, 7, 30, 0).getTime();
+    const next = computeNextCronTimeMs("*/15 * * * *", base);
+    expect(new Date(next).getMinutes()).toBe(15);
+    expect(new Date(next).getHours()).toBe(10);
+
+    const timers = [];
+    let busy = true;
+    let missionStatus = "active";
+    const dispatch = jest.fn().mockResolvedValue(undefined);
+    const controller = createDaemonCronController({
+      dispatch,
+      isTargetBusy: () => busy,
+      evaluateStopCondition: (task) => (task.missionId && missionStatus === "completed" ? { stop: true, reason: "mission_done" } : { stop: false }),
+      setIntervalFn: (fn, ms) => { const t = { fn, ms, unref: jest.fn() }; timers.push(t); return t; },
+      clearIntervalFn: jest.fn(),
+      nowFn: () => 10000,
+      log: jest.fn(),
+    });
+
+    const hb = controller.handleCronOp({
+      operation: "start",
+      kind: "heartbeat",
+      mission_id: "m-1",
+      every: "5m",
+      max_runs: 2,
+    });
+    expect(hb.ok).toBe(true);
+    expect(hb.task.kind).toBe("heartbeat");
+    expect(hb.task.targets).toEqual(["ufoo-agent"]);
+    expect(hb.task.coalesceIfBusy).toBe(true);
+    // Heartbeat does not double-fire immediately on creation
+    expect(dispatch).toHaveBeenCalledTimes(0);
+
+    // Busy tick is coalesced without consuming max_runs
+    timers[0].fn();
+    expect(dispatch).toHaveBeenCalledTimes(0);
+    expect(controller.listTasks()[0].skippedBusyCount).toBe(1);
+
+    // Pause prevents tick execution and marks hasActiveTasks false
+    expect(controller.hasActiveTasks()).toBe(true);
+    controller.handleCronOp({ operation: "pause_all" });
+    expect(controller.hasActiveTasks()).toBe(false);
+    busy = false;
+    timers[0].fn();
+    expect(dispatch).toHaveBeenCalledTimes(0);
+
+    // Resume and fire twice -> reaches max_runs=2 and auto-removes
+    controller.handleCronOp({ operation: "resume_all" });
+    expect(controller.hasActiveTasks()).toBe(true);
+    timers.at(-1).fn();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0][0]).toMatchObject({ kind: "heartbeat", missionId: "m-1", tickCount: 1, maxRuns: 2 });
+    timers.at(-1).fn();
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(controller.listTasks()).toHaveLength(0);
+
+    // stopByMission cleans up mission-bound tasks immediately
+    controller.handleCronOp({ operation: "start", kind: "heartbeat", mission_id: "m-2", every: "5m" });
+    expect(controller.listTasks()).toHaveLength(1);
+    expect(controller.stopByMission("m-2")).toBe(1);
+    expect(controller.listTasks()).toHaveLength(0);
+
+    // evaluateStopCondition auto-stops when mission completes
+    controller.handleCronOp({ operation: "start", kind: "heartbeat", mission_id: "m-3", every: "5m" });
+    missionStatus = "completed";
+    timers.at(-1).fn();
+    expect(controller.listTasks()).toHaveLength(0);
+  });
 });

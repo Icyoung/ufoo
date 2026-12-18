@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const EventBus = require("../../coordination/bus");
 const { prepareUcodeBootstrap } = require("../../code/launcher/ucodeBootstrap");
-const { loadConfig } = require("../../config");
+const { loadConfig, resolveDefaultWorkerAgent } = require("../../config");
 const { normalizeProvider } = require("../../agents/providers/providerId");
 const {
   buildGroupPromptMetadata,
@@ -13,8 +13,10 @@ const {
   computeRosterVersion,
 } = require("../../orchestration/groups/bootstrap");
 const { validateTemplateTarget: validateGroupTemplateTarget } = require("../../orchestration/groups/templateValidation");
+const { reviewCommitTemplate } = require("../../orchestration/groups/reviewCommit");
 const { resolveGroupModelConfig, buildGroupModelArgs, buildGroupModelEnv } = require("../../orchestration/groups/modelConfig");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { associateAgentWithGroup } = require("./agentRecoveryGroups");
 const { reconcileGroupStatus } = require("./groupStatus");
 const { normalizeInternalAgentType } = require("../contracts/agentMode");
@@ -194,7 +196,7 @@ function listGroupStates(projectRoot) {
 function readBusAgents(projectRoot) {
   const filePath = getUfooPaths(projectRoot).agentsFile;
   try {
-    const data = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const data = loadAgentsData(filePath);
     return data && data.agents ? data.agents : {};
   } catch {
     return {};
@@ -299,21 +301,11 @@ function pickRosterMembers(roster = [], nicknames = []) {
   return roster.filter((item) => wanted.has(item.nickname));
 }
 
-function resolveAutoAgentType(projectRoot, requestedType, internalOnly = false) {
+function resolveAutoAgentType(projectRoot, requestedType) {
   const normalizedRequested = asTrimmedString(requestedType);
   if (normalizedRequested && normalizedRequested !== "auto") return normalizedRequested;
 
-  const provider = asTrimmedString(loadConfig(projectRoot).agentProvider);
-  if (provider === "claude-cli") return "claude";
-  if (internalOnly) {
-    if (provider === "codex-cli") return "codex";
-    if (provider === "agy-cli") return "agy";
-    return "ucode";
-  }
-  if (provider === "ucode") return "ucode";
-  if (provider === "agy-cli") return "agy";
-  if (provider === "kimi-cli") return "kimi";
-  return "codex";
+  return resolveDefaultWorkerAgent(loadConfig(projectRoot));
 }
 
 function buildExecutionPlan({
@@ -419,12 +411,10 @@ function buildExecutionPlan({
       : "";
 
     const config = loadConfig(projectRoot);
-    // Auto agy groups intentionally use agy even when standalone ucode differs.
-    // Explicit ucode members follow the same provider precedence as native ucode.
-    const nativeProvider = (item.requested_type || item.type) === "auto"
-      && normalizeProvider(config.agentProvider) === "agy"
-      ? "agy"
-      : process.env.UFOO_UCODE_PROVIDER || config.ucodeProvider || config.agentProvider;
+    const nativeProvider = process.env.UFOO_UCODE_PROVIDER
+      || (config.workerDefaults && config.workerDefaults.ucode && config.workerDefaults.ucode.provider)
+      || config.ucodeProvider
+      || config.agentProvider;
     return {
       ...item,
       requested_type: item.requested_type || item.type,
@@ -771,7 +761,18 @@ function createGroupOrchestrator(options = {}) {
     };
   }
 
-  async function runGroup(params = {}) {
+  function runGroup(params = {}) {
+    return launchGroup(params);
+  }
+
+  // Only the daemon's review controller can supply a private workspace.
+  // RPC arguments to runGroup never control this path or the worker profile.
+  function runReviewCommitGroup(instance, directory) {
+    if (!normalizeInstanceId(instance) || !path.isAbsolute(directory)) throw new Error("Invalid review group");
+    return launchGroup({ alias: "review-commit", internal_only: true, instance }, directory);
+  }
+
+  async function launchGroup(params, reviewDir = "") {
     const alias = asTrimmedString(params.alias);
     const instance = asTrimmedString(params.instance);
     const dryRun = params.dry_run === true || params.dryRun === true;
@@ -781,7 +782,9 @@ function createGroupOrchestrator(options = {}) {
       return { ok: false, error: "group run requires alias", status: "failed" };
     }
 
-    const validated = validateTemplateTarget(alias, { allowPath: false });
+    const validated = reviewDir
+      ? reviewCommitTemplate(buildProjectId(projectRoot), instance)
+      : validateTemplateTarget(alias, { allowPath: false });
     if (!validated.ok || !validated.entry) {
       return {
         ok: false,
@@ -869,6 +872,7 @@ function createGroupOrchestrator(options = {}) {
       plan: compiled.executionPlan,
       rosterVersion: compiled.rosterVersion,
     });
+    if (reviewDir) runtime.kind = "review-commit";
     writeGroupState(projectRoot, runtime);
 
     const rollbackTargets = [];
@@ -885,6 +889,11 @@ function createGroupOrchestrator(options = {}) {
       const member = runtime.members[i];
       const extraEnv = buildGroupModelEnv(item.type, item);
       extraEnv.UFOO_GROUP_ID = groupId;
+      if (reviewDir) {
+        extraEnv.UFOO_REVIEW_DIRECTORY = reviewDir;
+        extraEnv.UFOO_REVIEW_ROLE = item.id;
+        extraEnv.UFOO_SKIP_DEFAULT_BOOTSTRAP = "1";
+      }
       if (item.bootstrap_required) {
         extraEnv.UFOO_SKIP_DEFAULT_BOOTSTRAP = "1";
       }
@@ -1011,6 +1020,11 @@ function createGroupOrchestrator(options = {}) {
 
       const reused = Boolean(launchResult.skipped);
       const subscriberId = pickLaunchSubscriber(projectRoot, launchResult, item.nickname);
+      if (reviewDir && (reused || !subscriberId)) {
+        member.status = "failed";
+        member.managed = !reused;
+        return failGroupLaunch(runtime, rollbackTargets, "launch", item.nickname, "Review needs a fresh worker");
+      }
       member.status = reused ? "reused" : "active";
       member.managed = !reused;
       member.subscriber_id = subscriberId || "";
@@ -1254,6 +1268,7 @@ function createGroupOrchestrator(options = {}) {
   return {
     validateTemplateTarget,
     runGroup,
+    runReviewCommitGroup,
     stopGroup,
     getStatus,
     summarizeGroup,

@@ -2,7 +2,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { upsertProjectRuntime } = require("../../../src/runtime/projects/registry");
+const { upsertProjectRuntime, listProjectRuntimes } = require("../../../src/runtime/projects/registry");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const UFOO_BIN = path.join(REPO_ROOT, "bin", "ufoo.js");
@@ -37,7 +38,7 @@ describe("cli project commands", () => {
     upsertProjectRuntime({
       projectRoot,
       daemonPid: process.pid,
-      socketPath: path.join(projectRoot, ".ufoo", "run", "ufoo.sock"),
+      socketPath: getUfooPaths(projectRoot).ufooSock,
       status: "running",
       lastSeen: "2026-03-06T10:00:00.000Z",
     }, { runtimeDir });
@@ -100,7 +101,12 @@ describe("cli project commands", () => {
     expect(applied.status).toBe(0);
     const result = JSON.parse(applied.stdout);
     expect(result).toMatchObject({ dry_run: false, count: 1 });
-    expect(fs.readdirSync(result.archive_dir)).toHaveLength(1);
-    expect(fs.readdirSync(runtimeDir).filter((file) => file.endsWith(".json"))).toHaveLength(1);
+    expect(fs.existsSync(path.join(runtimeDir, "state.db"))).toBe(true);
+    const active = listProjectRuntimes({ runtimeDir, validate: false });
+    expect(active).toHaveLength(1);
+    expect(active[0].project_root).toContain(path.join("workspace", "alpha"));
+    const all = listProjectRuntimes({ runtimeDir, validate: false, includeArchived: true });
+    expect(all).toHaveLength(2);
+    expect(all.find((entry) => entry.project_root.endsWith("deleted"))?.visibility).toBe("archived");
   });
 });

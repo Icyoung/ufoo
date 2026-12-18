@@ -50,6 +50,8 @@ const {
 } = require("./projectRuntimeControlPlane");
 const { createProjectContext } = require("./projectContext");
 const { createProjectRuntime } = require("./projectRuntime");
+const { createChangeReviewService } = require("./changeReview");
+const { createReviewCommitService } = require("./reviewCommit");
 const { registerDaemonRuntimeLifecycle } = require("./processLifecycle");
 const {
   createManagedProjectRuntimeGateway,
@@ -99,7 +101,7 @@ async function renameSpawnedAgent(projectRoot, agentType, nickname, startIso) {
   let lastError = null;
   while (Date.now() < deadline) {
     try {
-      const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+      const bus = loadAgentsData(busPath);
       let entries = Object.entries(bus.agents || {})
         .filter(([, meta]) => meta && meta.agent_type === targetType && meta.status === "active");
       if (startIso) {
@@ -494,7 +496,7 @@ function parseJsonLines(buffer) {
 function readBus(projectRoot) {
   const busPath = getUfooPaths(projectRoot).agentsFile;
   try {
-    return JSON.parse(fs.readFileSync(busPath, "utf8"));
+    return loadAgentsData(busPath);
   } catch {
     return null;
   }
@@ -524,7 +526,7 @@ function resolveSubscriberNickname(projectRoot, subscriberId) {
   if (!subscriberId) return "";
   try {
     const busPath = getUfooPaths(projectRoot).agentsFile;
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     return resolveDisplayNickname(bus.agents?.[subscriberId] || {});
   } catch {
     return "";
@@ -1002,16 +1004,105 @@ function startDaemon({
     groupOrchestrator: null,
   };
   const handleRuntimeOps = async (root, ops, manager = processManager) => handleOps(root, ops, manager, runtimeServices);
+  let mainAgentHost = null;
+  const resolveHeartbeatSessionId = (task = {}) => {
+    const explicit = String(task.sessionId || "").trim();
+    if (explicit) return explicit;
+    if (task.missionId && mainAgentHost?.missions) {
+      const m = mainAgentHost.missions.get(task.missionId);
+      const owner = String(m?.mission?.owner_session_id || "").trim();
+      if (owner) return owner;
+    }
+    const cfg = loadConfig(projectRoot);
+    return String(cfg?.agentConversationId || "").trim() || "main-default";
+  };
   const daemonCronController = projectRuntime.own("cronController", createDaemonCronController({
     projectRoot,
-    dispatch: async ({ taskId, occurrenceId, target, message }) => {
+    isTargetBusy: (target, task) => {
       if (target === "ufoo-agent") {
-        mainAgentHost.submit({ requestId: `cron-${require("crypto").createHash("sha256").update(occurrenceId).digest("hex").slice(0, 32)}`,
-          text: message, requestMeta: { source: "cron", scheduleId: taskId, occurrenceId } }, "main-schedules");
+        if (!mainAgentHost) return false;
+        const targetSession = (task?.kind === "heartbeat" || task?.missionId || task?.sessionId)
+          ? resolveHeartbeatSessionId(task)
+          : "main-schedules";
+        const snap = mainAgentHost.snapshot();
+        const session = (snap.sessions || []).find((s) => s.sessionId === targetSession);
+        return Boolean(session && session.tasks.some((t) => ["queued", "running"].includes(t.status)));
+      }
+      try {
+        const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents || {};
+        const meta = agents[target];
+        const act = String(meta?.activity_state || "").trim().toLowerCase();
+        return ["working", "running", "starting", "thinking", "busy"].includes(act);
+      } catch {
+        return false;
+      }
+    },
+    evaluateStopCondition: (task) => {
+      if (!task?.missionId || !mainAgentHost?.missions) return { stop: false };
+      const res = mainAgentHost.missions.get(task.missionId);
+      if (!res?.ok || !res.mission) return { stop: true, reason: "mission_missing" };
+      const st = res.mission.status;
+      if (["completed", "failed", "cancelled"].includes(st)) {
+        return { stop: true, reason: `mission_${st}` };
+      }
+      if (task.stopWhen === "mission_blocked" && ["needs_you", "paused"].includes(st)) {
+        return { stop: true, reason: `mission_${st}` };
+      }
+      if (["needs_you", "paused"].includes(st)) {
+        return { stop: false, skip: true, reason: `mission_${st}` };
+      }
+      return { stop: false };
+    },
+    dispatch: async ({ taskId, occurrenceId, target, message, kind, missionId, sessionId, tickCount, maxRuns }) => {
+      const bound = missionId ? mainAgentHost?.missions?.get(missionId)?.digest : null;
+      if (missionId && bound?.status !== "active") return;
+      if (target === "ufoo-agent") {
+        if (!mainAgentHost) return;
+        const isHeartbeat = kind === "heartbeat" || Boolean(missionId) || Boolean(sessionId);
+        const targetSession = isHeartbeat
+          ? resolveHeartbeatSessionId({ missionId, sessionId })
+          : "main-schedules";
+        let finalText = message;
+        if (isHeartbeat && missionId && mainAgentHost.missions) {
+          const got = mainAgentHost.missions.get(missionId);
+          if (got?.ok && got.digest) {
+            const d = got.digest;
+            const stepSummary = (d.steps || [])
+              .filter((s) => ["ready", "running", "verifying", "needs_you"].includes(s.status))
+              .map((s) => `- [${s.id}] ${s.title} (${s.status}, retry ${s.retry})`)
+              .join("\n");
+            finalText = [
+              `[Mission Heartbeat · ${missionId} · tick ${tickCount || 1}${maxRuns ? `/${maxRuns}` : ""}] ${d.title} (${d.progress}, status=${d.status})`,
+              stepSummary ? `Active/Ready steps:\n${stepSummary}` : "Inspect mission state via manage_mission(operation=\"get\").",
+              message,
+            ].join("\n\n");
+          }
+        }
+        mainAgentHost.submit({
+          requestId: `cron-${require("crypto").createHash("sha256").update(occurrenceId).digest("hex").slice(0, 32)}`,
+          text: finalText,
+          ...(isHeartbeat ? { runtimeEvent: true } : {}),
+          requestMeta: {
+            source: isHeartbeat ? "heartbeat" : "cron",
+            scheduleId: taskId,
+            occurrenceId,
+            ...(missionId ? { mission_id: missionId, generation: bound.generation } : {}),
+          },
+        }, targetSession);
         return;
       }
       await mainAgentHost.management.commands.execute({ commandId: `cron-${require("crypto").createHash("sha256").update(`${occurrenceId}:${target}`).digest("hex").slice(0, 32)}`,
-        kind: "cron-delivery", args: { taskId, target, message } }, () => dispatchMessages(projectRoot, [{ target, message }], { strict: true }));
+        kind: "cron-delivery", args: { taskId, target, message } }, () => {
+          if (missionId) {
+            const latest = mainAgentHost.missions.get(missionId)?.digest;
+            if (latest?.status !== "active" || latest.generation !== bound.generation) {
+              return { ok: false, code: "stale_mission" };
+            }
+          }
+          return dispatchMessages(projectRoot, [{ target, message,
+            ...(missionId && { runtime_context: { missionId, missionGeneration: bound.generation } }),
+          }], { strict: true });
+        });
       log(`cron:${taskId} -> ${target}`);
     },
     log,
@@ -1028,8 +1119,10 @@ function startDaemon({
     ...buildStatus(projectRoot, {
       cronTasks: daemonCronController ? daemonCronController.listTasks() : [],
     }),
+    cron_paused: daemonCronController ? daemonCronController.isGlobalPaused() : false,
+    missions: mainAgentHost && mainAgentHost.missions ? mainAgentHost.missions.summarize() : null,
     runtime: projectRuntime.status(),
-    agent_runtime: mainAgentHost.snapshot(),
+    agent_runtime: mainAgentHost ? mainAgentHost.snapshot() : null,
     ...(globalRuntimeRouter && typeof globalRuntimeRouter.status === "function"
       ? { global_daemon: globalRuntimeRouter.status() }
       : {}),
@@ -1116,15 +1209,34 @@ function startDaemon({
     onMessage: (event) => mainAgentHost.receiveWorkerMessage(event),
   });
   projectRuntime.own("busBridge", busBridge);
-  const mainAgentHost = projectRuntime.own("agentHost", createAgentHost({ projectRoot, provider, model, log,
+  mainAgentHost = projectRuntime.own("agentHost", createAgentHost({ projectRoot, provider, model, log,
     ports: { processManager, handleOps: handleRuntimeOps,
       dispatchMessages: (root, messages) => dispatchMessages(root, messages, { strict: true }),
       ackBus: async (root, subscriber) => new EventBus(root).ack(subscriber),
       markPending: (target) => busBridge.markPending(target), groups: daemonGroupOrchestrator,
+      onMissionTerminal: (mission) => {
+        if (mission?.id && daemonCronController) daemonCronController.stopByMission(mission.id);
+      },
+      ...(isGlobalControllerProjectRoot(projectRoot) && globalRuntimeRouter
+        ? {
+          globalPortfolio: {
+            getPortfolio: (opts) => globalRuntimeRouter.getPortfolio(opts),
+            controlAutomation: (args) => globalRuntimeRouter.controlAutomation(args),
+            dispatchProjectPrompt: (args) => globalRuntimeRouter.dispatchProjectPrompt(args),
+          },
+        }
+        : {}),
       agentLifecycle: { inspect: (target) => getRecoverableAgents(projectRoot, target, { internalOnly: true }), resume: (target) => resumeAgents(projectRoot, target, processManager, { internalOnly: true }) } },
     onEvent: (event) => ipcServer.sendToSockets({ type: IPC_RESPONSE_TYPES.RUNTIME_EVENT, data: event }),
   }));
   void mainAgentHost.recover().catch((error) => log(`main runtime recovery failed: ${error.message}`));
+  const changeReviews = isGlobalControllerProjectRoot(projectRoot) ? null
+    : projectRuntime.own("changeReviews", createChangeReviewService({ projectRoot, log }));
+  try { changeReviews?.recover(); } catch { log("Could not recover the last change review"); }
+  const reviewCommits = !changeReviews ? null : projectRuntime.own("reviewCommits", createReviewCommitService({
+    projectRoot, groups: daemonGroupOrchestrator, management: mainAgentHost.management, mainAgentHost, log,
+  }));
+  try { reviewCommits?.recover(); } catch { log("Could not recover the last review group"); }
   if (!isGlobalControllerProjectRoot(projectRoot)) {
     groupRoundCoordinator = projectRuntime.own("groupRoundCoordinator", createGroupRoundCoordinator({
       projectRoot,
@@ -1149,6 +1261,7 @@ function startDaemon({
           responseLanguageSource,
           requestMeta: {
             source: "group_round",
+            ...(rollup.missions?.length && { missions: rollup.missions.map(m => ({ mission_id: m.id, generation: m.generation })) }),
             group_id: rollup.groupId,
             group_label: rollup.groupLabel,
             round_id: rollup.roundId,
@@ -1159,7 +1272,12 @@ function startDaemon({
     }));
     groupRoundCoordinator.start();
   }
-  projectRuntime.canSuspendHook = () => !mainAgentHost.hasPendingHooks() && !mainAgentHost.snapshot().sessions.some((session) => session.tasks.some((task) => ["queued", "running"].includes(task.status)))
+  projectRuntime.canSuspendHook = () => !mainAgentHost.hasPendingHooks()
+    && !changeReviews?.hasActive()
+    && !reviewCommits?.hasActive()
+    && !mainAgentHost.hasActiveMissions()
+    && !(daemonCronController && daemonCronController.hasActiveTasks())
+    && !mainAgentHost.snapshot().sessions.some((session) => session.tasks.some((task) => ["queued", "running"].includes(task.status)))
     && !mainAgentHost.snapshot().children.some((task) => ["queued", "running"].includes(task.status))
     && !(groupRoundCoordinator && groupRoundCoordinator.hasActiveRounds());
   const deliveryScheduler = new DeliveryScheduler(projectRoot, {
@@ -1276,6 +1394,37 @@ function startDaemon({
           if (taskArgs.operation === "inspect") result = mainAgentHost.inspectTask(taskArgs.task_run_id || taskArgs.task_id);
           else if (!taskArgs.operation || taskArgs.operation === "list") result = mainAgentHost.listTasks();
           else throw Object.assign(new Error("manage_tasks has been retired; use /task list|inspect|cancel or delegate_task"), { code: "unsupported_operation" });
+        }
+        else if (req.operation === "change_review") {
+          if (!changeReviews) throw Object.assign(new Error("Select a project to review changes"), { code: "wrong_project" });
+          const service = String(req.arguments?.operation || "").startsWith("commit_") ? reviewCommits : changeReviews;
+          result = await service.handleOperation(req.arguments || {});
+        }
+        else if (req.operation === "missions") {
+          if (!mainAgentHost.missions) throw Object.assign(new Error("missions are available on project runtimes only"), { code: "unsupported_operation" });
+          result = await mainAgentHost.missions.handleOperation(req.arguments || {}, { sessionId: req.session_id || "main-default" });
+        }
+        else if (req.operation === "mission_blockers") {
+          result = { ok: true, blockers: mainAgentHost.missions ? mainAgentHost.missions.listPendingBlockers() : [] };
+        }
+        else if (req.operation === "portfolio") {
+          if (!isGlobalControllerProjectRoot(projectRoot) || !globalRuntimeRouter || typeof globalRuntimeRouter.getPortfolio !== "function") {
+            throw Object.assign(new Error("portfolio is available on the global controller daemon only"), { code: "unsupported_operation" });
+          }
+          result = globalRuntimeRouter.getPortfolio(req.arguments || {});
+        }
+        else if (req.operation === "global_blockers") {
+          if (!isGlobalControllerProjectRoot(projectRoot) || !globalRuntimeRouter || typeof globalRuntimeRouter.getPortfolio !== "function") {
+            throw Object.assign(new Error("global_blockers is available on the global controller daemon only"), { code: "unsupported_operation" });
+          }
+          const portfolio = globalRuntimeRouter.getPortfolio(req.arguments || {});
+          result = { ok: true, totals: portfolio.totals, needs_you: portfolio.needs_you };
+        }
+        else if (req.operation === "global_automation") {
+          if (!isGlobalControllerProjectRoot(projectRoot) || !globalRuntimeRouter || typeof globalRuntimeRouter.controlAutomation !== "function") {
+            throw Object.assign(new Error("global_automation is available on the global controller daemon only"), { code: "unsupported_operation" });
+          }
+          result = await globalRuntimeRouter.controlAutomation(req.arguments || {});
         }
         else if (req.operation === "status") result = mainAgentHost.snapshot();
         else if (req.operation === "trace") result = require("../../coordination/history/agentTrace").readAgentTrace(projectRoot, req.arguments || {});
@@ -1434,6 +1583,8 @@ function startDaemon({
       // Direct bus send request from chat UI
       const { target, message, injection_mode, source, attachments } = req;
       const normalizedAtts = Array.isArray(attachments) ? attachments : [];
+      const steerRunId = ["ufoo-desktop-worker", "chat-direct"].includes(source) && typeof req.steer_task_run_id === "string"
+        ? req.steer_task_run_id.trim() : "";
       if (!target || (!message && normalizedAtts.length === 0)) {
         socket.write(
           `${JSON.stringify({
@@ -1451,7 +1602,11 @@ function startDaemon({
         const result = await eventBus.send(target, message || "Attached files", publisher, {
           injectionMode: injection_mode,
           source,
-          ...(normalizedAtts.length > 0 ? { data: { message: message || "Attached files", attachments: normalizedAtts } } : {}),
+          ...(normalizedAtts.length || steerRunId ? { data: {
+            message: message || "Attached files",
+            ...(normalizedAtts.length ? { attachments: normalizedAtts } : {}),
+            ...(steerRunId ? { steer_task_run_id: steerRunId } : {}),
+          } } : {}),
         });
         const resolvedTargets = Array.isArray(result && result.targets) ? result.targets : [];
         for (const resolvedTarget of resolvedTargets) {
@@ -2586,7 +2741,7 @@ function startDaemon({
     clearInterval(runtimeHeartbeat);
     try {
       if (!isGlobalControllerProjectRoot(projectRoot)) {
-        if (reason === "global-runtime-idle") {
+        if (reason === "global-runtime-idle" || reason === "global-runtime-dispose") {
           markProjectDormant(projectRoot);
         } else {
           markProjectStopped(projectRoot);
@@ -2599,6 +2754,8 @@ function startDaemon({
     if (daemonCronController) {
       daemonCronController.stopAll();
     }
+    changeReviews?.close();
+    reviewCommits?.close();
     void mainAgentHost.close().catch((error) => writeLog(`main runtime shutdown failed: ${error.message}`));
 
     runtimeControlPlane.stop();

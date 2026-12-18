@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { DeliveryQueue } = require("../../../src/coordination/bus/deliveryQueue");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const { enqueueAgentReport } = require("../../../src/runtime/daemon/reportControlBus");
 const { recordAgentReport } = require("../../../src/runtime/daemon/reporting");
 
@@ -18,13 +19,14 @@ describe("daemon bus bridge", () => {
     const received = [];
     const bridge = startBusBridge(root, "codex-cli", (event) => received.push(event), () => {}, () => true, null,
       { eventBus: { join: async () => "ufoo-agent" }, internalOnly: true });
-    const file = path.join(root, ".ufoo/bus/events", `${new Date().toISOString().slice(0, 10)}.jsonl`);
+    const paths = getUfooPaths(root);
+    const file = path.join(paths.busEventsDir, `${new Date().toISOString().slice(0, 10)}.jsonl`);
     const row = (seq, text) => Buffer.from(JSON.stringify({ seq, event: "agent_surface", publisher: child, target: "*",
       data: { subscriber: child, surface: { type: "text_delta", delta: text } } }) + "\n");
     try {
       bridge.watchAgent(child);
       fs.appendFileSync(file, row(100, "first"));
-      fs.writeFileSync(path.join(root, ".ufoo/bus/seq.counter"), "100");
+      fs.writeFileSync(path.join(paths.busDir, "seq.counter"), "100");
       bridge.watchAgent(peer);
       await bridge.refresh();
       expect(received.map((event) => event.data.surface.delta)).toEqual(["first"]);
@@ -51,7 +53,7 @@ describe("daemon bus bridge", () => {
     const bridge = startBusBridge(root, "codex-cli", onEvent, jest.fn(), () => true, null,
       { eventBus: { join: async () => "ufoo-agent" }, internalOnly: true, onMessage });
     try {
-      const queue = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ufoo-agent");
+      const queue = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent");
       queue.append({ seq: 1, event: "message", publisher: wrapper, data: { message: "external noise" } });
       queue.append({ seq: 2, event: "message", publisher: child, data: { message: "child progress" } });
       await bridge.refresh();
@@ -76,7 +78,7 @@ describe("daemon bus bridge", () => {
     const bridge = startBusBridge(root, "codex-cli", onEvent, jest.fn(), () => false, null,
       { eventBus: { join: async () => "ufoo-agent" }, internalOnly: true, includeExternalMessages: true, onMessage });
     try {
-      const queue = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ufoo-agent");
+      const queue = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent");
       queue.append({ seq: 1, event: "message", publisher: external, data: { message: "finished verification" } });
       await bridge.refresh();
       expect(queue.readPending()).toHaveLength(1);
@@ -99,7 +101,7 @@ describe("daemon bus bridge", () => {
     const bridge = startBusBridge(root, "codex-cli", jest.fn(), jest.fn(), () => false, null,
       { eventBus: { join: async () => "ufoo-agent" }, onMessage: accept });
     try {
-      const queue = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ufoo-agent");
+      const queue = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent");
       queue.append({ seq: 1, event: "message", publisher: "codex:worker", data: { message: "background update" } });
       await bridge.refresh();
       expect(queue.readPending()).toHaveLength(1);
@@ -117,7 +119,7 @@ describe("daemon bus bridge", () => {
       { eventBus: { join: async () => "ufoo-agent" } });
     try {
       bridge.markPending("codex:worker");
-      DeliveryQueue.forSubscriber(path.join(root, ".ufoo", "bus"), "ufoo-agent").append({
+      DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent").append({
         seq: 1, event: "message", publisher: "codex:worker", data: { message: "starting now" },
       });
       await bridge.refresh();

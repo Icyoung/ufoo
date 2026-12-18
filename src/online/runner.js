@@ -1,13 +1,9 @@
 const fs = require("fs");
 const path = require("path");
+const { getUfooHome } = require("../storage/home");
 
 function inboxDir() {
-  return path.join(
-    process.env.HOME || process.env.USERPROFILE,
-    ".ufoo",
-    "online",
-    "inbox"
-  );
+  return path.join(getUfooHome(), "online", "inbox");
 }
 
 function inboxFilePath(nickname) {
@@ -41,12 +37,7 @@ function readMarkerPath(nickname) {
 }
 
 function outboxFilePath(nickname) {
-  const dir = path.join(
-    process.env.HOME || process.env.USERPROFILE,
-    ".ufoo",
-    "online",
-    "outbox"
-  );
+  const dir = path.join(getUfooHome(), "online", "outbox");
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, `${nickname}.jsonl`);
 }

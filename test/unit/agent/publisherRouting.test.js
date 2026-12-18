@@ -9,12 +9,12 @@ const {
   shouldForwardStreamToPublisher,
 } = require("../../../src/agents/launch/publisherRouting");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function makeProject() {
   const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-publisher-routing-"));
   const paths = getUfooPaths(projectRoot);
-  fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  saveAgentsData(paths.agentsFile, {
     agents: {
       "codex:abc": {
         agent_type: "codex",
@@ -22,7 +22,7 @@ function makeProject() {
         status: "active",
       },
     },
-  }));
+  });
   return projectRoot;
 }
 

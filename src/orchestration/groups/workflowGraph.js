@@ -52,7 +52,7 @@ function nowIso() {
 }
 
 function layoutFilePath(projectRoot) {
-  return path.join(getUfooPaths(projectRoot).ufooDir, "desktop-workflow-layout.json");
+  return getUfooPaths(projectRoot).workflowLayoutFile;
 }
 
 function readNodePositions(projectRoot) {
@@ -255,7 +255,6 @@ function getActiveAdhocRuntime(projectRoot, agents = null) {
 
 function syncAdhocMembershipInAgentsJson(projectRoot, groupId, memberIds = []) {
   const agentsFile = getUfooPaths(projectRoot).agentsFile;
-  if (!fs.existsSync(agentsFile)) return;
   const memberSet = new Set(memberIds);
   try {
     updateAgentsData(agentsFile, (parsed) => {

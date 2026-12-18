@@ -3,6 +3,7 @@ const path = require("path");
 const childProcess = require("child_process");
 const { readJSON } = require("../bus/utils");
 const { getUfooPaths } = require("../state/paths");
+const { loadAgentsData } = require("../state/agentsStore");
 const { resolveDisplayNickname } = require("../../runtime/daemon/nicknameScope");
 const {
   inspectDirectAuthStatus,
@@ -88,15 +89,12 @@ class StatusDisplay {
     }
 
     const agentsFile = this.paths.agentsFile;
-    if (!fs.existsSync(agentsFile)) {
-      return null;
-    }
 
     // 尝试通过 tty 查找订阅者
     const currentTty = detectCurrentTty();
 
     if (currentTty && currentTty.startsWith("/dev/")) {
-      const busData = readJSON(agentsFile);
+      const busData = loadAgentsData(agentsFile);
       if (busData && busData.agents) {
         for (const [id, meta] of Object.entries(busData.agents)) {
           if (meta.tty === currentTty) {
@@ -119,7 +117,7 @@ class StatusDisplay {
     }
 
     const agentsFile = this.paths.agentsFile;
-    const busData = readJSON(agentsFile, {});
+    const busData = loadAgentsData(agentsFile);
 
     let total = 0;
     const details = [];
@@ -241,7 +239,7 @@ class StatusDisplay {
   getSubscriberNickname(subscriber) {
     if (!subscriber) return null;
     const agentsFile = this.paths.agentsFile;
-    const busData = readJSON(agentsFile);
+    const busData = loadAgentsData(agentsFile);
     if (!busData || !busData.agents) return null;
     const meta = busData.agents[subscriber];
     return meta ? resolveDisplayNickname(meta) : null;

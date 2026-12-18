@@ -6,7 +6,7 @@ const { emptyExecutionState } = require("../../../code/context/executionSegment"
 const { parseStructuredSideEffects } = require("../../../code/context/stateCommit");
 const { normalizePlanGraphCommand, activePlanRequiresExpansion } = require("../../../code/context/planGraphService");
 const { planModeBlocksDirectTool } = require("../../../code/context/planMode");
-const { drainUserPrompts, formatUserReminderMessage, ensurePendingUserPrompts, shouldAutoContinuePlan, buildPlanAutoContinueReminder } = require("../../../code/context/userNudge");
+const { drainUserPrompts, formatUserReminderMessage, ensurePendingUserPrompts, hasPendingUserPrompts, shouldAutoContinuePlan, buildPlanAutoContinueReminder } = require("../../../code/context/userNudge");
 const { drainAgentMailboxForTurn, shouldAutoContinueForTaskWake, listTaskRunsAwaitingModel } = require("../../../code/runtime/agentWakeup");
 const {
   shouldIsolateTaskFocusTurn,
@@ -18,8 +18,8 @@ const {
 const { hasPendingUserInteraction, getPendingUserInteraction } = require("../../../code/context/userInteraction");
 const { checkWriteAllowed } = require("../../../code/runtime/workspaceLease");
 
-const DATA_TOOLS = new Set(["read", "read_image", "write", "edit", "bash", "artifact_read", "browser", "mac_app"]);
-const SIDE_EFFECT_DATA_TOOLS = new Set(["write", "edit", "bash"]);
+const DATA_TOOLS = new Set(["read", "read_image", "generate_image", "write", "edit", "bash", "artifact_read", "browser", "mac_app"]);
+const SIDE_EFFECT_DATA_TOOLS = new Set(["write", "edit", "bash", "generate_image"]);
 const CONTROL_TOOLS = new Set(["plan_graph", "task_run"]);
 
 function createPlanningPolicy() {
@@ -60,6 +60,7 @@ function createPlanningPolicy() {
       ensurePendingUserPrompts(next);
       return next;
     },
+    hasPendingUserInput: hasPendingUserPrompts,
     prepareTurn({ executionState: state, messages, loopGuard }) {
       if (shouldIsolateTaskFocusTurn(state)) {
         const drained = drainAgentMailboxForTurn(state);
@@ -129,7 +130,9 @@ function createPlanningPolicy() {
         return { ok: false, status: "rejected", errors: [{ code: "ACTIVE_PLAN_REQUIRES_EXPANSION", message: "Active plan is waiting on a task; use plan_graph expand_node or control.complete_task instead of direct tools" }] };
       }
       if (planModeBlocksDirectTool(name, state)) {
-        return { ok: false, status: "rejected", errors: [{ code: "PLAN_MODE_BLOCKS_SIDE_EFFECT", message: "Plan mode is on; use plan_graph for write/edit/bash, or ask the user to /plan off" }] };
+        return { ok: false, status: "rejected", errors: [{ code: "PLAN_MODE_BLOCKS_SIDE_EFFECT", message: name === "generate_image"
+          ? "Plan mode is on. Finish planning before generating an image."
+          : "Plan mode is on; use plan_graph for write/edit/bash, or ask the user to /plan off" }] };
       }
       const lease = checkWriteAllowed(state, { tool: name, originKind: "agent_loop" });
       return lease.ok ? null : { ok: false, status: "rejected", errors: [{ code: lease.code || "WORKSPACE_WRITE_LEASE_HELD", message: lease.message || "Workspace write lease held by an active TaskRun", owner: lease.owner || null }] };
@@ -146,10 +149,11 @@ function createPlanningPolicy() {
   };
 }
 
-function createPlanningCapability() {
+function createPlanningCapability({ directStep = false } = {}) {
   return {
     id: "planning", version: "1.0", requires: { capabilities: ["coding"] },
-    tools: buildCoreToolSpecs().filter((spec) => CONTROL_TOOLS.has(spec.function.name) || spec.function.name === "ask_user").map(({ function: tool }) => ({
+    tools: buildCoreToolSpecs().filter((spec) => spec.function.name === "ask_user"
+      || (!directStep && CONTROL_TOOLS.has(spec.function.name))).map(({ function: tool }) => ({
       name: tool.name, description: tool.description, inputSchema: tool.parameters,
       permissions: [tool.name === "ask_user" ? "interaction.request" : "execution.control"],
       deferable: tool.name === "ask_user", tight: tool.name === "plan_graph",

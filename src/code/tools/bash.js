@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { spawn, spawnSync } = require("child_process");
 const { normalizeWorkspaceRoot } = require("./common");
 
@@ -61,7 +62,7 @@ function normalizeBashInput(input = {}, options = {}) {
 }
 
 function getBgDir(workspaceRoot) {
-  return path.join(workspaceRoot, ".ufoo", "agent", "bg");
+  return getWorkspacePaths(workspaceRoot).bgDir;
 }
 
 function getBgRecordPath(workspaceRoot, backgroundId) {
@@ -72,8 +73,9 @@ function getBgLogPath(workspaceRoot, backgroundId) {
   return path.join(getBgDir(workspaceRoot), `${backgroundId}.log`);
 }
 
-function getRelativeBgLogPath(backgroundId) {
-  return path.posix.join(".ufoo", "agent", "bg", `${backgroundId}.log`);
+function getRelativeBgLogPath(backgroundId, workspaceRoot = "") {
+  if (workspaceRoot) return getBgLogPath(workspaceRoot, backgroundId);
+  return path.posix.join(".ufoo", "bg", `${backgroundId}.log`);
 }
 
 function generateBackgroundId() {
@@ -287,7 +289,7 @@ function buildBackgroundPayload(action, workspaceRoot, record, slice, overrides 
     command: record.command || "",
     startedAt: record.startedAt || null,
     endedAt: record.endedAt || null,
-    logPath: record.logPath || getRelativeBgLogPath(record.backgroundId),
+    logPath: record.logPath || getRelativeBgLogPath(record.backgroundId, workspaceRoot),
     offset: slice.offset,
     nextOffset: slice.nextOffset,
     totalBytes: slice.totalBytes,
@@ -346,7 +348,7 @@ function listBackgroundProcesses(workspaceRoot) {
       signal: reconciled.signal || "",
       command: reconciled.command || "",
       sessionId: reconciled.sessionId || "",
-      logPath: reconciled.logPath || getRelativeBgLogPath(reconciled.backgroundId),
+      logPath: reconciled.logPath || getRelativeBgLogPath(reconciled.backgroundId, workspaceRoot),
       startedAt: reconciled.startedAt || null,
       endedAt: reconciled.endedAt || null,
       totalBytes: getLogSizeBytes(workspaceRoot, reconciled.backgroundId),
@@ -373,7 +375,7 @@ function spawnDetachedBackgroundProcess(command, workspaceRoot, options = {}) {
   const dir = getBgDir(workspaceRoot);
   fs.mkdirSync(dir, { recursive: true });
   const absLogPath = getBgLogPath(workspaceRoot, backgroundId);
-  const relLogPath = getRelativeBgLogPath(backgroundId);
+  const relLogPath = getRelativeBgLogPath(backgroundId, workspaceRoot);
   const logFd = fs.openSync(absLogPath, "a");
   let child;
   try {

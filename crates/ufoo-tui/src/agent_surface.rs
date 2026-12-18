@@ -329,6 +329,9 @@ pub(crate) fn build_transcript_lines_with_text_color(
         // code blocks), so inserting a gap between every entry corrupts the
         // original layout. Callers that need vertical space send an explicit
         // spacer entry instead.
+        if entry.kind == "turn_meta" {
+            continue;
+        }
         if entry.kind == "spacer" {
             out.push(Line::from(""));
             continue;

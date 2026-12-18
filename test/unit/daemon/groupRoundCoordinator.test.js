@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const { createGroupRoundCoordinator } = require("../../../src/runtime/daemon/groupRoundCoordinator");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
 const { DeliveryQueue } = require("../../../src/coordination/bus/deliveryQueue");
 
 function wait(ms) {
@@ -19,8 +20,8 @@ function setupGroupProject() {
   fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
 
   const setActivities = (states = {}) => {
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
-      agents: {
+    updateAgentsData(paths.agentsFile, (data) => {
+      data.agents = {
         "codex:aaa11111": {
           nickname: "architect",
           display_nickname: "architect",
@@ -42,8 +43,8 @@ function setupGroupProject() {
           activity_state: states.C || "ready",
           group_id: "build-lane-1",
         },
-      },
-    }, null, 2));
+      };
+    }, { allowDelete: true });
   };
 
   setActivities();
@@ -198,7 +199,7 @@ describe("groupRoundCoordinator", () => {
     expect(settled[0].members[0].lastReply).toBe("Approved and done.");
 
     // Disabled config skips dispatch
-    fs.writeFileSync(path.join(fixture.root, ".ufoo", "config.json"), JSON.stringify({ groupAutoSummarize: false }));
+    fs.writeFileSync(fixture.paths.configFile, JSON.stringify({ groupAutoSummarize: false }));
     fixture.emitSurface("codex:aaa11111", { type: "task_started", publisher: "user" });
     fixture.emitSurface("codex:aaa11111", { type: "task_completed", finalText: "Silent round." });
     coordinator.tick();
@@ -215,16 +216,16 @@ describe("groupRoundCoordinator", () => {
         members: [{ nickname: `old-${i}`, subscriber_id: `ucode:dead000${i}` }],
       }));
     }
-    fs.writeFileSync(fixture.paths.agentsFile, JSON.stringify({
-      agents: {
+    updateAgentsData(fixture.paths.agentsFile, (data) => {
+      data.agents = {
         "ucode:solo9999": {
           nickname: "ucode-3",
           status: "active",
           pid: process.pid,
           activity_state: "working",
         },
-      },
-    }));
+      };
+    }, { allowDelete: true });
 
     const readdirSpy = jest.spyOn(fs, "readdirSync");
     try {
@@ -242,5 +243,41 @@ describe("groupRoundCoordinator", () => {
     } finally {
       readdirSpy.mockRestore();
     }
+  });
+
+  test("instructs continuous advancement when group is linked to an active continuous Mission", async () => {
+    const { createMission } = require("../../../src/coordination/missions");
+    createMission(fixture.root, {
+      id: "m-lane",
+      title: "Ship Auth Lane",
+      goal: "Complete build-lane end to end",
+      group_id: "build-lane-1",
+      autonomy_mode: "continuous",
+      steps: [
+        { id: "design", title: "Design", objective: "Architect spec" },
+        { id: "build", title: "Build", objective: "Implement", depends_on: ["design"] },
+      ],
+    });
+
+    const settled = [];
+    coordinator = createGroupRoundCoordinator({
+      projectRoot: fixture.root,
+      pollIntervalMs: 0,
+      settleDebounceMs: 40,
+      onGroupSettled: (rollup) => { settled.push(rollup); },
+    });
+    coordinator.start();
+
+    fixture.emitSurface("codex:aaa11111", { type: "task_started", publisher: "user" });
+    fixture.emitSurface("codex:aaa11111", { type: "task_completed", finalText: "Design complete." });
+    coordinator.tick();
+    await wait(90);
+
+    expect(settled).toHaveLength(1);
+    expect(settled[0].missions).toHaveLength(1);
+    expect(settled[0].missions[0].id).toBe("m-lane");
+    expect(settled[0].prompt).toContain("active continuous Mission");
+    expect(settled[0].prompt).toContain("manage_mission");
+    expect(settled[0].prompt).not.toContain("Do NOT automatically dispatch");
   });
 });

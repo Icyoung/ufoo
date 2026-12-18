@@ -15,6 +15,7 @@ const {
   createLocalProjectRuntimeGateway,
 } = require("../../../src/runtime/daemon/projectRuntimeGateway");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function initializeProject(root) {
   const paths = getUfooPaths(root);
@@ -24,10 +25,10 @@ function initializeProject(root) {
   fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
   fs.mkdirSync(paths.agentDir, { recursive: true });
   fs.mkdirSync(paths.runDir, { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  saveAgentsData(paths.agentsFile, {
     created_at: new Date().toISOString(),
     agents: {},
-  }, null, 2));
+  });
 }
 
 function headers(token, sessionId = "") {
@@ -85,7 +86,7 @@ describe("MCP HTTP and stdio transport interoperability", () => {
       port: 0,
       token,
       validateProjectRoot: false,
-      endpointPath: path.join(projectRoot, ".ufoo", "run", "test-mcp-endpoint.json"),
+      endpointPath: path.join(getUfooPaths(projectRoot).runDir, "test-mcp-endpoint.json"),
       projectRuntimeGateway: createLocalProjectRuntimeGateway(),
     });
     await server.start();
@@ -207,10 +208,7 @@ describe("MCP HTTP and stdio transport interoperability", () => {
       });
 
       await proxy.close();
-      const registryAfterClose = JSON.parse(fs.readFileSync(
-        getUfooPaths(projectRoot).agentsFile,
-        "utf8"
-      ));
+      const registryAfterClose = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
       expect(registryAfterClose.agents[agentB.subscriber].status).toBe("active");
     } finally {
       await proxy.close();

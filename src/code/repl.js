@@ -148,7 +148,7 @@ function runSingleCommand(line = "", workspaceRoot = process.cwd()) {
     if (!modelId || parts.length > 2) {
       return {
         kind: "error",
-        output: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
+        output: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
       };
     }
     return {
@@ -214,6 +214,34 @@ function runSingleCommand(line = "", workspaceRoot = process.cwd()) {
     return {
       kind: "error",
       output: "usage: skills [list] | skills show <name>",
+    };
+  }
+  const mcpMatch = text.match(/^\/mcp(?:\s+(.*))?$/i);
+  if (mcpMatch) {
+    const args = String(mcpMatch[1] || "").trim().split(/\s+/).filter(Boolean);
+    const action = String(args[0] || "list").toLowerCase();
+    if (action === "list" || action === "ls") {
+      const { resolveEffectiveMcpServers } = require("../runtime/mcp");
+      const { formatExternalMcpListText } = require("../app/cli/mcpExternalCommands");
+      const filterScope = args.includes("--global") || args.includes("-g")
+        ? "global"
+        : (args.includes("--project") ? "project" : "");
+      const resolved = resolveEffectiveMcpServers(workspaceRoot);
+      return {
+        kind: "mcp",
+        output: formatExternalMcpListText(resolved, filterScope),
+      };
+    }
+    if (action === "test") {
+      const server = String(args[1] || "").trim();
+      if (!server) {
+        return { kind: "error", output: "usage: /mcp test <server-name>" };
+      }
+      return { kind: "mcp_test", server };
+    }
+    return {
+      kind: "error",
+      output: "usage: /mcp [list] | /mcp test <server-name>",
     };
   }
   if (text === "bg" || text === "/bg") {
@@ -578,6 +606,24 @@ async function runUcodeCoreAgent({
         printPrompt(stdout);
         return;
       }
+      if (result.kind === "mcp_test") {
+        try {
+          const { probeExternalMcpServer } = require("../runtime/mcp");
+          const res = await probeExternalMcpServer(runtimeWorkspace, result.server);
+          if (res.ok) {
+            stdout.write(`Connected to "${res.serverId}" (${res.scope}, ${res.transport}) in ${res.latencyMs}ms — ${res.tools.length} tool(s)\n`);
+            for (const tool of res.tools.slice(0, 15)) {
+              stdout.write(`  • ${tool.name}${tool.description ? ` — ${tool.description.slice(0, 90)}` : ""}\n`);
+            }
+          } else {
+            stdout.write(`Error: ${res.error || "MCP test failed"}\n`);
+          }
+        } catch (error) {
+          stdout.write(`Error: ${error.message}\n`);
+        }
+        printPrompt(stdout);
+        return;
+      }
       if (result.kind === "exit") {
         rl.close();
         return;
@@ -585,7 +631,7 @@ async function runUcodeCoreAgent({
       if (result.kind === "legacy_ufoo_marker") {
         return;
       }
-      if (result.kind === "help" || result.kind === "tool" || result.kind === "skills" || result.kind === "error") {
+      if (result.kind === "help" || result.kind === "tool" || result.kind === "skills" || result.kind === "mcp" || result.kind === "error") {
         stdout.write(`${result.output}\n`);
       }
       if (result.kind === "status") {

@@ -1,8 +1,12 @@
+"use strict";
+
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../../storage/paths");
+const { ensureProject, ensureControllerProject } = require("../../../storage/repositories/projectRepo");
 
 /**
- * ufoo 初始化管理
+ * ufoo 初始化管理（v6 用户级存储：不往项目目录写入任何运行时文件）
  */
 class UfooInit {
   constructor(repoRoot) {
@@ -10,7 +14,7 @@ class UfooInit {
   }
 
   /**
-   * 初始化项目
+   * 初始化项目工作区（存储于 ~/.ufoo/workspaces/<slug>-<8hex>/）
    */
   async init(options = {}) {
     const targets = (options.targets || options.modules || "context")
@@ -25,14 +29,8 @@ class UfooInit {
     console.log(`Targets: ${targets.join(", ")}`);
     console.log();
 
-    if (!globalController) {
-      this.ensureAgentsFiles(project);
-    }
-
-    // 初始化核心
     this.initCore(project, { globalController });
 
-    // Initialize selected workspace features.
     for (const target of targets) {
       switch (target) {
         case "context":
@@ -51,65 +49,22 @@ class UfooInit {
   }
 
   /**
-   * 确保 AGENTS.md 和 CLAUDE.md 存在
-   */
-  ensureAgentsFiles(project) {
-    const agentsFile = path.join(project, "AGENTS.md");
-    const claudeFile = path.join(project, "CLAUDE.md");
-
-    if (!fs.existsSync(agentsFile)) {
-      const content = `# Project Instructions
-
-\`CLAUDE.md\` points to this file. Please keep project instructions here (prefer edits in \`AGENTS.md\`).
-
-`;
-      fs.writeFileSync(agentsFile, content, "utf8");
-    }
-
-    const claudeStat = this.safeLstat(claudeFile);
-    if (!claudeStat) {
-      fs.writeFileSync(claudeFile, "AGENTS.md\n", "utf8");
-    }
-  }
-
-  /**
-   * 初始化核心 .ufoo 目录
+   * 初始化用户级 workspace 数据目录并在 SQLite 注册项目
    */
   initCore(project, options = {}) {
-    console.log("[core] Initializing .ufoo core...");
+    console.log("[core] Initializing user-scoped ufoo workspace...");
     const globalController = options.globalController === true;
-
-    const ufooDir = path.join(project, ".ufoo");
-    if (!fs.existsSync(ufooDir)) {
-      fs.mkdirSync(ufooDir, { recursive: true });
-    }
-    const memoryDir = path.join(ufooDir, "memory");
-    if (!fs.existsSync(memoryDir)) {
-      fs.mkdirSync(memoryDir, { recursive: true });
+    if (globalController) {
+      ensureControllerProject();
+    } else {
+      ensureProject(project);
     }
 
-    // 创建 docs 符号链接：项目的 docs/ -> .ufoo/docs
-    const docsLink = path.join(ufooDir, "docs");
-    const projectDocs = path.join(project, "docs");
-
-    if (!globalController && fs.existsSync(projectDocs)) {
-      const linkStat = this.safeLstat(docsLink);
-      if (linkStat) {
-        fs.unlinkSync(docsLink);
-      }
-      fs.symlinkSync(projectDocs, docsLink);
-      console.log(`[core] Created docs symlink: .ufoo/docs -> docs/`);
-    }
-
+    const paths = getWorkspacePaths(project);
+    fs.mkdirSync(paths.ufooDir, { recursive: true });
+    fs.mkdirSync(paths.memoryDir, { recursive: true });
+    fs.mkdirSync(paths.sessionsDir, { recursive: true });
     console.log("[core] Done");
-  }
-
-  safeLstat(filePath) {
-    try {
-      return fs.lstatSync(filePath);
-    } catch {
-      return null;
-    }
   }
 
   /**
@@ -117,25 +72,15 @@ class UfooInit {
    */
   initContext(project) {
     console.log("[context] Initializing decision-only context...");
-
-    const targetDir = path.join(project, ".ufoo", "context");
-    const decisionsDir = path.join(targetDir, "decisions");
-    const legacyDir = path.join(targetDir, "DECISIONS");
+    const paths = getWorkspacePaths(project);
+    const targetDir = paths.contextDir;
+    const decisionsDir = paths.decisionsDir;
     const indexFile = path.join(targetDir, "decisions.jsonl");
 
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
-    }
-    if (!fs.existsSync(decisionsDir) && fs.existsSync(legacyDir)) {
-      fs.renameSync(legacyDir, decisionsDir);
-    }
-    if (!fs.existsSync(decisionsDir)) {
-      fs.mkdirSync(decisionsDir, { recursive: true });
-    }
+    fs.mkdirSync(decisionsDir, { recursive: true });
     if (!fs.existsSync(indexFile)) {
       fs.writeFileSync(indexFile, "", "utf8");
     }
-
     console.log("[context] Done");
   }
 
@@ -144,7 +89,6 @@ class UfooInit {
    */
   async initBus(project) {
     console.log("[bus] Initializing bus...");
-
     const EventBus = require("../../../coordination/bus");
     const bus = new EventBus(project);
 
@@ -155,7 +99,6 @@ class UfooInit {
       console.error(`[bus] Error: ${err.message}`);
     }
   }
-
 }
 
 module.exports = UfooInit;

@@ -13,4 +13,14 @@ const REPORTING_GUIDANCE = [
   "- After reporting or handing off, keep the final reply to 1-2 sentences; do not repeat the detailed report or claim another agent's work.",
 ].join("\n");
 
-module.exports = { REPORTING_GUIDANCE };
+// The internal runner owns lifecycle events for a delegated turn. Keep the
+// template free of procedures that look like additional coding objectives.
+const AUTOMATIC_REPORT_GUIDANCE = [
+  "The internal runner sends start, completion and errors privately to ufoo-agent for this task ID.",
+  "Do not invoke ufoo report, report_agent_status or a separate bus reply for this assignment.",
+  "Work only on the assigned objective. Reply in the user's language in 1-4 short lines, at most 600 characters.",
+  "Include changed files, checks passed or failed, required acceptance evidence and anything unfinished.",
+  "If blocked, describe the precise blocker and what remains. Leave the decision to the controller.",
+].join(" ");
+
+module.exports = { REPORTING_GUIDANCE, AUTOMATIC_REPORT_GUIDANCE };

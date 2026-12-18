@@ -9,6 +9,7 @@ const {
   createUfooMcpServer,
 } = require("../../../src/runtime/daemon/mcpServer");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 const tempProjects = [];
 
@@ -21,10 +22,10 @@ function makeTempProject() {
   fs.mkdirSync(paths.busLogsDir, { recursive: true });
   fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
   fs.mkdirSync(paths.agentDir, { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  saveAgentsData(paths.agentsFile, {
     created_at: new Date().toISOString(),
     agents: {},
-  }, null, 2));
+  });
   return projectRoot;
 }
 
@@ -176,7 +177,7 @@ describe("ufoo global MCP server", () => {
     expect(registerPayload.lease_expires_at).toEqual(expect.any(String));
     const subscriber = registerPayload.subscriber;
     const agentHandle = registerPayload.agent_handle;
-    const storedRegistry = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const storedRegistry = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     expect(storedRegistry.agents[subscriber].mcp_agent_handle_hash)
       .toEqual(expect.any(String));
     expect(JSON.stringify(storedRegistry)).not.toContain(agentHandle);
@@ -378,7 +379,7 @@ describe("ufoo global MCP server", () => {
     const paths = getUfooPaths(projectRoot);
     const legacySessionId = "df41c495-1a21-496c-95d1-182e238dae9d";
     const legacySubscriber = `cursor:${legacySessionId}`;
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
+    saveAgentsData(paths.agentsFile, {
       created_at: new Date().toISOString(),
       agents: {
         [legacySubscriber]: {
@@ -391,7 +392,7 @@ describe("ufoo global MCP server", () => {
           mcp_client_instance_id: legacySessionId,
         },
       },
-    }, null, 2));
+    });
     const server = createUfooMcpServer({
       autoStart: false,
       validateProjectRoot: false,
@@ -419,7 +420,7 @@ describe("ufoo global MCP server", () => {
     expect(registration.recovered).toBe(false);
     expect(registration.superseded_subscribers).toEqual([legacySubscriber]);
 
-    const registry = JSON.parse(fs.readFileSync(paths.agentsFile, "utf8"));
+    const registry = loadAgentsData(paths.agentsFile);
     expect(registry.agents[legacySubscriber]).toMatchObject({
       status: "inactive",
       mcp_superseded_by: registration.subscriber,

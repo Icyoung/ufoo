@@ -9,6 +9,7 @@ const {
   formatSessionUsageStatus,
 } = require("../../../src/code/usageStore");
 const { runSingleCommand } = require("../../../src/code/repl");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("ucode usage store", () => {
   let workspaceRoot = "";
@@ -40,7 +41,7 @@ describe("ucode usage store", () => {
     expect(outcome.ok).toBe(true);
     const filePath = getUsageFilePath(workspaceRoot);
     expect(outcome.filePath).toBe(filePath);
-    expect(filePath.endsWith(path.join(".ufoo", "agent", "ucode", "usage.jsonl"))).toBe(true);
+    expect(filePath).toBe(path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "usage.jsonl"));
 
     const rows = fs.readFileSync(filePath, "utf8")
       .split(/\r?\n/)
@@ -62,13 +63,14 @@ describe("ucode usage store", () => {
   });
 
   test("appendUsageRecord stays silent when the write fails", () => {
-    // A file where a directory should be makes mkdir/append fail with ENOTDIR.
-    const fileRoot = path.join(workspaceRoot, "not-a-dir");
-    fs.writeFileSync(fileRoot, "x", "utf8");
+    // A file where a directory should be makes mkdir/append fail with ENOTDIR/EEXIST.
+    const usageDir = path.dirname(getUsageFilePath(workspaceRoot));
+    fs.mkdirSync(path.dirname(usageDir), { recursive: true });
+    fs.writeFileSync(usageDir, "x", "utf8");
 
     let outcome;
     expect(() => {
-      outcome = appendUsageRecord(fileRoot, { sessionId: "sess-1", input: 1 });
+      outcome = appendUsageRecord(workspaceRoot, { sessionId: "sess-1", input: 1 });
     }).not.toThrow();
     expect(outcome.ok).toBe(false);
     expect(outcome.error).not.toBe("");

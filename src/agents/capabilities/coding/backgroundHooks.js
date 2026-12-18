@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../../storage/paths");
 const net = require("net");
 const { resolveWorkspacePath } = require("../../../code/tools/common");
 
@@ -38,7 +39,7 @@ function createBackgroundHookSource(workspaceRoot) {
   return { async check(sub) {
     const { backgroundId, onExit, conditions } = sub.spec;
     if (!/^bg_[a-zA-Z0-9_-]+$/.test(backgroundId)) throw new Error("invalid background identity");
-    const base = path.join(workspaceRoot, ".ufoo", "agent", "bg", backgroundId);
+    const base = path.join(getWorkspacePaths(workspaceRoot).bgDir, backgroundId);
     let record;
     try { record = JSON.parse(fs.readFileSync(`${base}.json`, "utf8")); }
     catch (error) { if (error.code === "ENOENT") return null; throw error; }

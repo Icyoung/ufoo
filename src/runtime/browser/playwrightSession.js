@@ -3,6 +3,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { createHash, randomUUID } = require("crypto");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport, getDefaultEnvironment } = require("@modelcontextprotocol/sdk/client/stdio.js");
@@ -179,7 +180,7 @@ function createBrowserSessions({
         root,
         projectName,
         agentName,
-        outputDir: path.join(root, ".ufoo", "browser", id),
+        outputDir: path.join(getWorkspacePaths(root).browserDir, id),
         queue: Promise.resolve(),
         client: null,
         transport: null,

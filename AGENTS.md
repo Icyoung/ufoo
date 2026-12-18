@@ -13,6 +13,11 @@ of truth. Start from `docs/README.md` for the maintained documentation index.
 
 ## Source Boundaries
 
+- User-level storage, SQLite WAL SSOT (`~/.ufoo/state.db`), workspace path
+  resolution (`~/.ufoo/workspaces/<slug>-<8hex>/`, `~/.ufoo/controller/`), and
+  repositories live in `src/storage/` (bottom-layer package with zero runtime,
+  coding, or UI imports). Optional project-local `<project>/.ufoo/` directories
+  are strictly read-only declarative overrides (skills, templates, config).
 - Chat client code lives in `src/app/chat/`; CLI command groups live in
   `src/app/cli/`; Rust TUI hosts live in `src/ui/` (`rustChatHost`,
   `rustUcodeHost`, `tuiLauncher`); pure formatting helpers live in
@@ -62,6 +67,7 @@ Keep these sources in sync:
 - `src/orchestration/controller/`
 - `src/orchestration/groups/`
 - `src/orchestration/solo/`
+- `src/storage/`
 - `src/coordination/bus/`
 - `src/coordination/context/`
 - `src/coordination/memory/`

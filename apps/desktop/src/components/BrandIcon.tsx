@@ -1,6 +1,6 @@
 import React from "react";
 
-const UFOO_PLANET_ASSET = new URL("../assets/ufoo-planet.png", import.meta.url).href;
+export const UFOO_LOGO_SRC = "/icon.svg";
 
 const themedGlyphs = {
   cursor: (
@@ -34,13 +34,13 @@ const BRAND_ASSETS = {
   antigravity: new URL("../assets/brands/antigravity.svg", import.meta.url).href,
   gemini: new URL("../assets/brands/gemini.svg", import.meta.url).href,
   goose: new URL("../assets/brands/goose.svg", import.meta.url).href,
-  ufoo: UFOO_PLANET_ASSET,
-  ucode: UFOO_PLANET_ASSET,
+  ufoo: UFOO_LOGO_SRC,
+  ucode: UFOO_LOGO_SRC,
 };
 
 /**
  * Curated 12-color non-orange palette for `ucode` workers.
- * Orange (#FD5D23) is reserved exclusively for `ufoo`.
+ * Orange is reserved for `ufoo`.
  * Ordered for maximum perceptual contrast across the first workers in a project.
  */
 export const UCODE_COLOR_PALETTE = [
@@ -305,9 +305,10 @@ export function BrandIcon({
   }
   const src = BRAND_ASSETS[key];
 
-  // Only `ufoo` uses the original orange planet asset; `ucode` always renders with a non-orange palette tint.
+  // Keep the painted bands when tinting the shared transparent planet for each worker.
   if (key === "ucode") {
     const tint = color || resolveUcodeFallbackColor(brand);
+    const image = `url("${src}")`;
     return (
       <span
         role="img"
@@ -316,8 +317,13 @@ export function BrandIcon({
           width: size,
           height: size,
           backgroundColor: tint,
-          WebkitMaskImage: `url("${src}")`,
-          maskImage: `url("${src}")`,
+          backgroundImage: image,
+          backgroundSize: "contain",
+          backgroundPosition: "center",
+          backgroundRepeat: "no-repeat",
+          backgroundBlendMode: "luminosity",
+          WebkitMaskImage: image,
+          maskImage: image,
           WebkitMaskSize: "contain",
           maskSize: "contain",
           WebkitMaskRepeat: "no-repeat",
@@ -340,5 +346,36 @@ export function BrandIcon({
       style={{ width: size, height: size }}
       className={`shrink-0 object-contain select-none ${className}`}
     />
+  );
+}
+
+/**
+ * Geometric Model Context Protocol (MCP) interlocking-arch mark.
+ * Crisp at 12px-24px and inherits monochrome theme color via currentColor.
+ */
+export function McpIcon({
+  size = 14,
+  className = "",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`inline-block shrink-0 select-none ${className}`}
+    >
+      <path d="M3.5 12 11.5 4a2.83 2.83 0 0 1 4 4l-6 6" />
+      <path d="M7.5 16 15.5 8a2.83 2.83 0 0 1 4 4l-7 7" />
+      <path d="M12.5 19 14.5 21" />
+    </svg>
   );
 }

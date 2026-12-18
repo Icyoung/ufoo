@@ -8,15 +8,19 @@
  */
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const matter = require("gray-matter");
 const { resolveWorkspacePath, isPathInside } = require("../code/tools/common");
+const { previewRevision } = require("../runtime/attachments");
 const { redactSecrets } = require("../runtime/privacy/redactor");
 const { canonicalProjectRoot } = require("../runtime/projects/projectId");
 const { listReports, readReportSummary } = require("../coordination/report/store");
 const DecisionsManager = require("../coordination/context/decisions");
 const { MemoryManager } = require("../coordination/memory");
+const { summarizeProjectMissions } = require("../coordination/missions");
+const { readCronDiskSummary } = require("../runtime/daemon/globalPortfolio");
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -51,9 +55,114 @@ const PREVIEW_MIME = {
 // Leave room for both base64 layers in the encrypted WebRTC frame.
 const PREVIEW_CHUNK_BYTES = 32 * 1024;
 
-function readWorkspacePreviewChunk(projectRoot, { filePath, offset = 0, revision }) {
-  const { resolved } = resolveWorkspacePath(projectRoot, filePath);
-  if (!PREVIEW_MIME[path.extname(resolved).toLowerCase()]) throw new Error("Unsupported preview format");
+function expandLeadingTilde(value = "") {
+  const text = String(value || "").trim();
+  if (text === "~") return os.homedir();
+  if (text.startsWith("~/") || text.startsWith("~\\")) {
+    return path.join(os.homedir(), text.slice(2));
+  }
+  return text;
+}
+
+function formatDisplayDocPath(docRoot, resolvedPath) {
+  if (isPathInside(docRoot, resolvedPath)) {
+    return path.relative(docRoot, resolvedPath).split(path.sep).join("/");
+  }
+  const home = safeCanonicalRoot(os.homedir());
+  if (home && isPathInside(home, resolvedPath)) {
+    const rel = path.relative(home, resolvedPath).split(path.sep).join("/");
+    return rel ? `~/${rel}` : "~";
+  }
+  return resolvedPath;
+}
+
+function normalizeAllowedRoots(roots = []) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(roots) ? roots : []) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) continue;
+    const canon = safeCanonicalRoot(trimmed);
+    if (!seen.has(canon)) {
+      seen.add(canon);
+      out.push(canon);
+    }
+  }
+  return out;
+}
+
+function resolveInspectorFilePath(docRoot, requestedPath, options = {}) {
+  const allowExternalAbsolute = options.allowExternalAbsolute !== false;
+  const allowedExternalRoots = normalizeAllowedRoots(options.allowedExternalRoots);
+  const expanded = expandLeadingTilde(requestedPath);
+  if (!expanded) {
+    throw new Error("path is required");
+  }
+
+  if (!path.isAbsolute(expanded)) {
+    const inside = resolveWorkspacePath(docRoot, expanded);
+    if (fs.existsSync(inside.resolved) || expanded.startsWith(".") || !expanded.includes("/")) {
+      return { resolved: inside.resolved, external: false };
+    }
+    const slashIdx = expanded.indexOf("/");
+    const firstSeg = expanded.slice(0, slashIdx).toLowerCase();
+    const rest = expanded.slice(slashIdx + 1);
+    if (firstSeg && rest) {
+      for (const extRoot of allowedExternalRoots) {
+        if (path.basename(extRoot).toLowerCase() !== firstSeg) continue;
+        try {
+          const candidate = resolveWorkspacePath(extRoot, rest);
+          if (fs.existsSync(candidate.resolved)) {
+            return { resolved: candidate.resolved, external: true };
+          }
+        } catch {
+          // ignore non-matching external root
+        }
+      }
+    }
+    return { resolved: inside.resolved, external: false };
+  }
+
+  const resolved = fs.existsSync(expanded)
+    ? fs.realpathSync(expanded)
+    : path.join(safeCanonicalRoot(path.dirname(expanded)), path.basename(expanded));
+  if (isPathInside(docRoot, resolved)) {
+    return { resolved, external: false };
+  }
+  for (const extRoot of allowedExternalRoots) {
+    if (isPathInside(extRoot, resolved)) {
+      return { resolved, external: true };
+    }
+  }
+  if (allowExternalAbsolute) {
+    return { resolved, external: true };
+  }
+  throw new Error("path escapes workspace root");
+}
+
+function readWorkspacePreviewChunk(projectRoot, {
+  filePath,
+  offset = 0,
+  revision,
+  imageInfo = false,
+  allowExternalAbsolute = true,
+  allowedExternalRoots = [],
+}) {
+  const root = safeCanonicalRoot(projectRoot);
+  const { resolved } = resolveInspectorFilePath(root, filePath, {
+    allowExternalAbsolute,
+    allowedExternalRoots,
+  });
+  const mime = PREVIEW_MIME[path.extname(resolved).toLowerCase()];
+  if (!mime) throw new Error("Unsupported preview format");
+  // Chat links don't carry a revision. Discover it without scanning the file
+  // tree or opening the inspector. Subsequent chunks still require that revision.
+  if (imageInfo) {
+    if (!mime.startsWith("image/")) throw new Error("Expected a workspace image");
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile() || !stat.size || stat.size > 24 * 1024 * 1024) throw new Error("Image unavailable for inline preview");
+    return { mime, size: stat.size, revision: previewRevision(stat) };
+  }
   const fd = fs.openSync(resolved, "r");
   try {
     const stat = fs.fstatSync(fd);
@@ -64,10 +173,6 @@ function readWorkspacePreviewChunk(projectRoot, { filePath, offset = 0, revision
     if (length !== buffer.length) throw new Error("File changed during preview");
     return { data: buffer.toString("base64"), nextOffset: offset + length };
   } finally { fs.closeSync(fd); }
-}
-
-function previewRevision(stat) {
-  return [stat.ino, stat.size, stat.mtimeMs].join("-");
 }
 
 const PINNED_DOC_NAMES = [
@@ -421,6 +526,7 @@ function normalizeRequestedDocPath(root, requested = "", altRoot = "") {
   } catch {
     // keep original if not valid URI encoding
   }
+  clean = expandLeadingTilde(clean);
   let lineAnchor = 0;
   const hashMatch = clean.match(/#L(\d+)(?:-L?\d+)?$/i);
   if (hashMatch) {
@@ -474,13 +580,22 @@ function loadWorkspaceDocs(projectRoot, options = {}) {
   let document = null;
   if (selectedPath) {
     try {
-      const { resolved } = resolveWorkspacePath(docRoot, selectedPath);
+      const { resolved, external } = resolveInspectorFilePath(docRoot, selectedPath, {
+        allowExternalAbsolute: options.allowExternalAbsolute !== false,
+        allowedExternalRoots: options.allowedExternalRoots,
+      });
       if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
         const stat = fs.statSync(resolved);
+        const displayPath = formatDisplayDocPath(docRoot, resolved);
         const mime = PREVIEW_MIME[path.extname(resolved).toLowerCase()];
         if (mime) {
-          document = { path: path.relative(docRoot, resolved).split(path.sep).join("/"), absolutePath: resolved,
-            sizeBytes: stat.size, preview: { mime, revision: previewRevision(stat) } };
+          document = {
+            path: displayPath,
+            absolutePath: resolved,
+            ...(external ? { external: true } : {}),
+            sizeBytes: stat.size,
+            preview: { mime, revision: previewRevision(stat) },
+          };
         } else {
           const maxBytes = 256 * 1024;
           const fd = fs.openSync(resolved, "r");
@@ -493,8 +608,9 @@ function loadWorkspaceDocs(projectRoot, options = {}) {
             const startLine = Math.max(1, Number(options.startLine) || 1);
             const endLine = Math.min(allLines.length, Number(options.endLine) || allLines.length);
             document = {
-              path: path.relative(docRoot, resolved).split(path.sep).join("/"),
+              path: displayPath,
               absolutePath: resolved,
+              ...(external ? { external: true } : {}),
               language: inferLanguage(resolved),
               content: allLines.slice(startLine - 1, endLine).join("\n"),
               totalLines: allLines.length,
@@ -679,6 +795,8 @@ function handleWorkspaceContext(projectRoot, payload = {}) {
     openDecisionCount: decisions.filter((d) => d.status === "open").length,
     archivedDecisionCount: decisions.filter((d) => d.status === "archived").length,
     resolvedDecisionCount: decisions.filter((d) => d.status === "resolved" || d.status === "superseded").length,
+    missions: summarizeProjectMissions(root, { maxMissions: 12 }),
+    automations: readCronDiskSummary(root),
     ...(metaResult ? { actionResult: metaResult } : {}),
     memories: memories.map((m) => ({
       id: m.id,

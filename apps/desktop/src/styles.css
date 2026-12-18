@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ui-mcp: var(--color-teal-300);
   --color-ui-canvas: #0c0c0e;
   --color-ui-panel: #111114;
   --color-ui-raised: #17171b;
@@ -26,7 +25,6 @@
 :root { color-scheme: dark; }
 :root[data-theme="light"] {
   color-scheme: light;
-  --color-ui-mcp: var(--color-teal-800);
   --color-ui-canvas: #fafafa;
   --color-ui-panel: #fff;
   --color-ui-raised: #f5f5f7;

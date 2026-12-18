@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("path");
-const { replayTurnMessages } = require("./replayHistory");
+const { replayTurnMessages, TERMINAL_TASK_EVENTS } = require("./replayHistory");
 const { createHash } = require("crypto");
 const { historyUnits, userInstruction } = require("./contextBudget");
 const { normalizeTopic } = require("./turnIndexStore");
@@ -124,16 +124,16 @@ function extractToolCalls(message) {
   return calls;
 }
 
-function extractToolResultTexts(message) {
-  const texts = [];
-  if (!message || typeof message !== "object") return texts;
+function extractToolResults(message) {
+  const results = [];
+  if (!message || typeof message !== "object") return results;
   if (message.role === "tool") {
     const content = typeof message.content === "string"
       ? message.content
       : Array.isArray(message.content)
         ? message.content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n")
         : "";
-    if (content.trim()) texts.push(content.trim());
+    if (content.trim()) results.push({ id: message.tool_call_id, text: content.trim() });
   }
   if (Array.isArray(message.content)) {
     for (const part of message.content) {
@@ -143,11 +143,11 @@ function extractToolResultTexts(message) {
           : Array.isArray(part.content)
             ? part.content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n")
             : "";
-        if (body.trim()) texts.push(body.trim());
+        if (body.trim()) results.push({ id: part.tool_use_id, text: body.trim() });
       }
     }
   }
-  return texts;
+  return results;
 }
 
 function normalizeCandidatePath(raw) {
@@ -345,6 +345,7 @@ function buildDeterministicTurnRecord({
   const toolResultTexts = [];
   const touchedFiles = new Set();
   const modifiedFiles = new Set();
+  const imageCalls = new Set();
   const artifactIds = new Set();
   const keyActions = [];
   const decisions = [];
@@ -359,6 +360,7 @@ function buildDeterministicTurnRecord({
       if (text) assistantTexts.push(text);
       const calls = extractToolCalls(msg);
       for (const call of calls) {
+        if (call.name === "generate_image" && call.id) imageCalls.add(call.id);
         keyActions.push(summarizeAction(call));
         const callFiles = new Set();
         addPathsFromArgs(call.args, callFiles, artifactIds);
@@ -372,8 +374,17 @@ function buildDeterministicTurnRecord({
         }
       }
     }
-    for (const resultText of extractToolResultTexts(msg)) {
+    for (const { id, text: resultText } of extractToolResults(msg)) {
       toolResultTexts.push(resultText);
+      if (imageCalls.delete(id)) {
+        try {
+          const result = JSON.parse(resultText);
+          if (result?.ok === true && result.kind === "generated_image" && typeof result.path === "string") {
+            touchedFiles.add(result.path);
+            modifiedFiles.add(result.path);
+          }
+        } catch { /* A clipped tool result cannot confirm a write. */ }
+      }
       const artifactMatch = resultText.match(/"artifactId"\s*:\s*"([^"]+)"|artifacts\/[^/\s]+\/([a-zA-Z0-9._-]+)/g) || [];
       for (const hit of artifactMatch) {
         const quoted = hit.match(/"artifactId"\s*:\s*"([^"]+)"/);
@@ -485,7 +496,7 @@ function backfillMissingTurns({
       if (!event || !event.taskRunId) continue;
       if (event.type === "request.accepted") {
         accepted.set(event.taskRunId, event);
-      } else if (["task.completed", "task.failed", "task.cancelled", "task.interrupted"].includes(event.type)) {
+      } else if (TERMINAL_TASK_EVENTS.includes(event.type)) {
         terminalByTask.set(event.taskRunId, event);
       }
     }
@@ -511,7 +522,7 @@ function backfillMissingTurns({
         historyOffset,
         historyEnd,
         turnMessages,
-        requestKind: start.requestKind || (start.request?.report ? "worker-report" : start.request?.parentTaskRunId ? "task-result" : "user"),
+        requestKind: start.requestKind || (start.request?.runtimeEvent ? "system_wake" : start.request?.report ? "worker-report" : start.request?.parentTaskRunId ? "task-result" : "user"),
         prompt: start.request?.text || start.text || "",
         outcome,
         error: event.error || event.result?.error || "",

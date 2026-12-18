@@ -80,20 +80,22 @@ describe("chat command helpers", () => {
     expect((launch.subcommands || []).some((sub) => sub.cmd === "ucode")).toBe(true);
   });
 
-  test("launch subcommands are ordered claude / codex / ucode", () => {
+  test("launch subcommands are ordered codex / claude / agy / ucode", () => {
     const launch = COMMAND_REGISTRY.find((item) => item.cmd === "/launch");
     expect((launch.subcommands || []).map((sub) => sub.cmd)).toEqual([
-      "claude",
       "codex",
+      "claude",
+      "agy",
       "ucode",
     ]);
   });
 
-  test("settings command exposes ucode subsection", () => {
+  test("settings command exposes worker and ucode subsections", () => {
     const settings = COMMAND_REGISTRY.find((item) => item.cmd === "/settings");
     expect(settings).toBeTruthy();
     expect((settings.subcommands || []).some((sub) => sub.cmd === "show")).toBe(true);
     expect((settings.subcommands || []).some((sub) => sub.cmd === "agent")).toBe(true);
+    expect((settings.subcommands || []).some((sub) => sub.cmd === "worker")).toBe(true);
     expect((settings.subcommands || []).some((sub) => sub.cmd === "router")).toBe(false);
     expect((settings.subcommands || []).some((sub) => sub.cmd === "ucode")).toBe(true);
     const agent = (settings.subcommands || []).find((sub) => sub.cmd === "agent");
@@ -182,10 +184,12 @@ describe("chat command helpers", () => {
     expect(open.desc).toBe("Open project path in global mode");
   });
 
-  test("mcp command is exposed with diagnostic subcommands", () => {
+  test("mcp command is exposed with external and diagnostic subcommands", () => {
     const mcp = COMMAND_REGISTRY.find((item) => item.cmd === "/mcp");
     expect(mcp).toBeTruthy();
     expect((mcp.subcommands || []).map((sub) => sub.cmd)).toEqual([
+      "list",
+      "test",
       "status",
       "tools",
       "help",

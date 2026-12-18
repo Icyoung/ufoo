@@ -32,6 +32,7 @@ function createDaemonMessageRouter(options = {}) {
     onInteractionClear = null,
     onInteractionsSync = null,
     onRuntimeEvent = null,
+    onRuntimeTurnEnded = null,
     suppressLifecycleLog = false,
   } = options;
   const runtimeSequences = new Map();
@@ -86,7 +87,7 @@ function createDaemonMessageRouter(options = {}) {
       }
       return label;
     };
-    if (event.type === "request.accepted" && event.agentId === "ufoo-agent") {
+    if (["request.accepted", "request.steered"].includes(event.type) && event.agentId === "ufoo-agent") {
       const req = event.request && typeof event.request === "object" ? event.request : {};
       const reqId = String(req.requestId || "").trim();
       const isUserTurn = !req.runtimeEvent && !req.report && !req.parentTaskRunId;
@@ -97,6 +98,12 @@ function createDaemonMessageRouter(options = {}) {
           if (renderedPeerRequests.size > 500) renderedPeerRequests.delete(renderedPeerRequests.values().next().value);
         }
         logMessage("user", escapeBlessed(promptText));
+      }
+    } else if (event.type === "input.applied") {
+      // Subsequent deltas belong below the new user message. This closes
+      // a text segment only, not the running task or its pending delivery.
+      if (runtimeStreams.has(key)) {
+        finalizeStream(key, { sessionId: event.sessionId, taskRunId: event.taskRunId }, "input.applied");
       }
     } else if (event.type === "interaction.answered") {
       if (typeof onInteractionClear === "function") {
@@ -123,6 +130,13 @@ function createDaemonMessageRouter(options = {}) {
       }
       runtimeFinished.add(event.taskRunId);
       if (runtimeFinished.size > 500) runtimeFinished.delete(runtimeFinished.values().next().value);
+      if (event.agentId === "ufoo-agent") {
+        const pending = getPending();
+        if (pending && !pending.disambiguate) setPending(null);
+      }
+      if (typeof onRuntimeTurnEnded === "function") {
+        try { onRuntimeTurnEnded(event); } catch { /* ignore observer errors */ }
+      }
       requestStatus();
     }
     renderScreen();
@@ -380,6 +394,7 @@ function createDaemonMessageRouter(options = {}) {
 
   function handleResponseMessage(msg) {
     const payload = msg.data || {};
+    if (payload.runtime?.steering) return true;
     if (payload.reply && !runtimeFinished.has(payload.runtime?.taskRunId)) {
       const replyText = decodeEscapedNewlines(payload.reply);
       resolveStatusLine(`{gray-fg}←{/gray-fg} ${escapeBlessed(replyText)}`);
@@ -617,6 +632,8 @@ function createDaemonMessageRouter(options = {}) {
 
   function handleErrorMessage(msg) {
     const error = String(msg.error || "unknown error");
+    const pending = getPending();
+    if (pending && !pending.disambiguate) setPending(null);
     resolveStatusLine(`{gray-fg}✗{/gray-fg} Error: ${error}`);
     logMessage("error", `{white-fg}✗{/white-fg} ${escapeBlessed(error)}`);
     renderScreen();

@@ -4,6 +4,7 @@ const path = require("path");
 
 const MemoryManager = require("../../../src/coordination/memory");
 const { buildCachedMemoryPrefix } = require("../../../src/coordination/memory");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("MemoryManager", () => {
   let projectRoot;
@@ -29,15 +30,16 @@ describe("MemoryManager", () => {
     expect(() => new MemoryManager()).toThrow("projectRoot is required");
   });
 
-  test("stores memory under the canonical project root", () => {
+  test("stores memory under the canonical project workspace", () => {
     const nestedLink = path.join(projectRoot, "..", path.basename(projectRoot));
     const canonicalRoot = fs.realpathSync(projectRoot);
+    const expectedMemoryDir = getUfooPaths(canonicalRoot).memoryDir;
     const manager = new MemoryManager(nestedLink);
 
     expect(manager.projectRoot).toBe(canonicalRoot);
-    expect(manager.memoryDir).toBe(path.join(canonicalRoot, ".ufoo", "memory"));
-    expect(manager.indexFile).toBe(path.join(canonicalRoot, ".ufoo", "memory", "INDEX.md"));
-    expect(manager.auditFile).toBe(path.join(canonicalRoot, ".ufoo", "memory", "audit.jsonl"));
+    expect(manager.memoryDir).toBe(expectedMemoryDir);
+    expect(manager.indexFile).toBe(path.join(expectedMemoryDir, "INDEX.md"));
+    expect(manager.auditFile).toBe(path.join(expectedMemoryDir, "audit.jsonl"));
     expect(fs.existsSync(manager.memoryDir)).toBe(true);
   });
 

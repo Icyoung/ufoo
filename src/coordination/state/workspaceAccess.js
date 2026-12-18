@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { createResourceLease } = require("../../agents/runtime/tasks/resourceLease");
+const { getWorkspacePaths } = require("../../storage/paths");
 
 /**
  * Shared-repo workspace access helper.
@@ -17,7 +18,7 @@ function createWorkspaceAccess({ projectRoot } = {}) {
   const stores = new Map();
   function storeFor(workspaceRoot) {
     const workspace = key(workspaceRoot);
-    if (!stores.has(workspace)) stores.set(workspace, createResourceLease({ file: path.join(workspace, ".ufoo", "agent", "runtime", "workspace-leases.json") }));
+    if (!stores.has(workspace)) stores.set(workspace, createResourceLease({ file: path.join(getWorkspacePaths(workspace).agentDir, "runtime", "workspace-leases.json") }));
     return stores.get(workspace);
   }
   const leases = Object.freeze(Object.fromEntries(["acquire", "release", "run"].map((method) => [method,

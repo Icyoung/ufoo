@@ -50,6 +50,15 @@ function isPlanModeEnabled(executionState = null) {
   return Boolean(executionState && executionState.planMode === true);
 }
 
+// A Mission already has a controller and a bounded assignment. Preserve
+// existing plans and live child runs on a reused worker, including resumes.
+function isDirectMissionStep(request, state) {
+  if (request?.requestKind !== "worker-task" || !request.managedStep) return false;
+  if (isPlanModeEnabled(state) || state?.planGraph?.graphId || state?.planGraph?.waitingFor) return false;
+  return Object.values(state?.taskRuns?.byId || {}).every(run =>
+    ["succeeded", "failed", "cancelled"].includes(run?.status));
+}
+
 function getPlanModeSource(executionState = null) {
   const state = normalizePlanModeState(executionState);
   return String(state.planModeSource || "").trim().toLowerCase();
@@ -110,7 +119,7 @@ function planModeBlocksDirectTool(tool = "", executionState = null) {
   const policy = getPlanningPolicy(executionState);
   if (policy !== "graph_required") return false;
   const name = String(tool || "").trim().toLowerCase();
-  return name === "write" || name === "edit" || name === "bash";
+  return name === "write" || name === "edit" || name === "bash" || name === "generate_image";
 }
 
 function statusMark(status = "") {
@@ -395,6 +404,7 @@ module.exports = {
   ensureExecutionState,
   normalizePlanModeState,
   isPlanModeEnabled,
+  isDirectMissionStep,
   getPlanModeSource,
   setPlanMode,
   enterPlanModeAfterGraphCreate,

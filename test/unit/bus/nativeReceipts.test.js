@@ -4,6 +4,7 @@ const path = require("path");
 const {
   withNativeReceipts, listNativeReceipts, resolveNativeReceipt, submissionId,
 } = require("../../../src/coordination/bus/nativeReceipts");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("native delivery recovery", () => {
   let projectRoot;
@@ -49,7 +50,7 @@ describe("native delivery recovery", () => {
     expect(() => listNativeReceipts(projectRoot, "../outside")).toThrow("Invalid subscriber");
     expect(() => resolveNativeReceipt(projectRoot, subscriber, "../outside", "retry")).toThrow("Invalid receipt");
     await withNativeReceipts({ projectRoot, subscriber, send: async () => ({ queued: true }) })(request);
-    const file = path.join(projectRoot, ".ufoo/bus/queues/codex_test/native-receipts", `${submissionId(request.deliveryId)}.json`);
+    const file = path.join(getUfooPaths(projectRoot).busQueuesDir, "codex_test", "native-receipts", `${submissionId(request.deliveryId)}.json`);
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
 });

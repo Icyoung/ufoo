@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 const { randomUUID } = require("crypto");
 const {
   getTranscriptsDir,
@@ -109,7 +110,7 @@ function buildSessionSnapshot(input = {}) {
       path: getTranscriptFilePath(base.workspaceRoot, sessionId),
     },
     artifacts: {
-      indexPath: path.join(base.workspaceRoot, ".ufoo", "agent", "ucode", "artifacts", sessionId),
+      indexPath: path.join(getWorkspacePaths(base.workspaceRoot).agentDir, "ucode", "artifacts", sessionId),
     },
     contextPolicy: normalizeContextPolicy(source.contextPolicy),
     summary: String(source.summary || "").trim(),

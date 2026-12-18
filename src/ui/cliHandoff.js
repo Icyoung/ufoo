@@ -10,6 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const net = require("net");
 const path = require("path");
+const { getUfooHome, getRunDir } = require("../storage/home");
 const { spawn, spawnSync } = require("child_process");
 const AgentActivator = require("../coordination/bus/activate");
 const { canonicalProjectRoot } = require("../runtime/projects/projectId");
@@ -21,16 +22,18 @@ const CLI_BINARIES = Object.freeze([
   "ucode",
 ]);
 
-function getDesktopRunDir(homedir = os.homedir()) {
-  return path.join(homedir, ".ufoo", "run");
+function getDesktopRunDir(homedir = "") {
+  if (homedir) return path.join(homedir, ".ufoo", "run");
+  return getRunDir();
 }
 
-function getDesktopHandoffSocketPath(homedir = os.homedir()) {
+function getDesktopHandoffSocketPath(homedir = "") {
   return path.join(getDesktopRunDir(homedir), "desktop-handoff.sock");
 }
 
-function getCliBinDir(homedir = os.homedir()) {
-  return path.join(homedir, ".ufoo", "bin");
+function getCliBinDir(homedir = "") {
+  if (homedir) return path.join(homedir, ".ufoo", "bin");
+  return path.join(getUfooHome(), "bin");
 }
 
 function buildHandoffUrl({

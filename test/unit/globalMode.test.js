@@ -1,5 +1,6 @@
 const os = require("os");
 const path = require("path");
+const { getControllerDir, canonicalPath } = require("../../src/storage/home");
 const {
   normalizeProjectRoot,
   resolveGlobalControllerProjectRoot,
@@ -8,16 +9,18 @@ const {
 } = require("../../src/runtime/projects");
 
 describe("globalMode helpers", () => {
-  test("resolveGlobalControllerProjectRoot anchors global chat to the home directory", () => {
-    expect(resolveGlobalControllerProjectRoot()).toBe(path.resolve(os.homedir()));
-    expect(resolveGlobalControllerUfooDir()).toBe(path.join(path.resolve(os.homedir()), ".ufoo"));
+  test("resolveGlobalControllerProjectRoot anchors global chat to $UFOO_HOME/controller", () => {
+    const expected = canonicalPath(getControllerDir());
+    expect(resolveGlobalControllerProjectRoot()).toBe(expected);
+    expect(resolveGlobalControllerUfooDir()).toBe(expected);
+    expect(resolveGlobalControllerProjectRoot()).not.toBe(path.resolve(os.homedir()));
   });
 
-  test("isGlobalControllerProjectRoot matches home-root aliases", () => {
-    const home = path.resolve(os.homedir());
-    expect(isGlobalControllerProjectRoot(home)).toBe(true);
-    expect(isGlobalControllerProjectRoot(`${home}/`)).toBe(true);
-    expect(isGlobalControllerProjectRoot("/tmp/not-home")).toBe(false);
+  test("isGlobalControllerProjectRoot matches controller root aliases", () => {
+    const controllerDir = canonicalPath(getControllerDir());
+    expect(isGlobalControllerProjectRoot(controllerDir)).toBe(true);
+    expect(isGlobalControllerProjectRoot(`${controllerDir}/`)).toBe(true);
+    expect(isGlobalControllerProjectRoot("/tmp/not-controller")).toBe(false);
   });
 
   test("normalizeProjectRoot trims trailing slashes for existing paths", () => {

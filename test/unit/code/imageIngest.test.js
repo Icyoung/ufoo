@@ -14,6 +14,7 @@ const {
   tryIngestClipboardImage,
 } = require("../../../src/code/imageIngest");
 const { redactUserMessageForLog, normalizeToolLogDetail, toolMessagePreview } = require("../../../src/ui/format");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -46,7 +47,10 @@ describe("imageIngest", () => {
       sessionId: "sess-1",
     });
     expect(result.ok).toBe(true);
-    expect(result.relPath).toMatch(/^\.ufoo\/agent\/ucode\/uploads\/sess-1\//);
+    const expectedUploadsDir = path.join(getUfooPaths(root).agentDir, "ucode", "uploads", "sess-1");
+    expect(result.absPath.startsWith(`${expectedUploadsDir}${path.sep}`)).toBe(true);
+    expect(result.relPath).toMatch(/agent\/ucode\/uploads\/sess-1\//);
+    expect(path.resolve(root, result.relPath)).toBe(result.absPath);
     expect(fs.existsSync(result.absPath)).toBe(true);
     expect(result.mediaType).toBe("image/png");
     expect(result.base64).toBeUndefined();

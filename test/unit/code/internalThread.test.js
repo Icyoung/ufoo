@@ -11,6 +11,7 @@ jest.mock("../../../src/code/agent", () => ({
 
 const agent = require("../../../src/code/agent");
 const { createInternalCodingThread } = require("../../../src/code/internalThread");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 test("internal ucode polls the shared inbox only between turns and never answers an interaction", async () => {
   const fs = require("fs"), path = require("path"), os = require("os");
@@ -18,7 +19,7 @@ test("internal ucode polls the shared inbox only between turns and never answers
   let savedState;
   const thread = createInternalCodingThread({ workspaceRoot: root, runTask: async (_input, state) => {
     savedState = state;
-    const base = path.join(root, ".ufoo", "agent", "bg", "bg_test"); fs.mkdirSync(path.dirname(base), { recursive: true });
+    const base = path.join(getUfooPaths(root).bgDir, "bg_test"); fs.mkdirSync(path.dirname(base), { recursive: true });
     fs.writeFileSync(`${base}.json`, JSON.stringify({ status: "exited", exitCode: 0 }));
     state.runtimeHooks.register({ id: "bg_test", source: "background", ownerTaskRunId: "original", spec: { backgroundId: "bg_test", onExit: true, conditions: [] } });
     return { ok: true, summary: "waiting" };
@@ -136,4 +137,32 @@ test("internal ucode thread with resume:false starts fresh without loading a sna
   expect(await auth({ name: "write", permissions: ["workspace.write"] })).toBe(false);
   expect(await auth({ name: "bash", permissions: ["workspace.execute"] })).toBe(false);
   expect(createPermissionAuthorizer({ permissionMode: "auto_edit" })).toBeNull();
+});
+
+test("a delegated question retains its assignment through invalid answers and a restored session", async () => {
+  const workerAssignment = { workerId: "ucode:a", taskId: "task-1", binding: { missionId: "m" } };
+  agent.runNaturalLanguageTask.mockImplementationOnce(async (input, state) => {
+    state.executionState = { pendingUserInteraction: { id: "ask", kind: "choice", prompt: "Delimiter?" } };
+    return { ok: true, summary: "pick one" };
+  });
+  const thread = createInternalCodingThread({ sessionId: "pending", resume: false });
+  for await (const _ of thread.runStreamed("job", { workerAssignment })) { /* retain question */ }
+  expect(thread.pendingAssignment).toEqual(workerAssignment);
+  const saved = JSON.parse(JSON.stringify(agent.persistSessionState.mock.calls.at(-1)[0].executionState));
+  await thread.close();
+  agent.resumeSessionState.mockImplementationOnce(state => { state.executionState = saved; });
+  agent.resumeAfterUserInteraction.mockResolvedValueOnce({ ok: false, waitingUserInteraction: true, error: "Invalid choice" })
+    .mockImplementationOnce(async (value, state) => {
+      state.executionState.pendingUserInteraction = null;
+      return { ok: true, summary: "accepted" };
+    });
+  const resumed = createInternalCodingThread({ sessionId: "pending" });
+  expect(resumed.pendingAssignment).toEqual(workerAssignment);
+  const events = [];
+  for await (const event of resumed.runStreamed("no", { workerAssignment })) events.push(event);
+  expect(events).toContainEqual(expect.objectContaining({ type: "interaction" }));
+  expect(resumed.pendingAssignment).toEqual(workerAssignment);
+  for await (const _ of resumed.runStreamed("CSV", { workerAssignment })) { /* drain */ }
+  expect(resumed.pendingAssignment).toBeNull();
+  await resumed.close();
 });

@@ -67,7 +67,8 @@ function skillCompletions(workspaceRoot, text, commandTree = {}) {
   if (!workspaceRoot || !match) return [];
   const query = match[1].toLowerCase();
   const { skills } = readSkillCatalog(workspaceRoot, { fresh: !query });
-  const candidates = skills.filter((skill) => query
+  const enabledSkills = skills.filter((skill) => skill && skill.enabled !== false);
+  const candidates = enabledSkills.filter((skill) => query
     ? skill.name.toLowerCase().includes(query)
     : skill.scope === "repo");
   return candidates.slice(0, query ? 25 : 5).map((skill) => {
@@ -118,9 +119,10 @@ function resolveSkillInvocation(text, workspaceRoot, commandTree = {}) {
   if (!workspaceRoot) return explicit ? { error: "Select a project first." } : null;
 
   const { skills } = readSkillCatalog(workspaceRoot, { fresh: true });
+  const enabledSkills = skills.filter((skill) => skill && skill.enabled !== false);
   const matches = explicit
-    ? skills.filter((skill) => skill.id === explicit[1])
-    : findSkillsByName(skills, shortcut[1]);
+    ? enabledSkills.filter((skill) => skill.id === explicit[1])
+    : findSkillsByName(enabledSkills, shortcut[1]);
   if (!matches.length) return explicit ? { error: "Skill is unavailable in this project. Select it again from /." } : null;
   if (matches.length > 1) {
     return { error: `Skill name is ambiguous. Select a specific entry from /:\n${matches.map((skill) => skill.path).join("\n")}` };

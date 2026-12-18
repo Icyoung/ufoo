@@ -6,10 +6,14 @@ import { decodeSkillHref, deriveSkillDisplayName } from "./skillMarkup";
 interface MarkdownBlockProps {
   text: string;
   onOpenFile?: (path: string) => void;
+  renderImage?: ImageRenderer;
 }
 
+export type ImageRenderer = (path: string, label: string) => React.ReactElement | null;
+type ImageLink = (href: string, label: string, standalone: boolean) => React.ReactNode;
+
 const EXTERNAL_URL_RE = /^(?:https?:\/\/|mailto:|tel:|data:)/i;
-const INLINE_FILE_CODE_RE = /^(?:file:\/\/[^\s)]+|\/[A-Za-z0-9._@/-]+\.[A-Za-z0-9]{1,10}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?|\.?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._@-]+)+\.[A-Za-z0-9]{1,10}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?|[A-Za-z0-9._-]+\.(?:js|jsx|ts|tsx|mjs|cjs|rs|md|mdx|json|toml|yaml|yml|swift|kt|kts|java|py|go|css|html|htm|mp4|m4v|mov|webm|ogv|png|jpe?g|gif|webp|svg|bmp|ico|avif|sh)(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)$/;
+const INLINE_FILE_CODE_RE = /^(?:file:\/\/[^\s)]+|(?:\/|~\/)[^\s`<>:"|*]+?\.[A-Za-z0-9]{1,10}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?|\.?[A-Za-z0-9._-]+(?:\/[^\s`<>:"|*]+)+\.[A-Za-z0-9]{1,10}(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?|[A-Za-z0-9._-]+\.(?:js|jsx|ts|tsx|mjs|cjs|rs|md|mdx|json|toml|yaml|yml|swift|kt|kts|java|py|go|css|html|htm|mp4|m4v|mov|webm|ogv|png|jpe?g|gif|webp|svg|bmp|ico|avif|sh)(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?)$/;
 
 function isLocalFileHref(rawHref: string): boolean {
   const href = String(rawHref || "").trim();
@@ -17,19 +21,28 @@ function isLocalFileHref(rawHref: string): boolean {
   if (href.startsWith("file://")) return true;
   if (href.startsWith("#")) return false;
   if (EXTERNAL_URL_RE.test(href)) return false;
-  // Absolute Unix path or relative path (including .ufoo/..., docs/..., shared/...)
-  return href.startsWith("/") || href.startsWith("./") || href.startsWith("../") || href.includes("/") || INLINE_FILE_CODE_RE.test(href);
+  // Absolute Unix path, home-relative path, or relative path (including .ufoo/..., docs/..., shared/...)
+  return href.startsWith("/") || href.startsWith("~/") || href.startsWith("./") || href.startsWith("../") || href.includes("/") || INLINE_FILE_CODE_RE.test(href);
+}
+
+// Only workspace files can be loaded automatically. Leave URL links passive.
+function localImagePath(href: string): string {
+  let file = href.replace(/^file:\/\/(?=\/)/i, "").split(/[?#]/, 1)[0];
+  try { file = decodeURIComponent(file); } catch { /* A literal % is a valid filename. */ }
+  if (/^(?:[a-z][\w+.-]*:|[\\/]{2})/i.test(file) || !/\.(?:svg|png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(file)) return "";
+  return file.replace(/^(?:\.\/)+/, "");
 }
 
 function renderInlineSegments(
   line: string,
   keyPrefix: string,
-  onOpenFile?: (path: string) => void
+  onOpenFile?: (path: string) => void,
+  onImage?: ImageLink
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  // Match markdown links [label](url), inline `code`, **bold**, ~~strike~~, *italic*, or <br>
+  // Consume the image marker with its link, including an empty alt and parentheses in a filename.
   const pattern =
-    /(\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*|<br\s*\/?>)/gi;
+    /(\\!|!?\[([^\]]*)\]\(((?:[^()]|\([^()]*\))+)\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*|<br\s*\/?>)/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let idx = 0;
@@ -38,13 +51,23 @@ function renderInlineSegments(
     if (match.index > lastIndex) {
       nodes.push(line.slice(lastIndex, match.index));
     }
-    const [, full, linkLabel, linkHref, codeSpan, boldSpan, strikeSpan, italicSpan] = match;
+    const [, full, rawLabel, rawHref, codeSpan, boldSpan, strikeSpan, italicSpan] = match;
+    const linkHref = rawHref?.trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, "").replace(/^<([^>]+)>$/, "$1");
     const key = `${keyPrefix}-${idx++}`;
 
-    if (/^<br\s*\/?>$/i.test(full)) {
+    if (full === "\\!") {
+      nodes.push("!");
+    } else if (/^<br\s*\/?>$/i.test(full)) {
       nodes.push(<br key={key} />);
-    } else if (linkLabel && linkHref) {
-      if (linkHref.toLowerCase().startsWith("skill://")) {
+    } else if (linkHref && (rawLabel || full.startsWith("!"))) {
+      const imagePath = localImagePath(linkHref);
+      const linkLabel = rawLabel.trim() || imagePath.split("/").pop() || t("Open image");
+      const preview = imagePath && onImage
+        ? onImage(imagePath, linkLabel, full.startsWith("!") && line.trim() === full)
+        : undefined;
+      if (preview !== undefined) {
+        nodes.push(<React.Fragment key={key}>{preview}</React.Fragment>);
+      } else if (linkHref.toLowerCase().startsWith("skill://")) {
         const skillPath = decodeSkillHref(linkHref);
         const skillName = deriveSkillDisplayName(linkLabel, skillPath);
         nodes.push(
@@ -59,12 +82,12 @@ function renderInlineSegments(
             <span>{skillName}</span>
           </button>
         );
-      } else if (isLocalFileHref(linkHref)) {
+      } else if (imagePath || isLocalFileHref(linkHref)) {
         nodes.push(
           <button
             key={key}
             type="button"
-            onClick={() => onOpenFile?.(linkHref)}
+            onClick={() => onOpenFile?.(imagePath || linkHref)}
             title={`Open ${linkHref} in Files`}
             className="inline rounded-md border border-white/[0.09] bg-white/[0.05] px-1.5 py-0.5 text-left font-mono text-[12px] text-zinc-200 [overflow-wrap:anywhere] hover:border-white/[0.2] hover:bg-white/[0.1] hover:text-white transition-colors cursor-pointer"
           >
@@ -86,7 +109,9 @@ function renderInlineSegments(
       }
     } else if (codeSpan !== undefined) {
       const trimmed = codeSpan.trim();
-      if (onOpenFile && INLINE_FILE_CODE_RE.test(trimmed)) {
+      if (onOpenFile && !EXTERNAL_URL_RE.test(trimmed) && INLINE_FILE_CODE_RE.test(trimmed)) {
+        const imagePath = localImagePath(trimmed);
+        if (imagePath) onImage?.(imagePath, trimmed, false);
         nodes.push(
           <button
             key={key}
@@ -111,7 +136,7 @@ function renderInlineSegments(
     } else if (boldSpan !== undefined) {
       nodes.push(
         <strong key={key} className="font-semibold text-zinc-100">
-          {renderInlineSegments(boldSpan, key, onOpenFile)}
+          {renderInlineSegments(boldSpan, key, onOpenFile, onImage)}
         </strong>
       );
     } else if (strikeSpan !== undefined) {
@@ -221,23 +246,23 @@ function isTableStart(lines: string[], index: number): boolean {
 
 function estimatePlainLength(cell: string): number {
   return cell
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, "$1")
     .replace(/[`*_~]/g, "")
     .trim().length;
 }
 
-function MarkdownTable({
+function renderMarkdownTable({
   headers,
   alignments,
   rows,
   keyPrefix,
-  onOpenFile,
+  inline,
 }: {
   headers: string[];
   alignments: TableAlign[];
   rows: string[][];
   keyPrefix: string;
-  onOpenFile?: (path: string) => void;
+  inline: (text: string, key: string) => React.ReactNode[];
 }) {
   const colCount = headers.length;
   const colMetrics = headers.map((header, colIdx) => {
@@ -268,7 +293,7 @@ function MarkdownTable({
     align === "center" ? "text-center" : align === "right" ? "text-right" : "text-left";
 
   return (
-    <div className="my-3 w-full max-w-full overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.015]">
+    <div key={keyPrefix} className="my-3 w-full max-w-full overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.015]">
       <table className="w-full border-collapse text-[12.5px] leading-[1.58]">
         <thead>
           <tr className="border-b border-white/[0.08] bg-white/[0.035]">
@@ -279,7 +304,7 @@ function MarkdownTable({
                   alignments[colIdx]
                 )}`}
               >
-                {renderInlineSegments(header, `${keyPrefix}-th-${colIdx}`, onOpenFile)}
+                {inline(header, `${keyPrefix}-th-${colIdx}`)}
               </th>
             ))}
           </tr>
@@ -304,7 +329,7 @@ function MarkdownTable({
                       }}
                       className="break-words [overflow-wrap:anywhere]"
                     >
-                      {renderInlineSegments(cell, `${keyPrefix}-td-${rowIdx}-${colIdx}`, onOpenFile)}
+                      {inline(cell, `${keyPrefix}-td-${rowIdx}-${colIdx}`)}
                     </div>
                   </td>
                 );
@@ -355,9 +380,24 @@ const ORDERED_LIST_RE = /^\s*(\d+)\.\s+/;
 const LIST_LINE_RE = /^\s*(?:[-*•]|\d+\.)\s+/;
 const HR_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
 
-export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
+export function MarkdownBlock({ text, onOpenFile, renderImage }: MarkdownBlockProps) {
   if (!text) return null;
   const blocks: React.ReactNode[] = [];
+  // A standalone image goes in place. Keep links in prose readable and put
+  // their previews after the message, once per file, even if both forms occur.
+  const images = new Map<string, React.ReactElement | null>();
+  const onImage: ImageLink | undefined = renderImage && ((file, label, standalone) => {
+    const card = renderImage(file, label);
+    // If a tool already rendered this asset, keep only the file link here.
+    if (!card) return undefined;
+    const id = card.key || file;
+    if (!images.has(id)) images.set(id, card);
+    if (!standalone) return undefined;
+    const preview = images.get(id);
+    images.set(id, null);
+    return preview;
+  });
+  const inline = (line: string, key: string) => renderInlineSegments(line, key, onOpenFile, onImage);
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let i = 0;
 
@@ -406,7 +446,7 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
           : "mt-2 mb-0.5 text-[12.5px] font-medium text-zinc-300";
       blocks.push(
         <div key={`h-${i}`} className={cls}>
-          {renderInlineSegments(content, `h-${i}`, onOpenFile)}
+          {inline(content, `h-${i}`)}
         </div>
       );
       i += 1;
@@ -434,16 +474,7 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
         rows.push(normalized);
         i += 1;
       }
-      blocks.push(
-        <MarkdownTable
-          key={`tbl-${tableStart}`}
-          headers={headers}
-          alignments={alignments}
-          rows={rows}
-          keyPrefix={`tbl-${tableStart}`}
-          onOpenFile={onOpenFile}
-        />
-      );
+      blocks.push(renderMarkdownTable({ headers, alignments, rows, keyPrefix: `tbl-${tableStart}`, inline }));
       continue;
     }
 
@@ -463,7 +494,7 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
         >
           {items.map((item, idx) => (
             <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 selectable-text">
-              {renderInlineSegments(item, `oli-${i}-${idx}`, onOpenFile)}
+              {inline(item, `oli-${i}-${idx}`)}
             </li>
           ))}
         </ol>
@@ -481,7 +512,7 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
         <ul key={`ul-${i}`} className="my-1.5 space-y-1 pl-4 list-disc marker:text-zinc-500">
           {items.map((item, idx) => (
             <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 selectable-text">
-              {renderInlineSegments(item, `li-${i}-${idx}`, onOpenFile)}
+              {inline(item, `li-${i}-${idx}`)}
             </li>
           ))}
         </ul>
@@ -500,7 +531,7 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
           key={`q-${i}`}
           className="my-2 border-l-2 border-white/[0.22] bg-white/[0.02] py-1.5 pl-3 pr-2 text-[13px] text-zinc-300 rounded-r-lg selectable-text"
         >
-          {renderInlineSegments(quoteLines.join(" "), `q-${i}`, onOpenFile)}
+          {inline(quoteLines.join(" "), `q-${i}`)}
         </blockquote>
       );
       continue;
@@ -529,12 +560,12 @@ export function MarkdownBlock({ text, onOpenFile }: MarkdownBlockProps) {
         {paraLines.map((pl, idx) => (
           <React.Fragment key={idx}>
             {idx > 0 && <br />}
-            {renderInlineSegments(pl, `p-${i}-${idx}`, onOpenFile)}
+            {inline(pl, `p-${i}-${idx}`)}
           </React.Fragment>
         ))}
       </p>
     );
   }
 
-  return <div className="min-w-0 space-y-1">{blocks}</div>;
+  return <div className="min-w-0 space-y-1">{blocks}{Array.from(images.values())}</div>;
 }

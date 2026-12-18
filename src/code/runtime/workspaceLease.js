@@ -5,7 +5,7 @@
  * Agent write/edit/side-effect bash rejected while any Task holds a write lease.
  */
 
-const WRITE_TOOLS = new Set(["write", "edit", "bash"]);
+const WRITE_TOOLS = new Set(["write", "edit", "bash", "generate_image"]);
 const MAX_CONCURRENT_WRITE_LEASES = 6;
 
 function emptyWorkspaceLease() {

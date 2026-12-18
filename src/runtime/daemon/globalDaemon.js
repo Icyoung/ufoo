@@ -24,6 +24,14 @@ const {
   resolveGlobalControllerProjectRoot,
 } = require("../projects");
 const { isAgentPidAlive } = require("../../coordination/bus/utils");
+const { getProjectByRoot } = require("../../storage/repositories/projectRepo");
+const { reconcileDeadProcesses } = require("../../storage/repositories/processRepo");
+const { hasActiveMissions } = require("../../coordination/missions");
+const {
+  collectGlobalPortfolio,
+  controlProjectAutomation,
+  dispatchProjectPrompt,
+} = require("./globalPortfolio");
 const { startDaemon } = require("./index");
 const { createProjectRuntime } = require("./projectRuntime");
 const { ProjectRuntimeManager } = require("./projectRuntimeManager");
@@ -45,10 +53,19 @@ function isSocketFile(filePath = "") {
 }
 
 function hasPersistedCronTasks(projectRoot) {
-  const cronFile = path.join(getUfooPaths(projectRoot).runDir, "cron.tasks.json");
+  const cronFile = getUfooPaths(projectRoot).cronFile;
   try {
     const state = JSON.parse(fs.readFileSync(cronFile, "utf8"));
-    return Array.isArray(state.tasks) && state.tasks.length > 0;
+    if (state.globalPaused === true) return false;
+    return Array.isArray(state.tasks) && state.tasks.some((task) => !task?.paused);
+  } catch {
+    return false;
+  }
+}
+
+function hasPersistedActiveMissions(projectRoot) {
+  try {
+    return hasActiveMissions(projectRoot);
   } catch {
     return false;
   }
@@ -61,9 +78,7 @@ function projectRuntimeRecoveryReasons(projectRoot, options = {}) {
   const agentPidIsAlive = options.isAgentPidAlive || isAgentPidAlive;
   const socketIsLive = options.isSocketFile || isSocketFile;
   const reasons = [];
-  const data = fs.existsSync(paths.agentsFile)
-    ? loadAgents(paths.agentsFile)
-    : { agents: {} };
+  const data = loadAgents(paths.agentsFile) || { agents: {} };
   const hasLiveHostAgent = Object.entries(data.agents || {}).some(([subscriber, meta]) => {
     if (!meta || meta.status !== "active" || meta.mcp_bridge === true) return false;
     if (subscriber === "ufoo-agent" || meta.agent_type === "ufoo-agent") return false;
@@ -75,6 +90,10 @@ function projectRuntimeRecoveryReasons(projectRoot, options = {}) {
     ? options.hasPersistedCronTasks(projectRoot)
     : hasPersistedCronTasks(projectRoot);
   if (hasCronTasks) reasons.push("scheduled_task");
+  const hasMissions = typeof options.hasPersistedActiveMissions === "function"
+    ? options.hasPersistedActiveMissions(projectRoot)
+    : hasPersistedActiveMissions(projectRoot);
+  if (hasMissions) reasons.push("active_mission");
   return reasons;
 }
 
@@ -88,7 +107,7 @@ class GlobalDaemon {
     this.loadProjectConfig = options.loadProjectConfig || loadConfig;
     this.authorizeProjectRoot = typeof options.authorizeProjectRoot === "function"
       ? options.authorizeProjectRoot
-      : (projectRoot) => fs.existsSync(getUfooPaths(projectRoot).ufooDir);
+      : (projectRoot) => fs.existsSync(getUfooPaths(projectRoot).ufooDir) || Boolean(getProjectByRoot(projectRoot));
     this.listProjectRuntimes = options.listProjectRuntimes || listProjectRuntimes;
     this.projectRuntimeRecoveryReasons = options.projectRuntimeRecoveryReasons
       || ((projectRoot) => projectRuntimeRecoveryReasons(projectRoot));
@@ -324,6 +343,10 @@ class GlobalDaemon {
 
   async handleRequest(projectRoot, request, socket) {
     const canonicalRoot = this.resolveProjectRoot(projectRoot);
+    if (canonicalRoot === this.controllerRoot && this.controller && typeof this.controller.handleRequest === "function") {
+      if (socket && typeof socket.on === "function") this.bindControllerClient(socket);
+      return this.controller.handleRequest(request, socket);
+    }
     if (socket && typeof socket.on === "function") {
       const previousRoot = this.clientProjects.get(socket);
       this.clientProjects.set(socket, canonicalRoot);
@@ -408,7 +431,7 @@ class GlobalDaemon {
             } catch {
               continue;
             }
-            if (payload.type === "response") {
+            if (payload.type === "response" || payload.type === "runtime_result") {
               finish({
                 ok: true,
                 payload: payload.data || {},
@@ -494,6 +517,35 @@ class GlobalDaemon {
     };
   }
 
+  getPortfolio(options = {}) {
+    return collectGlobalPortfolio({
+      listProjects: this.listProjectRuntimes,
+      runtimeManager: this.runtimeManager,
+      controllerRoot: this.controllerRoot,
+      ...options,
+    });
+  }
+
+  controlAutomation(args = {}) {
+    return controlProjectAutomation({
+      ...args,
+      listProjects: this.listProjectRuntimes,
+      runtimeManager: this.runtimeManager,
+      globalDaemon: this,
+      controllerRoot: this.controllerRoot,
+    });
+  }
+
+  dispatchProjectPrompt(args = {}) {
+    return dispatchProjectPrompt({
+      ...args,
+      listProjects: this.listProjectRuntimes,
+      runtimeManager: this.runtimeManager,
+      globalDaemon: this,
+      controllerRoot: this.controllerRoot,
+    });
+  }
+
   start(options = {}) {
     if (this.controller) return this;
     if (this.disposed) {
@@ -517,6 +569,21 @@ class GlobalDaemon {
       beforeCleanup: () => this.disposeProjectRuntimes("global-controller-cleanup"),
     });
     this.startedAt = new Date().toISOString();
+    try {
+      reconcileDeadProcesses(isAgentPidAlive);
+    } catch {
+      // best-effort startup process reconciliation
+    }
+    this.processReaperTimer = setInterval(() => {
+      try {
+        reconcileDeadProcesses(isAgentPidAlive);
+      } catch {
+        // ignore transient reaper errors
+      }
+    }, 15000);
+    if (typeof this.processReaperTimer.unref === "function") {
+      this.processReaperTimer.unref();
+    }
     if (
       this.browserBrokerEnabled
       && isGlobalControllerProjectRoot(this.controllerRoot)
@@ -557,6 +624,10 @@ class GlobalDaemon {
   stop(reason = "global-daemon-stop") {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.processReaperTimer) {
+      clearInterval(this.processReaperTimer);
+      this.processReaperTimer = null;
+    }
     if (this.browserBroker) {
       const broker = this.browserBroker;
       this.browserBroker = null;

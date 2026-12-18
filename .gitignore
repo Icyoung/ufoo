@@ -32,6 +32,8 @@ apps/desktop/*.tsbuildinfo
 !/docs/README.md
 !/docs/PROJECT.md
 !/docs/OBSERVABILITY.md
+!/docs/coordination-evaluation.md
+!/docs/product-optimization-plan.md
 !/docs/provider-prompt-caching-plan.md
 !/docs/skills-system-plan.md
 !/docs/archive/
@@ -40,4 +42,5 @@ apps/desktop/*.tsbuildinfo
 !/docs/archive/AGENT_RUNTIME_V2_DESIGN.md
 !/docs/archive/BROWSER_EXTENSION_PLAN.md
 !/docs/archive/GROK_PROVIDER_V2.md
+!/docs/archive/product-optimization-v1.md
 skills-lock.json

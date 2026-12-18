@@ -10,6 +10,7 @@ const {
   loadJournal,
   loadTranscriptProjection,
 } = require("../../../src/code/conversation/sessionJournal");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("ucode session journal v3", () => {
   let workspaceRoot;
@@ -56,7 +57,7 @@ describe("ucode session journal v3", () => {
   });
 
   test("migrates the known legacy baseline-shift duplicate without rewriting legacy", () => {
-    const legacyDir = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "transcripts");
+    const legacyDir = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "transcripts");
     const legacyPath = path.join(legacyDir, "sess-legacy.jsonl");
     const legacy = [
       { id: "u1", role: "user", content: "first", createdAt: "2026-08-20T01:00:00.000Z" },

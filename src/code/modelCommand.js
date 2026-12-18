@@ -1,6 +1,7 @@
 "use strict";
 
 const { saveGlobalUcodeConfig, loadGlobalUcodeConfig } = require("../config");
+const { resolveModelCapabilities, clampEffortForModel, isAstra63 } = require("../agents/providers/modelCapabilities");
 const {
   listProviderModels,
   confirmModelSupported,
@@ -90,7 +91,7 @@ async function applyUcodeModelCommand(state = {}, result = {}, options = {}) {
       `model: ${model}`,
       `provider: ${provider}`,
       `thinking: ${thinking}`,
-      "usage: /model <model-id> [off|low|medium|high|xhigh|max]",
+      "usage: /model <model-id> [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
     ];
     try {
       const listed = await listUcodeModels(state, options);
@@ -115,19 +116,19 @@ async function applyUcodeModelCommand(state = {}, result = {}, options = {}) {
   if (action === "set") {
     const next = String((result && result.model) || "").trim();
     const thinkingRaw = String((result && result.thinking) || "").trim();
-    const thinkingNext = normalizeThinkingLevel(thinkingRaw);
+    let thinkingNext = normalizeThinkingLevel(thinkingRaw);
     if (!next) {
       return {
         ok: false,
-        error: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
-        output: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
+        error: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
+        output: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
       };
     }
     if (thinkingRaw && !thinkingNext) {
       return {
         ok: false,
-        error: `unknown thinking level "${thinkingRaw}" (use off|low|medium|high|xhigh|max)`,
-        output: `unknown thinking level "${thinkingRaw}" (use off|low|medium|high|xhigh|max)`,
+        error: `unknown thinking level "${thinkingRaw}" (use off|minimal|low|medium|high|xhigh|max|ultra|persistent)`,
+        output: `unknown thinking level "${thinkingRaw}" (use off|minimal|low|medium|high|xhigh|max|ultra|persistent)`,
       };
     }
 
@@ -151,6 +152,17 @@ async function applyUcodeModelCommand(state = {}, result = {}, options = {}) {
 
     const previous = String((state && state.model) || "").trim();
     const previousThinking = currentThinkingLevel(state);
+    if (isAstra63(next) || (thinkingNext || previousThinking) === "persistent") {
+      const effort = thinkingNext || previousThinking;
+      const resolved = clampEffortForModel({ provider: runtime.provider, model: next,
+        requestProfile: runtime.requestProfile, effort,
+        catalogMeta: confirmation.catalog?.modelDetails?.find(detail => detail.id === next) });
+      if (thinkingNext && resolved !== thinkingNext) {
+        const error = `Thinking level "${thinkingNext}" is not available for ${next} on this provider.`;
+        return { ok: false, error, output: error };
+      }
+      if (resolved !== previousThinking) thinkingNext = resolved || DEFAULT_THINKING_LEVEL;
+    }
     if (state && typeof state === "object") state.model = next;
     try {
       saveGlobalUcodeConfig({ ucodeModel: next });
@@ -196,8 +208,8 @@ async function applyUcodeModelCommand(state = {}, result = {}, options = {}) {
   }
   return {
     ok: false,
-    error: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
-    output: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
+    error: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
+    output: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
   };
 }
 
@@ -226,8 +238,11 @@ function suggestUcodeModels(state = {}, options = {}) {
   }));
 }
 
-function suggestUcodeThinkingLevels(state = {}) {
-  return suggestThinkingLevels({ current: currentThinkingLevel(state) });
+function suggestUcodeThinkingLevels(state = {}, { model = state.model, catalogMeta } = {}) {
+  const current = currentThinkingLevel(state);
+  if (!catalogMeta && !isAstra63(model)) return suggestThinkingLevels({ current });
+  const caps = catalogMeta || resolveModelCapabilities({ provider: state.provider, model });
+  return caps.supports_effort ? suggestThinkingLevels({ current, levels: caps.effort_levels }) : [];
 }
 
 module.exports = {

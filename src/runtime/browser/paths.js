@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
+const { getUfooHome } = require("../../storage/home");
 
 /**
  * Resolve the user-scoped optional browser home directory (`~/.ufoo/browser/`).
@@ -11,7 +12,7 @@ const path = require("path");
 function browserHomeDir(env = process.env) {
   const override = String(env.UFOO_BROWSER_HOME || "").trim();
   if (override) return path.resolve(override);
-  return path.join(os.homedir(), ".ufoo", "browser");
+  return path.join(getUfooHome(env), "browser");
 }
 
 function installStatePath(env = process.env) {

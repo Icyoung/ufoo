@@ -15,23 +15,23 @@ function hasGlobalModeFlag(args = []) {
 }
 
 function printMcpHelp() {
-  console.log("Usage: ufoo mcp [status|restart|configure codex|channel] [options]");
+  console.log("Usage: ufoo mcp [status|restart|configure codex|list|add|remove|enable|disable|test] [options]");
   console.log("");
-  console.log("Run the stdio compatibility proxy or control the global MCP listener.");
+  console.log("Run the ufoo MCP stdio proxy, control the global MCP listener, or manage external MCP servers for ufoo & ucode.");
   console.log("");
-  console.log("Options:");
-  console.log("  --no-auto-start  Do not auto-start the home-scoped global controller daemon");
-  console.log("  --json           Print status or restart results as JSON");
-  console.log("  --dry-run        Print a sanitized Codex migration preview without writing it");
-  console.log("  -h, --help       Display help for the MCP bridge command");
+  console.log("External MCP Client Commands (shared by ufoo & ucode):");
+  console.log("  ufoo mcp list [--global|--project] [--json]");
+  console.log("  ufoo mcp add <name> [--global|--project] --url <url> [--transport http|sse] [--header K=V]");
+  console.log("  ufoo mcp add <name> [--global|--project] --command <cmd> [--arg <val>...] [--env K=V]");
+  console.log("  ufoo mcp enable|disable|remove <name> [--global|--project]");
+  console.log("  ufoo mcp test <name> [--global|--project] [--json]");
   console.log("");
-  console.log("Notes:");
-  console.log("  Configure MCP-capable clients with command: ufoo mcp");
-  console.log("  Inspect the singleton listener: ufoo mcp status");
-  console.log("  Restart only the listener: ufoo mcp restart");
-  console.log("  Configure Codex App/CLI/IDE: ufoo mcp configure codex");
-  console.log("  Example without daemon auto-start: ufoo mcp --no-auto-start");
-  console.log("  Human diagnostics are available in chat: /mcp status, /mcp tools, /mcp help");
+  console.log("ufoo MCP Bridge Commands (for external agents):");
+  console.log("  ufoo mcp [--no-auto-start]         Run the stdio compatibility proxy");
+  console.log("  ufoo mcp status [--json]           Inspect the singleton listener");
+  console.log("  ufoo mcp restart [--json]          Restart only the listener");
+  console.log("  ufoo mcp configure codex [--dry-run]");
+  console.log("  Chat diagnostics: /mcp list, /mcp test <name>, /mcp status, /mcp tools, /mcp help");
 }
 
 function parseChatFlags(args = []) {
@@ -52,6 +52,20 @@ function parseChatFlags(args = []) {
 }
 
 async function main() {
+  // Let the MCP parser consume option values and the literal tail after --.
+  // A child process flag must never change the config scope.
+  const first = rawArgv.findIndex(arg => arg !== "-g" && arg !== "--global");
+  if (rawArgv[first] === "mcp") {
+    const sub = rawArgv.findIndex((arg, index) => index > first && arg !== "-g" && arg !== "--global");
+    const { isExternalMcpSubcommand, runExternalMcpCli } = require("../src/app/cli/mcpExternalCommands");
+    if (isExternalMcpSubcommand(rawArgv[sub])) {
+      const result = await runExternalMcpCli(rawArgv.slice(sub), {
+        globalFlag: hasGlobalModeFlag(rawArgv.slice(0, sub)),
+      });
+      if (result.help) printMcpHelp();
+      return;
+    }
+  }
   const globalMode = hasGlobalModeFlag(rawArgv);
   const argv = rawArgv.filter((arg) => arg !== "-g" && arg !== "--global");
   const cmd = argv[0];

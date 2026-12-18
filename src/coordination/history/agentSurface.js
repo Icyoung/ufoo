@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const MessageManager = require("../bus/message");
 const { getUfooPaths } = require("../state/paths");
+const { loadAgentsData } = require("../state/agentsStore");
 const { redactSecrets } = require("../../runtime/privacy/redactor");
 
 // Display events are observations, not messages. They never enter an agent's
@@ -15,6 +16,7 @@ function createAgentSurfacePublisher(projectRoot, subscriber) {
   let batch = [];
   let timer = null;
   let lastError = "";
+  let lastTouchedMs = 0;
   function reportError(error) {
     const message = redactSecrets(String(error?.message || "unknown display stream error"));
     if (message !== lastError) process.stderr.write(`[internal] display stream unavailable: ${message}\n`);
@@ -30,10 +32,29 @@ function createAgentSurfacePublisher(projectRoot, subscriber) {
         fs.mkdirSync(paths.busEventsDir, { recursive: true });
         const seq = await sequence.getNextSeq();
         const timestamp = new Date().toISOString();
-        fs.appendFileSync(path.join(paths.busEventsDir, `${timestamp.slice(0, 10)}.jsonl`), JSON.stringify({
+        const line = JSON.stringify({
           seq, timestamp, type: "status/agent-surface", event: "agent_surface",
           publisher: subscriber, target: "*", data: { subscriber, surface: safeEvent },
-        }) + "\n");
+        }) + "\n";
+        // Persist directly to per-session transcript.jsonl so session history
+        // loads in O(1) without scanning daily bus logs or losing history on rotation.
+        const transcriptFile = paths.sessionTranscriptFile(subscriber);
+        fs.mkdirSync(path.dirname(transcriptFile), { recursive: true });
+        fs.appendFileSync(transcriptFile, line);
+        // Mirror to bus events for live streaming bridges.
+        fs.appendFileSync(path.join(paths.busEventsDir, `${timestamp.slice(0, 10)}.jsonl`), line);
+        // Update session & parent project last_active_at (throttled for streaming deltas)
+        const nowMs = Date.now();
+        const isBoundary = safeEvent && ["task_started", "task_completed", "task_submitted", "task_failed"].includes(safeEvent.type);
+        if (isBoundary || (nowMs - lastTouchedMs) >= 5000) {
+          lastTouchedMs = nowMs;
+          try {
+            const { touchSessionActivity } = require("../../storage/repositories/sessionRepo");
+            touchSessionActivity(projectRoot, subscriber, timestamp, { bumpRevision: isBoundary });
+          } catch {
+            // best-effort activity update
+          }
+        }
         lastError = "";
       }).catch(reportError);
     }
@@ -67,10 +88,8 @@ function resolveAgentLineageIds(projectRoot, agentId, meta = null) {
   const paths = getUfooPaths(root);
   let diskMeta = null;
   try {
-    if (paths.agentsFile && fs.existsSync(paths.agentsFile)) {
-      const parsed = JSON.parse(fs.readFileSync(paths.agentsFile, "utf8"));
-      diskMeta = parsed?.agents?.[canonical] || null;
-    }
+    const parsed = loadAgentsData(paths.agentsFile);
+    diskMeta = parsed?.agents?.[canonical] || null;
   } catch {
     diskMeta = null;
   }
@@ -141,32 +160,60 @@ function resolveAgentLineageIds(projectRoot, agentId, meta = null) {
   return [...ids];
 }
 
+function readJsonlSurfaceTail(filePath, accepted, maxBytes) {
+  let fd;
+  const out = [];
+  try {
+    fd = fs.openSync(filePath, "r");
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(Math.min(size, maxBytes));
+    fs.readSync(fd, buffer, 0, buffer.length, start);
+    const lines = buffer.toString("utf8").split("\n");
+    if (start) lines.shift();
+    for (const line of lines) {
+      if (!line || !line.includes('"agent_surface"')) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event.event === "agent_surface" && (!accepted || accepted.has(event.publisher)) && event.data?.surface?.type) {
+          if (!Number.isFinite(event.data.surface.observed_at) && typeof event.timestamp === "string") {
+            const parsed = Date.parse(event.timestamp);
+            if (Number.isFinite(parsed)) event.data.surface.observed_at = parsed;
+          }
+          out.push(event);
+        }
+      } catch { /* ignore incomplete tail */ }
+    }
+  } catch { /* file may not exist or rotated */ }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+  return out;
+}
+
 function readAgentSurfaceEvents(projectRoot, agentIds, maxBytes = 2 * 1024 * 1024) {
-  const accepted = new Set(agentIds);
-  const dir = getUfooPaths(projectRoot).busEventsDir;
+  const paths = getUfooPaths(projectRoot);
+  const idList = Array.isArray(agentIds) ? agentIds.filter(Boolean) : [];
+  const accepted = new Set(idList);
+
+  // Fast path: read directly from per-session transcript.jsonl files
+  const perSessionEvents = [];
+  for (const id of idList) {
+    const transcriptFile = paths.sessionTranscriptFile(id);
+    if (fs.existsSync(transcriptFile)) {
+      perSessionEvents.push(...readJsonlSurfaceTail(transcriptFile, null, maxBytes));
+    }
+  }
+  if (perSessionEvents.length > 0) {
+    return perSessionEvents.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+  }
+
+  // Fallback for bus-only events (e.g. legacy logs or tests writing bus/events directly)
+  const dir = paths.busEventsDir;
   let files;
   try { files = fs.readdirSync(dir).filter((file) => file.endsWith(".jsonl")).sort().slice(-2); }
   catch { return []; }
   const events = [];
   for (const file of files) {
-    let fd;
-    try {
-      fd = fs.openSync(path.join(dir, file), "r");
-      const size = fs.fstatSync(fd).size;
-      const start = Math.max(0, size - maxBytes);
-      const buffer = Buffer.alloc(Math.min(size, maxBytes));
-      fs.readSync(fd, buffer, 0, buffer.length, start);
-      const lines = buffer.toString("utf8").split("\n");
-      if (start) lines.shift();
-      for (const line of lines) {
-        if (!line || !line.includes('"agent_surface"')) continue;
-        try {
-          const event = JSON.parse(line);
-          if (event.event === "agent_surface" && accepted.has(event.publisher) && event.data?.surface?.type) events.push(event);
-        } catch { /* An incomplete tail is picked up by the live bridge. */ }
-      }
-    } catch { /* History can rotate while a pane attaches. */ }
-    finally { if (fd !== undefined) fs.closeSync(fd); }
+    events.push(...readJsonlSurfaceTail(path.join(dir, file), accepted, maxBytes));
   }
   return events.sort((a, b) => (a.seq || 0) - (b.seq || 0));
 }
@@ -180,7 +227,16 @@ function createAgentSurfaceReader(projectRoot, maxBytes = 2 * 1024 * 1024) {
   return {
     read(agentIds) {
       const accepted = new Set(agentIds);
-      return reader.read(event => event.event === "agent_surface" && accepted.has(event.publisher) && event.data?.surface?.type);
+      return reader.read((event) => {
+        if (event.event !== "agent_surface" || !accepted.has(event.publisher) || !event.data?.surface?.type) {
+          return false;
+        }
+        if (!Number.isFinite(event.data.surface.observed_at) && typeof event.timestamp === "string") {
+          const parsed = Date.parse(event.timestamp);
+          if (Number.isFinite(parsed)) event.data.surface.observed_at = parsed;
+        }
+        return true;
+      });
     },
   };
 }

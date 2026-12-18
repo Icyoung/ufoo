@@ -114,7 +114,7 @@ export function RemoteConnectScreen() {
       <div className="relative z-10 w-full max-w-[420px] space-y-5">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center space-y-2">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.12] bg-zinc-900/90 shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]">
+          <div className="flex h-14 w-14 items-center justify-center">
             <BrandIcon brand="ufoo" size={30} />
           </div>
           <div className="space-y-1">

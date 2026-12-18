@@ -15,6 +15,8 @@ interface QueuedMessagesTrayProps {
   items: QueuedMessageItem[];
   paused?: boolean;
   busy?: boolean;
+  afterStep: boolean;
+  waiting: boolean;
   onSendNow: (id: string) => void;
   onEdit: (item: QueuedMessageItem) => void;
   onRemove: (id: string) => void;
@@ -26,12 +28,16 @@ export function QueuedMessagesTray({
   items,
   paused = false,
   busy = false,
+  afterStep,
+  waiting,
   onSendNow,
   onEdit,
   onRemove,
   compact = false,
 }: QueuedMessagesTrayProps) {
   if (!items || items.length === 0) return null;
+  const sendLabel = waiting ? t("Answer the pending question first")
+    : !busy ? t("Send now") : afterStep ? t("Insert after the current step") : t("Send next");
 
   return (
     <div
@@ -88,9 +94,10 @@ export function QueuedMessagesTray({
                 <button
                   type="button"
                   onClick={() => onSendNow(item.id)}
-                  title={busy ? "Send now (interrupts current turn)" : t("Send now")}
-                  aria-label={t("Send now")}
-                  className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer"
+                  disabled={waiting}
+                  title={sendLabel}
+                  aria-label={sendLabel}
+                  className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 transition-colors cursor-pointer disabled:cursor-default disabled:opacity-40"
                 >
                   <ArrowUp size={12} weight="bold" />
                 </button>

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const {
   defaultBootstrapPath,
   mergeDefaultUfooProtocolPrompt,
@@ -40,9 +41,9 @@ describe("ucode bootstrap preparation", () => {
     fs.rmSync(projectRoot, { recursive: true, force: true });
   });
 
-  test("defaultBootstrapPath points to .ufoo/agent/ucode/bootstrap.md", () => {
+  test("defaultBootstrapPath points to workspace agent/ucode/bootstrap.md", () => {
     const file = defaultBootstrapPath("/tmp/project-x");
-    expect(file).toBe(path.join("/tmp/project-x", ".ufoo", "agent", "ucode", "bootstrap.md"));
+    expect(file).toBe(path.join(getUfooPaths("/tmp/project-x").agentDir, "ucode", "bootstrap.md"));
   });
 
   test("prepareUcodeBootstrap accepts inline prompt text", () => {
@@ -52,7 +53,7 @@ describe("ucode bootstrap preparation", () => {
     const result = prepareUcodeBootstrap({
       projectRoot,
       promptText: "Inline prompt body",
-      targetFile: path.join(projectRoot, ".ufoo", "agent", "ucode", "inline.md"),
+      targetFile: path.join(getUfooPaths(projectRoot).agentDir, "ucode", "inline.md"),
     });
 
     expect(result.ok).toBe(true);
@@ -80,7 +81,7 @@ describe("ucode bootstrap preparation", () => {
         projectRoot,
         promptText: "x",
         targetFile: outsideTarget,
-      })).toThrow(/inside the project root/);
+      })).toThrow(/inside the project or workspace data root/);
       expect(fs.existsSync(outsideTarget)).toBe(false);
 
       // Relative traversal out of the project root is rejected as well.
@@ -88,7 +89,7 @@ describe("ucode bootstrap preparation", () => {
         projectRoot,
         promptText: "x",
         targetFile: path.join("..", "evil.md"),
-      })).toThrow(/inside the project root/);
+      })).toThrow(/inside the project or workspace data root/);
     } finally {
       fs.rmSync(projectRoot, { recursive: true, force: true });
       fs.rmSync(outsideTarget, { force: true });

@@ -324,8 +324,13 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
     const controllerDir = path.join(tmp, "controller");
     const remoteDir = path.join(tmp, "remote");
     fs.mkdirSync(projectDir, { recursive: true });
+    fs.mkdirSync(controllerDir, { recursive: true });
     fs.writeFileSync(path.join(projectDir, "README.md"), "# Phase 5 E2E Repo\n", "utf8");
-    fs.mkdirSync(path.join(controllerDir, ".ufoo", "run"), { recursive: true });
+    const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
+    process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
+    const { getUfooPaths } = require("../../../src/coordination/state/paths");
+    const controllerSock = getUfooPaths(controllerDir).ufooSock;
+    fs.mkdirSync(path.dirname(controllerSock), { recursive: true });
 
     // Capture daemon requests + keep the persistent daemonConnection socket handle to push interaction requests
     const daemonRequests = [];
@@ -382,7 +387,8 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
       });
     });
     await new Promise((resolve) => fakeDaemon.listen(daemonSock, resolve));
-    fs.symlinkSync(daemonSock, path.join(controllerDir, ".ufoo", "run", "ufoo.sock"));
+    try { fs.unlinkSync(controllerSock); } catch { /* ignore */ }
+    fs.symlinkSync(daemonSock, controllerSock);
 
     // Start real ufoo-online server and spy on all forwarded relay.frame payloads for Zero-Knowledge verification
     const onlineServer = new OnlineServer({
@@ -398,9 +404,6 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
     };
     await onlineServer.start();
     const relayUrl = `ws://127.0.0.1:${onlineServer.port}/ufoo/online`;
-
-    const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
-    process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
 
     let hostHandle = null;
     let localUi = null;

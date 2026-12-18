@@ -29,6 +29,7 @@ import { AskInteractionDock } from "./AskInteractionDock";
 import { SkillsMarket, type SkillsModalTab } from "./SkillsMarket";
 import { ModelEffortPicker, PermissionPicker } from "./ModelEffortPicker";
 import { BrandIcon, buildProjectUcodeColorMap } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 import { HandoffIcon, LayoutModeIcon, LeftSidebarIcon, NavBackIcon, NavForwardIcon, RightSidebarIcon } from "./WindowChromeIcons";
 import { MultiWorkflowCanvas } from "./MultiWorkflowCanvas";
 import {
@@ -52,23 +53,28 @@ const LAYOUT_LABELS: Record<WindowMode, string> = {
 function ComposerActionButton({
   hasContent,
   busy,
+  afterStep,
   onSend,
   onStop,
 }: {
   hasContent: boolean;
   busy: boolean;
+  afterStep: boolean;
   onSend: () => void;
   onStop: () => void;
 }) {
   const showStop = Boolean(busy && !hasContent);
   const disabled = !showStop && !hasContent;
+  const queueHint = afterStep
+    ? t("Queue (Enter) · Insert after the current step (⌥⏎)")
+    : t("Queue (Enter) · Send next (⌥⏎)");
 
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={showStop ? onStop : onSend}
-      title={showStop ? t("Stop current turn") : busy ? t("Queue follow-up (Enter) · ⌥⏎ to send now") : t("Send")}
+      title={showStop ? t("Stop current turn") : busy ? queueHint : t("Send")}
       aria-label={showStop ? t("Stop current turn") : busy ? t("Queue follow-up") : t("Send")}
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border backdrop-blur-md transition-all ${
         showStop
@@ -309,6 +315,7 @@ function WorkerComposer({
     await submitWorkerInput(agentId, trimmed, [], { forceSend: true });
   };
 
+  const afterStep = agentType === "ucode" || agentId.startsWith("ucode:");
   const interactionKind = String(pendingInteraction?.kind || "").toLowerCase();
   const hasChoiceOptions =
     Boolean(pendingInteraction) &&
@@ -353,6 +360,8 @@ function WorkerComposer({
         items={workerQueue.items}
         paused={workerQueue.paused}
         busy={Boolean(busy && !external)}
+        afterStep={afterStep}
+        waiting={Boolean(pendingInteraction)}
         compact={compact}
         onSendNow={(id) => void sendQueuedMessageNow("worker", id, agentId)}
         onEdit={(item) => void handleEditQueued(item)}
@@ -428,7 +437,9 @@ function WorkerComposer({
               : external
               ? t('Send bus message to @{name}…', label)
               : busy
-              ? t('Queue a follow-up for {name}… (Enter to queue, ⌥⏎ to send now)', label)
+              ? afterStep
+                ? t("Message {name}… (Enter to queue, ⌥⏎ to insert after this step)", label)
+                : t("Message {name}… (Enter to queue, ⌥⏎ to send next)", label)
               : t('Message {name} directly, or drop images & files…', label)
           }
           className="chat-composer-input w-full resize-none bg-transparent px-2 py-1 text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
@@ -461,6 +472,7 @@ function WorkerComposer({
           <div className="flex items-center gap-1.5 shrink-0">
             {!external && (
               <PermissionPicker
+                agentType={agentType}
                 agentId={agentId}
                 value={permissionMode}
                 align="right"
@@ -468,6 +480,7 @@ function WorkerComposer({
             )}
             <ComposerActionButton
               hasContent={Boolean(draft.trim() || attachments.length > 0)}
+              afterStep={afterStep}
               busy={Boolean(busy && !external)}
               onSend={() => void handleSubmit()}
               onStop={() => void cancelWorkerTurn(agentId)}
@@ -653,8 +666,16 @@ function MainComposer({
         query: detail?.query || "",
       });
     };
+    const onFillComposer = (e: Event) => {
+      const detail = (e as CustomEvent<{ text?: string }>).detail;
+      if (detail?.text) applyInputProgrammatically(detail.text);
+    };
     window.addEventListener("ufoo:open-skills-modal", onOpenSkills);
-    return () => window.removeEventListener("ufoo:open-skills-modal", onOpenSkills);
+    window.addEventListener("ufoo:fill-composer", onFillComposer);
+    return () => {
+      window.removeEventListener("ufoo:open-skills-modal", onOpenSkills);
+      window.removeEventListener("ufoo:fill-composer", onFillComposer);
+    };
   }, []);
 
   const isSkillsModalCommand = (rawCmd: string) => {
@@ -725,6 +746,7 @@ function MainComposer({
       (state.windowMode === "side" || state.windowMode === "multi")
   );
   const activeQueueScope: "main" | "worker" = isTargetedSideInternal ? "worker" : "main";
+  const afterStep = !targetedWorker || targetedWorker.type === "ucode" || targetedWorker.id.startsWith("ucode:");
   const activeQueueAgentId = isTargetedSideInternal && targetedWorker ? targetedWorker.id : "";
   const activeQueue = !targetedWorker
     ? state.queuedMessages.main
@@ -998,6 +1020,8 @@ function MainComposer({
           items={activeQueue.items}
           paused={activeQueue.paused}
           busy={Boolean(targetBusy)}
+          afterStep={afterStep}
+          waiting={Boolean(activePendingInteraction)}
           onSendNow={(id) => void sendQueuedMessageNow(activeQueueScope, id, activeQueueAgentId)}
           onEdit={(item) => void handleEditQueued(item)}
           onRemove={(id) => void removeQueuedMessage(activeQueueScope, id, activeQueueAgentId)}
@@ -1120,10 +1144,12 @@ function MainComposer({
                 ? targetedWorker.external
                   ? t('Send bus message to @{name}…', targetedWorker.label)
                   : targetBusy
-                  ? t('Queue a follow-up for {name}… (Enter to queue, ⌥⏎ to send now)', targetedWorker.label)
+                  ? afterStep
+                    ? t("Message {name}… (Enter to queue, ⌥⏎ to insert after this step)", targetedWorker.label)
+                    : t("Message {name}… (Enter to queue, ⌥⏎ to send next)", targetedWorker.label)
                   : t('Message {name} directly, or type / for commands…', targetedWorker.label)
                 : targetBusy
-                ? t("Queue a follow-up for ufoo… (Enter to queue, ⌥⏎ to send now)")
+                ? t("Message {name}… (Enter to queue, ⌥⏎ to insert after this step)", "ufoo")
                 : t("Ask ufoo, type / for commands, or @ to mention an agent…")
             }
             className="chat-composer-input w-full resize-none bg-transparent px-2 py-1 text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
@@ -1193,13 +1219,19 @@ function MainComposer({
             <div ref={rightGroupRef} className="flex shrink-0 items-center gap-1.5">
               {state.scope === "project" && (!targetedWorker || targetedWorker.internal) && (
                 <PermissionPicker
+                  agentType={targetedWorker?.type || "main"}
                   agentId={targetedWorker ? targetedWorker.id : ""}
-                  value={targetedWorker ? targetedWorker.permission_mode : state.settings.permission_mode}
+                  value={
+                    targetedWorker
+                      ? targetedWorker.permission_mode
+                      : (state.settings.agent_permission_mode || state.settings.permission_mode)
+                  }
                   align="right"
                 />
               )}
               <ComposerActionButton
                 hasContent={Boolean(input.trim() || attachments.length > 0)}
+                afterStep={afterStep}
                 busy={Boolean(targetBusy)}
                 onSend={() => void handleSend()}
                 onStop={() => {
@@ -1316,7 +1348,9 @@ export function CenterStage() {
     }
   };
 
-  const handleLaunchInternalQuick = async (agent = "ucode") => {
+  const defaultWorkerAgent = state.settings.default_worker_agent || "codex";
+
+  const handleLaunchInternalQuick = async (agent = defaultWorkerAgent) => {
     await ufooBridge.sendCommand("worker.launch", { agent });
     notifyToast(`Launching ${agent} worker…`);
   };
@@ -1387,8 +1421,12 @@ export function CenterStage() {
   };
 
   const quickEngines = useMemo(
-    () => state.engineCatalog.filter((e) => e.available || e.kind !== "acp"),
-    [state.engineCatalog]
+    () =>
+      state.engineCatalog
+        .filter((e) => e.available || e.kind !== "acp")
+        .slice()
+        .sort((a, b) => (a.agentType === defaultWorkerAgent ? -1 : b.agentType === defaultWorkerAgent ? 1 : 0)),
+    [state.engineCatalog, defaultWorkerAgent]
   );
 
   const workerBrandMap = useMemo(() => {
@@ -1474,7 +1512,6 @@ export function CenterStage() {
   const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || splitDragRef.current || resolvedSecondaryWidth <= 0) return;
     event.preventDefault();
-    event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     splitDragRef.current = {
       pointerId: event.pointerId,
@@ -1510,38 +1547,45 @@ export function CenterStage() {
   };
 
   const renderSplitResizeHandle = (label: string) => (
-    <div
-      role="separator"
-      aria-label={label}
-      aria-orientation="vertical"
-      aria-valuemin={minSecondaryWidth}
-      aria-valuemax={maxSecondaryWidth}
-      aria-valuenow={resolvedSecondaryWidth}
-      tabIndex={0}
-      title={t("Drag to resize · Double-click to reset width")}
-      onPointerDown={startSplitResize}
-      onPointerMove={moveSplitResize}
-      onPointerUp={finishSplitResize}
-      onPointerCancel={finishSplitResize}
-      onLostPointerCapture={finishSplitResize}
-      onKeyDown={resizeSplitWithKeys}
-      onDoubleClick={() => setPreferredSplitWidth(0)}
-      data-resizing={resizingSplit || undefined}
-      className="group absolute -left-1.5 top-2 bottom-2 z-20 w-3 cursor-col-resize touch-none outline-none focus-visible:ring-1 focus-visible:ring-white/20"
-    >
-      <div className="pointer-events-none absolute left-1/2 top-1 h-5 w-px rounded-full bg-white/10 group-hover:bg-white/25 group-data-[resizing=true]:bg-blue-400/60 transition-colors" />
-      <div className="pointer-events-none absolute left-1/2 top-11 bottom-0 w-px rounded-full bg-white/[0.07] group-hover:bg-white/20 group-data-[resizing=true]:bg-blue-400/60 transition-colors" />
-    </div>
+    <>
+      <div
+        role="separator"
+        aria-label={label}
+        aria-orientation="vertical"
+        aria-valuemin={minSecondaryWidth}
+        aria-valuemax={maxSecondaryWidth}
+        aria-valuenow={resolvedSecondaryWidth}
+        tabIndex={0}
+        title={t("Drag to resize · Double-click to reset width")}
+        onPointerDown={startSplitResize}
+        onPointerMove={moveSplitResize}
+        onPointerUp={finishSplitResize}
+        onPointerCancel={finishSplitResize}
+        onLostPointerCapture={finishSplitResize}
+        onKeyDown={resizeSplitWithKeys}
+        onDoubleClick={() => setPreferredSplitWidth(0)}
+        data-resizing={resizingSplit || undefined}
+        className="group absolute -left-1.5 top-0 z-20 h-[44px] w-3 cursor-col-resize touch-none outline-none focus:outline-none"
+      >
+        <div className="pointer-events-none absolute left-1/2 top-1/2 h-5 w-px -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/15 transition-all group-hover:w-[2px] group-hover:bg-white/35 group-focus-visible:w-[2px] group-focus-visible:bg-blue-400/70 group-data-[resizing=true]:w-[2px] group-data-[resizing=true]:bg-blue-400/80" />
+      </div>
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute left-0 top-[44px] bottom-0 w-px transition-colors ${
+          resizingSplit ? "bg-blue-400/45" : "bg-white/[0.07]"
+        }`}
+      />
+    </>
   );
 
   const showRightToggleInCenter = state.scope === "project" && !state.rightInspectorOpen;
 
   const pendingAttentionCount = useMemo(() => {
-    const queueCount = state.pendingInteractions.length || (state.pendingInteraction ? 1 : 0);
+    const queue = state.pendingInteractions.length ? state.pendingInteractions : state.pendingInteraction ? [state.pendingInteraction] : [];
     const waitingOthers = state.projects.filter(
-      (p) => p.waitingUser && p.root !== state.activeRoot
+      (p) => p.waitingUser && p.root !== state.activeRoot && !queue.some(item => item.projectRoot === p.root)
     ).length;
-    return queueCount + waitingOthers;
+    return queue.length + waitingOthers;
   }, [state.pendingInteractions, state.pendingInteraction, state.projects, state.activeRoot]);
 
   const isProjectMainSelected = !isWorkerSingle && !state.targetAgent;
@@ -1587,7 +1631,7 @@ export function CenterStage() {
             <BrandIcon brand={w.type} color={workerColorMap[w.id]} size={13} />
             <span className="font-mono truncate max-w-[132px]">{w.label}</span>
             {w.external && (
-              <span className="rounded bg-teal-500/15 px-1 font-mono text-[9px] text-ui-mcp">
+              <span className={badgeClass({ tone: "muted", size: "xs", mono: true })}>
                 MCP
               </span>
             )}
@@ -1695,8 +1739,8 @@ export function CenterStage() {
                   {state.workerSingleFrame?.label || selectedWorkerMeta?.label || state.stageTarget.agentId}
                 </span>
                 {selectedWorkerMeta?.worktree_branch && (
-                  <span className="hidden md:inline-block rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10.5px] text-zinc-400 truncate max-w-[150px]">
-                    {selectedWorkerMeta.worktree_branch}
+                  <span className={badgeClass({ tone: "muted", size: "md", mono: true, display: "hidden md:inline-flex", className: "max-w-[150px]" })}>
+                    <span className="truncate">{selectedWorkerMeta.worktree_branch}</span>
                   </span>
                 )}
               </div>
@@ -1708,8 +1752,8 @@ export function CenterStage() {
                     : `${currentProject?.label || "Workspace"} · ufoo`}
                 </span>
                 {!isSplitLayout && currentProject?.branch && (
-                  <span className="hidden sm:inline-block rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[11px] text-zinc-400 truncate max-w-[160px]">
-                    {currentProject.branch}
+                  <span className={badgeClass({ tone: "muted", size: "md", mono: true, display: "hidden sm:inline-flex", className: "max-w-[160px]" })}>
+                    <span className="truncate">{currentProject.branch}</span>
                   </span>
                 )}
               </div>
@@ -1794,6 +1838,7 @@ export function CenterStage() {
           <div key={JSON.stringify([state.activeRoot, state.stageTarget.agentId])} className="flex flex-1 min-h-0 flex-col">
             <TranscriptStream
               entries={state.workerSingleFrame?.entries || []}
+              imageRoot={state.workerSingleFrame?.worktree_root || state.workerSingleFrame?.project_root || state.activeRoot}
               planLines={state.workerSingleFrame?.plan || []}
               planItems={state.workerSingleFrame?.plan_items || []}
               pendingInteraction={
@@ -1802,6 +1847,7 @@ export function CenterStage() {
                 null
               }
               busy={Boolean(state.workerSingleFrame?.busy)}
+              busyStartedAt={state.workerSingleFrame?.started_at || 0}
               statusText={state.workerSingleFrame?.status || ""}
               changedFiles={state.workerSingleFrame?.changed_files || []}
               defaultSpeaker={state.workerSingleFrame?.label || selectedWorkerMeta?.label || ""}
@@ -1842,13 +1888,15 @@ export function CenterStage() {
             />
           </div>
         ) : (
-          <div className="flex flex-1 min-h-0 flex-col">
+          <div key={JSON.stringify([state.scope, state.activeRoot])} className="flex flex-1 min-h-0 flex-col">
             <TranscriptStream
               entries={state.entries}
+              imageRoot={state.scope === "project" ? state.activeRoot : undefined}
               planLines={state.planLines}
               planItems={state.planItems}
               pendingInteraction={state.pendingInteraction}
               busy={state.busy}
+              busyStartedAt={state.busyStartedAt}
               statusText={state.statusText}
               defaultSpeaker="ufoo"
               defaultSpeakerBrand="ufoo"
@@ -1934,10 +1982,12 @@ export function CenterStage() {
             <div className="flex flex-1 min-h-0 flex-col">
               <TranscriptStream
                 entries={activeSideFrame?.entries || []}
+                imageRoot={activeSideWorker.worktree_root || state.activeRoot}
                 planLines={activeSideFrame?.plan || []}
                 planItems={activeSideFrame?.plan_items || []}
                 pendingInteraction={activeSideFrame?.pending_interaction || null}
                 busy={Boolean(activeSideFrame?.busy || activeSideWorker.activity_state === "working")}
+                busyStartedAt={activeSideFrame?.started_at || 0}
                 statusText={activeSideFrame?.status || activeSideWorker.activity_detail || ""}
                 changedFiles={activeSideFrame?.changed_files || []}
                 defaultSpeaker={activeSideWorker.label}
@@ -2115,6 +2165,7 @@ export function CenterStage() {
             </div>
           ) : (
             <MultiWorkflowCanvas
+              projectRoot={state.activeRoot}
               workers={workers}
               workerColorMap={workerColorMap}
               paneFrames={state.paneFrames}

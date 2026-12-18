@@ -1,6 +1,6 @@
 {
   "name": "u-foo",
-  "version": "5.1.8",
+  "version": "5.2.0",
   "description": "Multi-Agent Workspace Control Plane & Collaborative Coding Runtime (SDK + ACP + MCP).",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://ufoo.dev",
@@ -43,7 +43,7 @@
   ],
   "type": "commonjs",
   "engines": {
-    "node": ">=18.17"
+    "node": ">=22.13"
   },
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
@@ -60,7 +60,7 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.332",
     "@anthropic-ai/sdk": "^1.14.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/codex-sdk": "^0.172.0",
+    "@openai/codex-sdk": "^0.177.4",
     "chalk": "^4.1.2",
     "commander": "^13.1.0",
     "gray-matter": "^4.0.3",

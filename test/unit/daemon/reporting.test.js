@@ -10,6 +10,7 @@ jest.mock("../../../src/coordination/bus", () => {
 
 const EventBus = require("../../../src/coordination/bus");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 const {
   recordAgentReport,
   resolveAgentDisplayName,
@@ -27,12 +28,11 @@ describe("daemon reporting", () => {
     EventBus.mockClear();
     projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-reporting-"));
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
+    saveAgentsData(paths.agentsFile, {
       agents: {
         "codex:abc": { nickname: "codex-1" },
       },
-    }, null, 2));
+    });
   });
 
   afterEach(() => {

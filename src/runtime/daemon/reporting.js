@@ -9,13 +9,14 @@ const {
   appendControllerInboxEntry,
 } = require("../../coordination/report/store");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { resolveDisplayNickname } = require("./nicknameScope");
 
 function resolveAgentDisplayName(projectRoot, agentId) {
   if (!agentId) return "unknown-agent";
   try {
     const busPath = getUfooPaths(projectRoot).agentsFile;
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     const meta = bus && bus.agents ? bus.agents[agentId] : null;
     if (meta) return resolveDisplayNickname(meta) || agentId;
   } catch {

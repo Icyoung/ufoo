@@ -9,6 +9,7 @@ const TOOL_PERMISSIONS = Object.freeze({
   manage_cron: "schedules.manage", dispatch_message: "coordination.write", ack_bus: "coordination.write",
   delegate_task: "agents.manage", resume_agents: "agents.manage", accept_task: "tasks.accept",
   manage_group: "groups.manage",
+  manage_mission: "missions.manage",
   remember: "memory.write", edit_memory: "memory.write", forget: "memory.write",
   update_decision: "coordination.write",
 });

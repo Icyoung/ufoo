@@ -10,7 +10,7 @@ Package: [u-foo on npm](https://www.npmjs.com/package/u-foo) · Remote Web App: 
 [![npm downloads](https://img.shields.io/npm/dm/u-foo.svg)](https://www.npmjs.com/package/u-foo)
 [![CI](https://github.com/Icyoung/ufoo/actions/workflows/ci.yml/badge.svg)](https://github.com/Icyoung/ufoo/actions/workflows/ci.yml)
 [![macOS Desktop Build](https://github.com/Icyoung/ufoo/actions/workflows/macos-desktop.yml/badge.svg)](https://github.com/Icyoung/ufoo/actions/workflows/macos-desktop.yml)
-[![License](https://img.shields.io/badge/license-UNLICENSED-red.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-UFOO%20v1.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D18.17-brightgreen.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg)](https://github.com/Icyoung/ufoo)
 
@@ -75,6 +75,8 @@ npm link                  # Link ufoo & ucode globally
 # Optional: stage & build macOS Desktop binary (requires Rust + Xcode CLI tools)
 # Optional: reuse the same local macOS signing identity on every build
 # git config --local ufoo.macSigningIdentity "Developer ID Application: NAME (TEAMID)"
+# If Node relies on libraries in its install directory, supply a standalone binary for the same architecture
+# export UFOO_BUNDLE_NODE_PATH=/absolute/path/to/node
 npm run pack:desktop
 ```
 
@@ -111,6 +113,38 @@ Inside chat (Desktop or TUI), work with the main agent or spawn managed workers 
 > @reviewer inspect the current diff and list release risks
 > /group run build-lane instance=auth-refactor
 ```
+
+#### Steering a running task
+
+In Desktop, **Enter** queues a message until the task finishes. Use **Option+Enter** (**Alt+Enter**) or the arrow on a queued message to give ufoo or a native ucode worker new instructions during a task. The current model request or tool finishes first. The agent reads your message and the result together before deciding which tool to run next. Only **Stop** cancels the running step.
+
+Workers managed by a separate SDK or ACP session receive priority messages on their next available turn. Answer an open question or approval before promoting a queued message.
+
+#### Generate or edit an image
+
+Ask the project ufoo agent or a native ucode worker to “Generate a wide mountain landscape” or “Use assets/hero.png as a reference and create a winter version.” Click the preview in Desktop to open the result. By default, `generate_image` saves a new PNG or JPEG under `generated-images/` and preserves existing files.
+
+Vision lets the chat model read images. Generating images also requires an image service and account access. In **Settings → Models → Image generation**, the default **Same as chat** uses only the current connection. With Claude or Kimi, select a separate service to enable generation while keeping the same chat model. Choose **Disabled** to hide the tool. This preference applies to ufoo and native ucode across all projects.
+
+You can use a Codex (ChatGPT) or Antigravity login, or an OpenAI, Gemini or Grok API connection. For a separate API connection, set `OPENAI_API_KEY`, `GEMINI_API_KEY` or `XAI_API_KEY` respectively in the runtime environment. The selected service receives the image prompt and any selected PNG, JPEG or WebP references. Its quota or API charges apply. There is no automatic fallback to a different service. For a compatible Images gateway configured as `openai`, choose **Same as chat** and set `UFOO_IMAGE_MODEL` to its image model. Use HTTPS or local loopback.
+
+#### Auto review & commit in Desktop
+
+Choose **Auto review & commit** at the bottom right of **Changes**. ufoo assigns a fixed group of three ucode workers to match changes to your Mission and recent requests, review the proposed commit and repair concrete issues. The reviewer checks the complete proposal again after each repair. Click the running action to see progress or stop. **Push** and **Create PR** stay separate.
+
+Select a global preference under **Settings → Git & Safety → Change reviews**.
+
+| Mode | When ufoo asks |
+| --- | --- |
+| Fully automatic | Skips unclear, mixed or sensitive changes. Leaves the checkout alone if no changes qualify. |
+| Ask when needed (default) | Asks about uncertain task ownership or conflicting requests. Workers resolve technical dependencies and leave unrelated changes local. |
+| Manual | Asks you to select the changes and confirm the final local commit after review. |
+
+Each scope, review, repair and verification assignment has its own one-hour deadline. If a worker times out before reporting findings, choose **Review and commit again** to start from current changes. If the group blocks approval or cannot finish a repair, ufoo uses the main model to plan next steps in the project chat. Manual mode waits for you to choose **Ask ufoo for a repair plan**. Planning does not edit files, change scope or commit.
+
+All modes block suspected sensitive content and inseparable edits. Expand **Blocked changes** to check the reason. The group uses the configured ucode provider. Each worker receives one assignment per phase and reads the complete proposal, including eligible new files, using paged tools and Git snapshots. Local screening is best effort. Review and planning consume model quota. The workflow does not run application tests. See [the workflow and safety checks](docs/PROJECT.md#desktop-change-reviews).
+
+For a general Mission, open the approval inbox or run `/mission show <id>` before choosing an action. `/mission note <id> <step> <text>` leaves the decision pending. Pause and cancellation stop new dispatches. Commands already running can finish and existing edits are kept.
 
 ### 2. Pair Your Phone or Remote Browser (Zero-Knowledge E2EE)
 
@@ -302,7 +336,7 @@ Surfaces:
                                     GlobalDaemon (~/.ufoo/run/ufoo.sock)
                                       ├── Isolated ProjectRuntime per workspace
                                       ├── Managed Workers: Codex SDK · Claude SDK · agy · ucode · ACP Client
-                                      ├── Smart Git Worktree Manager & Group Orchestrator (7 templates)
+                                      ├── Shared workspace, optional Git worktrees & 7 group templates
                                       ├── Singleton Streamable HTTP MCP + ufoo mcp stdio proxy
                                       └── .ufoo/ state (bus, decisions, memory, history, reports, journals)
 
@@ -340,6 +374,8 @@ ufoo report list
 # Offline end-to-end tracing & metrics (no model calls required)
 ufoo trace <task-id> --json
 ufoo trace --agent <id-or-nickname> --follow
+ufoo metrics --harness
+ufoo metrics --harness --follow
 ufoo metrics --json > baseline.json
 ufoo metrics --baseline baseline.json --json
 ```
@@ -436,6 +472,19 @@ npm test                    # Full Jest suite
 - **Deleted Workspaces**: Preview stale project registry entries with `ufoo project prune`, and archive them to `~/.ufoo/projects/archive/` with `ufoo project prune --apply`.
 - **Restricted Codex Home**: If `~/.codex` is read-only in a sandboxed environment, export `CODEX_HOME="$PWD/.ufoo/codex"` before launching `ufoo`.
 
+### Workspace and permissions
+
+The main agent and new internal workers default to **Auto-Edit**. Workers share the project checkout and can edit the same files. Use a separate Git worktree when needed and inspect changes before committing. Project state lives locally. Model requests may send code to the configured service.
+
+| Internal engine | Supervised | Auto-Edit | Full Access |
+|---|---|---|---|
+| Main agent and ucode | Blocks write, shell, browser and Mac control tools | Granted tools can run directly | Granted tools can run directly |
+| Codex SDK | `workspace-write`, `on-request` | `danger-full-access`, `on-failure` | `danger-full-access`, `never` |
+| Claude SDK | `default` | `acceptEdits` | `bypassPermissions` |
+| ACP | Host writes require an approver | Automatically allows read and edit requests | Automatically allows permission requests sent to ufoo |
+
+Codex SDK network access is enabled by default. The table shows the options ufoo requests. Explicit SDK options, OS permissions and the ACP implementation can affect behavior. Configure existing workers separately. External agents manage their own permissions.
+
 ## License
 
-UNLICENSED. See [LICENSE](LICENSE).
+This project uses the [UFOO Software License Agreement v1.0](LICENSE).

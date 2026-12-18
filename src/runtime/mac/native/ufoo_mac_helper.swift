@@ -323,7 +323,7 @@ final class TakeoverMonitor {
 // MARK: - Agent Mouse & Highlight Visual HUD (Main Thread)
 
 private enum AgentMouseTheme {
-  // Dominant orange from extensions/ufoo-browser/icons/toolbar-logo.png.
+  // Accent color for the agent cursor overlay.
   static let orange = NSColor(srgbRed: 252.0 / 255, green: 93.0 / 255, blue: 35.0 / 255, alpha: 1)
 }
 

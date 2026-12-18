@@ -29,6 +29,7 @@ jest.mock("../../../src/coordination/bus/utils", () => {
 
 const { BusStore } = require("../../../src/coordination/bus/store");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("BusStore load recovery", () => {
   let projectRoot;
@@ -40,7 +41,14 @@ describe("BusStore load recovery", () => {
     fs.mkdirSync(paths.busDir, { recursive: true });
     fs.mkdirSync(paths.agentDir, { recursive: true });
     fs.mkdirSync(paths.busQueuesDir, { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
+  });
+
+  afterEach(() => {
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+  });
+
+  test("does not recover ordinary agent entries from queue folders", () => {
+    saveAgentsData(paths.agentsFile, {
       schema_version: 1,
       created_at: "2026-02-12T00:00:00.000Z",
       agents: {
@@ -50,14 +58,8 @@ describe("BusStore load recovery", () => {
           status: "active",
         },
       },
-    }, null, 2));
-  });
+    });
 
-  afterEach(() => {
-    fs.rmSync(projectRoot, { recursive: true, force: true });
-  });
-
-  test("does not recover ordinary agent entries from queue folders", () => {
     const codexQueue = path.join(paths.busQueuesDir, "codex_abc123");
     fs.mkdirSync(codexQueue, { recursive: true });
     fs.writeFileSync(path.join(codexQueue, "tty"), "/dev/ttys001");
@@ -73,7 +75,7 @@ describe("BusStore load recovery", () => {
   });
 
   test("recovers reserved ufoo-agent entry and deactivates stale aliases", () => {
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
+    saveAgentsData(paths.agentsFile, {
       schema_version: 1,
       created_at: "2026-02-12T00:00:00.000Z",
       agents: {
@@ -84,7 +86,7 @@ describe("BusStore load recovery", () => {
           pid: 123,
         },
       },
-    }, null, 2));
+    });
 
     const controllerQueue = path.join(paths.busQueuesDir, "ufoo-agent");
     fs.mkdirSync(controllerQueue, { recursive: true });

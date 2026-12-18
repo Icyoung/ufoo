@@ -1,4 +1,4 @@
-const { INTERNAL_AGENT_TYPES } = require("../runtime/contracts/agentMode");
+const { INTERNAL_AGENT_TYPES, INTERNAL_WORKER_AGENT_PATTERN } = require("../runtime/contracts/agentMode");
 const SCHEMA_VERSION = "1.0";
 
 const CALLER_TIERS_READ_COORD = Object.freeze(["controller", "worker"]);
@@ -550,14 +550,15 @@ const LAUNCH_AGENT_SCHEMA = Object.freeze({
   name: "launch_agent",
   tier: "tier2-orchestration",
   allowed_tiers: CALLER_TIERS_CONTROLLER_ONLY,
-  description: "Launch one or more worker agents for controller orchestration.",
+  description: "Launch one or more worker agents for controller orchestration. Omit agent to launch the configured default worker engine.",
   input_schema: Object.freeze({
     type: "object",
-    required: ["agent"],
+    required: [],
     properties: Object.freeze({
       agent: Object.freeze({
         type: "string",
-        enum: INTERNAL_AGENT_TYPES,
+        pattern: INTERNAL_WORKER_AGENT_PATTERN,
+        description: "Optional internal worker engine (codex, claude, ucode, agy, or acp:<id>). Defaults to the configured default worker engine.",
       }),
       count: Object.freeze({ type: "integer", minimum: 1 }),
       nickname: Object.freeze({ type: "string" }),
@@ -645,16 +646,21 @@ const MANAGE_CRON_SCHEMA = Object.freeze({
   name: "manage_cron",
   tier: "tier2-orchestration",
   allowed_tiers: CALLER_TIERS_CONTROLLER_ONLY,
-  description: "Create, list, or stop controller cron tasks.",
+  description: "Create, list, pause, resume, or stop controller schedules and mission heartbeats.",
   input_schema: Object.freeze({
     type: "object",
     required: ["operation"],
     properties: Object.freeze({
       operation: Object.freeze({
         type: "string",
-        enum: Object.freeze(["start", "list", "stop"]),
+        enum: Object.freeze(["start", "list", "stop", "pause", "resume", "pause_all", "resume_all"]),
       }),
       id: Object.freeze({ type: "string" }),
+      kind: Object.freeze({
+        type: "string",
+        enum: Object.freeze(["schedule", "heartbeat"]),
+      }),
+      cron: Object.freeze({ type: "string" }),
       every: Object.freeze({ type: "string" }),
       interval_ms: Object.freeze({ type: "integer" }),
       at: Object.freeze({ type: "string" }),
@@ -666,6 +672,17 @@ const MANAGE_CRON_SCHEMA = Object.freeze({
       }),
       prompt: Object.freeze({ type: "string" }),
       title: Object.freeze({ type: "string" }),
+      mission_id: Object.freeze({ type: "string" }),
+      session_id: Object.freeze({ type: "string" }),
+      max_runs: Object.freeze({ type: "integer", minimum: 1 }),
+      expires_at: Object.freeze({ type: "string" }),
+      expires_in: Object.freeze({ type: "string" }),
+      stop_when: Object.freeze({
+        type: "string",
+        enum: Object.freeze(["mission_done", "mission_blocked", "none"]),
+      }),
+      coalesce_if_busy: Object.freeze({ type: "boolean" }),
+      immediate: Object.freeze({ type: "boolean" }),
     }),
     additionalProperties: false,
   }),

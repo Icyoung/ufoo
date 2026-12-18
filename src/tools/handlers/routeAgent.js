@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { getReportPaths } = require("../../coordination/report/store");
 const { isMetaActive } = require("../../coordination/bus/utils");
 const { isInternalAgentMeta } = require("../../runtime/contracts/agentMode");
@@ -106,7 +107,7 @@ function buildWorkerHistorySignals(ctx = {}) {
 function routeAgentHandler(ctx = {}, args = {}) {
   if (typeof args.request !== "string" || !args.request.trim()) throw buildToolError("invalid_arguments", "route_agent requires request");
   const file = getUfooPaths(ctx.projectRoot).agentsFile;
-  const bus = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { agents: {} };
+  const bus = loadAgentsData(file) || { agents: {} };
   const hint = String(args.context_hint || "").toLowerCase();
   const text = `${args.request} ${hint}`.toLowerCase();
   const tokens = extractRoutingTokens(text);

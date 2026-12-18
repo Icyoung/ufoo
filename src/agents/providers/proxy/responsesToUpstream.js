@@ -54,7 +54,7 @@ async function handleResponsesRequest({
     const effectiveModel = resolved.model || requestedModel;
     const rawEffort = extractEffortFromResponses(body);
     const thinkingLevel = rawEffort
-      ? clampEffortForModel({ provider: targetProvider, model: effectiveModel, effort: rawEffort })
+      ? clampEffortForModel({ provider: targetProvider, model: effectiveModel, requestProfile: resolved.requestProfile, effort: rawEffort })
       : "";
 
     const { systemPrompt, messages } = responsesRequestToUpstream(body, transportName);

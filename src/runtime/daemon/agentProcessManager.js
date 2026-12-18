@@ -1,6 +1,7 @@
 "use strict";
 
 const EventBus = require("../../coordination/bus");
+const { trackAgentChild } = require("../../coordination/bus/utils");
 
 class AgentProcessManager {
   constructor(projectRoot) {
@@ -14,7 +15,11 @@ class AgentProcessManager {
   register(subscriberId, childProcess) {
     if (!subscriberId || !childProcess) return;
 
+    this.processes.get(subscriberId)?.release();
+    const release = trackAgentChild(childProcess);
     const onExit = (code, signal) => {
+      release();
+      if (this.processes.has(subscriberId) && this.get(subscriberId) !== childProcess) return;
       this.processes.delete(subscriberId);
 
       // 自动清理 bus 状态
@@ -33,6 +38,8 @@ class AgentProcessManager {
     };
 
     const onError = (err) => {
+      release();
+      if (this.get(subscriberId) !== childProcess) return;
       console.error(`[daemon] Agent ${subscriberId} error:`, err.message);
       this.processes.delete(subscriberId);
     };
@@ -40,6 +47,7 @@ class AgentProcessManager {
       child: childProcess,
       onExit,
       onError,
+      release,
     });
     childProcess.on("exit", onExit);
     childProcess.on("error", onError);
@@ -65,7 +73,8 @@ class AgentProcessManager {
   cleanup(options = {}) {
     const terminate = options.terminate !== false;
     for (const [subscriberId, entry] of this.processes.entries()) {
-      const { child, onExit, onError } = entry;
+      const { child, onExit, onError, release } = entry;
+      release();
       if (terminate) {
         try {
           child.kill("SIGTERM");

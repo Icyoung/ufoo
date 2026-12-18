@@ -27,6 +27,7 @@ import { ufooBridge } from "../bridge/ufooClient";
 import { t, useAppearance } from "../appearance";
 import { DotGridLoader } from "./DotGridLoader";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { badgeClass, type BadgeTone } from "./Badge";
 
 export type SkillsModalTab = "installed" | "market";
 type MarketBoard = "hot" | "trending" | "all-time";
@@ -142,29 +143,17 @@ function formatSourceLabel(source: string): string {
   return map[source] || source;
 }
 
-function scopeBadgeMeta(scope: string): { label: string; className: string } {
+function scopeBadgeMeta(scope: string): { label: string; tone: BadgeTone } {
   if (scope === "repo" || scope === "project") {
-    return {
-      label: t("Project"),
-      className: "border-emerald-500/25 bg-emerald-500/12 text-ui-emerald-300",
-    };
+    return { label: t("Project"), tone: "neutral" };
   }
   if (scope === "user" || scope === "global") {
-    return {
-      label: t("Global"),
-      className: "border-sky-500/25 bg-sky-500/12 text-ui-sky-300",
-    };
+    return { label: t("Global"), tone: "muted" };
   }
   if (scope === "system") {
-    return {
-      label: t("System"),
-      className: "border-white/[0.09] bg-white/[0.05] text-zinc-400",
-    };
+    return { label: t("System"), tone: "muted" };
   }
-  return {
-    label: t("Built-in"),
-    className: "border-white/[0.09] bg-white/[0.05] text-zinc-400",
-  };
+  return { label: t("Built-in"), tone: "muted" };
 }
 
 function shortenHomePath(fullPath: string): string {
@@ -695,7 +684,7 @@ export function SkillsMarket({
   const modal = (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-3 md:p-6"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-sm p-3 md:p-6"
     >
       <div
         role="dialog"
@@ -738,7 +727,14 @@ export function SkillsMarket({
               >
                 <Package size={13} />
                 <span>{t("Installed")}</span>
-                <span className="rounded-full bg-white/[0.08] px-1.5 py-0.2 font-mono text-[10px] text-zinc-300">
+                <span
+                  className={badgeClass({
+                    tone: tab === "installed" ? "strong" : "muted",
+                    size: "sm",
+                    shape: "pill",
+                    mono: true,
+                  })}
+                >
                   {localSkills.length}
                 </span>
               </button>
@@ -945,9 +941,7 @@ export function SkillsMarket({
                               <span className="truncate text-[12.5px] font-medium text-zinc-100">
                                 {skill.name}
                               </span>
-                              <span
-                                className={`shrink-0 rounded-full border px-1.5 py-0.2 text-[9.5px] font-medium ${badge.className}`}
-                              >
+                              <span className={badgeClass({ tone: badge.tone, size: "xs" })}>
                                 {badge.label}
                               </span>
                             </div>
@@ -1019,13 +1013,14 @@ export function SkillsMarket({
                             {selectedLocalSkill.name}
                           </h3>
                           <span
-                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                              scopeBadgeMeta(selectedLocalSkill.scope).className
-                            }`}
+                            className={badgeClass({
+                              tone: scopeBadgeMeta(selectedLocalSkill.scope).tone,
+                              size: "sm",
+                            })}
                           >
                             {scopeBadgeMeta(selectedLocalSkill.scope).label}
                           </span>
-                          <span className="shrink-0 rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                          <span className={badgeClass({ tone: "muted", size: "sm", mono: true })}>
                             {formatSourceLabel(selectedLocalSkill.source)}
                           </span>
                         </div>
@@ -1061,7 +1056,7 @@ export function SkillsMarket({
                           <span>{t("Use in composer")}</span>
                         </button>
                       ) : (
-                        <span className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-zinc-500">
+                        <span className="rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] text-zinc-500">
                           {t("Open a project to use this skill in composer")}
                         </span>
                       )}
@@ -1393,12 +1388,12 @@ export function SkillsMarket({
                                 {hit.name}
                               </span>
                               {hasProj && (
-                                <span className="shrink-0 rounded-full border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.2 text-[9.5px] font-medium text-ui-emerald-300">
+                                <span className={badgeClass({ tone: "success", size: "xs" })}>
                                   {t("Project")}
                                 </span>
                               )}
                               {hasGlob && (
-                                <span className="shrink-0 rounded-full border border-sky-500/25 bg-sky-500/12 px-1.5 py-0.2 text-[9.5px] font-medium text-ui-sky-300">
+                                <span className={badgeClass({ tone: "success", size: "xs" })}>
                                   {t("Global")}
                                 </span>
                               )}
@@ -1473,18 +1468,18 @@ export function SkillsMarket({
                             {selectedHit.name}
                           </h3>
                           {selectedHit.rank !== undefined && (
-                            <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                            <span className={badgeClass({ tone: "muted", size: "sm", mono: true })}>
                               #{selectedHit.rank}
                             </span>
                           )}
                           {(preview?.installedProject || selectedHit.installedScopes?.includes("project")) && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-ui-emerald-300">
+                            <span className={badgeClass({ tone: "success", size: "sm" })}>
                               <Check size={10} />
                               {t("In Project")}
                             </span>
                           )}
                           {(preview?.installedGlobal || selectedHit.installedScopes?.includes("global")) && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/25 bg-sky-500/12 px-2 py-0.5 text-[10px] font-medium text-ui-sky-300">
+                            <span className={badgeClass({ tone: "success", size: "sm" })}>
                               <Check size={10} />
                               {t("Global")}
                             </span>

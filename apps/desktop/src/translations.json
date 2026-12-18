@@ -1,755 +1,4898 @@
 {
-  "Skills": ["技能", "技能"],
-  "Skills Market": ["技能市场", "技能市場"],
-  "Skills views": ["技能视图", "技能檢視"],
-  "Browse the skills.sh Hot leaderboard": ["浏览 skills.sh 热榜", "瀏覽 skills.sh 熱榜"],
-  "Browse and install skills from skills.sh": ["浏览并安装 skills.sh 中的技能", "瀏覽並安裝 skills.sh 中的技能"],
-  "Browse and manage installed skills": ["浏览并管理已安装的技能", "瀏覽並管理已安裝的技能"],
-  "Browse Installed Skills": ["浏览已安装技能", "瀏覽已安裝技能"],
-  "Browse Skills Market": ["浏览技能市场", "瀏覽技能市場"],
-  "Open Skills Market": ["打开技能市场", "開啟技能市場"],
-  "Hot": ["热门", "熱門"],
-  "Trending": ["趋势", "趨勢"],
-  "All Time": ["总榜", "總榜"],
-  "Global": ["全局", "全域"],
-  "Built-in": ["内置", "內建"],
-  "In Project": ["当前项目", "目前專案"],
-  "Install globally": ["安装到全局", "安裝到全域"],
-  "Installed in project": ["已安装到当前项目", "已安裝到目前專案"],
-  "Installed globally": ["已安装到全局", "已安裝到全域"],
-  "Installed to current project": ["已安装到当前项目", "已安裝到目前專案"],
-  "Installed globally — available in all projects": ["已安装到全局 — 所有项目均可使用", "已安裝到全域 — 所有專案皆可使用"],
-  "Installing to project…": ["正在安装到当前项目…", "正在安裝到目前專案…"],
-  "Installing globally…": ["正在安装到全局…", "正在安裝到全域…"],
-  "Already installed": ["已安装", "已安裝"],
-  "Loading…": ["正在加载…", "正在載入…"],
-  "Loading skills.sh…": ["正在加载 skills.sh…", "正在載入 skills.sh…"],
-  "Searching skills.sh…": ["正在搜索 skills.sh…", "正在搜尋 skills.sh…"],
-  "Fetching skill metadata and files from GitHub…": ["正在从 GitHub 获取技能信息与文件…", "正在從 GitHub 取得技能資訊與檔案…"],
-  "Reading SKILL.md…": ["正在读取 SKILL.md…", "正在讀取 SKILL.md…"],
-  "Filter installed skills…": ["筛选已安装的技能…", "篩選已安裝的技能…"],
-  "No project skills yet": ["当前项目暂无技能", "目前專案尚無技能"],
-  "No skills found": ["未找到技能", "找不到技能"],
-  "Install skills from the market into .agents/skills or place SKILL.md under .claude/skills.": ["可从技能市场安装到 .agents/skills，或将 SKILL.md 放入 .claude/skills。", "可從技能市場安裝到 .agents/skills，或將 SKILL.md 放入 .claude/skills。"],
-  "Browse skills.sh to discover and install skills for your project or globally.": ["前往 skills.sh 发现并安装技能到当前项目或全局。", "前往 skills.sh 探索並安裝技能到目前專案或全域。"],
-  "Select a skill to inspect its instructions and files.": ["在左侧选择技能以查看说明与包含文件。", "在左側選擇技能以檢視說明與包含檔案。"],
-  "Explore skills from skills.sh": ["探索 skills.sh 技能", "探索 skills.sh 技能"],
-  "Click any skill on the left to preview its SKILL.md instructions, included files, and install to the current project or globally.": ["点击左侧任意技能即可预览 SKILL.md 说明与文件，并一键安装到当前项目或全局。", "點擊左側任意技能即可預覽 SKILL.md 說明與檔案，並一鍵安裝到目前專案或全域。"],
-  "Try a broader keyword or browse the leaderboard.": ["尝试更换更宽泛的关键词，或返回浏览榜单。", "嘗試更換更寬泛的關鍵字，或返回瀏覽榜單。"],
-  "Open SKILL.md": ["打开 SKILL.md", "開啟 SKILL.md"],
-  "Open skills.sh": ["打开 skills.sh", "開啟 skills.sh"],
-  "Open on skills.sh": ["在 skills.sh 中查看", "在 skills.sh 中檢視"],
-  "Open a project to use this skill in composer": ["请先打开项目以在输入框中使用该技能", "請先開啟專案以在輸入框中使用此技能"],
-  "Select a project first": ["请先选择一个项目", "請先選擇一個專案"],
-  "No additional instructions in SKILL.md.": ["SKILL.md 中暂无其他说明内容。", "SKILL.md 中尚無其他說明內容。"],
-  "Triggers": ["触发词", "觸發詞"],
-  "Copy path": ["复制路径", "複製路徑"],
-  "Uninstall": ["卸载", "移除"],
-  "Remove this skill?": ["确认移除该技能？", "確認移除此技能？"],
-  "Confirm": ["确认", "確認"],
-  "Removing…": ["正在移除…", "正在移除…"],
-  "Could not load local skills": ["无法加载本地技能", "無法載入本機技能"],
-  "Could not preview skill": ["无法预览该技能", "無法預覽此技能"],
-  "Could not install skill": ["无法安装该技能", "無法安裝此技能"],
-  "Could not read SKILL.md": ["无法读取 SKILL.md", "無法讀取 SKILL.md"],
-  "Could not remove skill": ["无法移除该技能", "無法移除此技能"],
-  "installs": ["次安装", "次安裝"],
-  "{name} skill file(s) had parse warnings": ["有 {name} 个技能文件解析出现警告", "有 {name} 個技能檔案解析出現警告"],
-  "Hot on skills.sh": ["skills.sh 热门技能", "skills.sh 熱門技能"],
-  "Back to Hot": ["返回热榜", "返回熱榜"],
-  "Search results": ["搜索结果", "搜尋結果"],
-  "Retry": ["重试", "重試"],
-  "Browse skills available to this project": ["浏览当前项目可用的技能", "瀏覽目前專案可用的技能"],
-  "Search skills.sh": ["搜索 skills.sh", "搜尋 skills.sh"],
-  "Search": ["搜索", "搜尋"],
-  "Preview": ["预览", "預覽"],
-  "Refresh Skills": ["刷新技能", "重新整理技能"],
-  "Rescan project skills": ["重新扫描项目技能", "重新掃描專案技能"],
-  "Use in composer": ["在输入框中使用", "在輸入框中使用"],
-  "Install to current project": ["安装到当前项目", "安裝到目前專案"],
-  "Could not load skills.sh": ["无法加载 skills.sh", "無法載入 skills.sh"],
-  "No matching skills": ["未找到匹配的技能", "找不到相符的技能"],
-  "Mac permissions": ["Mac 权限", "Mac 權限"],
-  "Accessibility": ["辅助功能", "輔助使用"],
-  "Screen & System Audio Recording": ["录屏与系统录音", "螢幕與系統音訊錄製"],
-  "Allow Ufoo to control Mac apps.": ["允许 Ufoo 操作 Mac 上的应用。", "允許 Ufoo 操作 Mac 上的 App。"],
-  "Allow Ufoo to capture the screen.": ["允许 Ufoo 截取屏幕画面。", "允許 Ufoo 擷取螢幕畫面。"],
-  "Granted": ["已授权", "已授權"],
-  "Available to Ufoo": ["Ufoo 可使用", "Ufoo 可使用"],
-  "Unavailable to this Ufoo process": ["当前 Ufoo 进程不可用", "目前的 Ufoo 程序無法使用"],
-  "Status unavailable": ["无法读取状态", "無法讀取狀態"],
-  "Checking\u2026": ["正在检查…", "正在檢查…"],
-  "Open System Settings": ["打开系统设置", "打開系統設定"],
-  "Could not open System Settings.": ["无法打开系统设置。", "無法打開系統設定。"],
-  "(optional)": ["（可选）", "（可選）"],
-  "(self-hosted LAN relay)": ["（自托管局域网中继）", "（自托管局域網中繼）"],
-  ") so crashes and restarts heal automatically.": ["），以便异常退出后自动恢复。", "），以便異常退出後自動恢復。"],
-  ") will only be removed if it has no uncommitted changes.": [") 仅在没有未提交更改时移除。", ") 僅在沒有未提交更改時移除。"],
-  "+ New": ["+ 新建", "+ 新建"],
-  "ACP Extensions (": ["ACP 扩展 (", "ACP 擴展 ("],
-  "API Key (stored locally, never returned in snapshots)": ["API 密钥（仅保存在本地，快照中不包含密钥）", "API 密鑰（僅儲存在本地，快照中不包含密鑰）"],
-  "Action": ["操作", "操作"],
-  "Add ACP agent": ["添加 ACP 代理", "新增 ACP 代理"],
-  "Add Project Folder": ["添加项目文件夹", "新增專案資料夾"],
-  "Agent Bus": ["代理总线", "代理匯流排"],
-  "Agent Group": ["代理组", "代理組"],
-  "Agent Group Canvas": ["代理组画布", "代理組畫布"],
-  "Agent Group canvas ready": ["代理组画布已就绪", "代理組畫布已就緒"],
-  "Agent Groups": ["代理组", "代理組"],
-  "Agents & Workflows": ["代理与工作流", "代理與工作流"],
-  "All": ["全部", "全部"],
-  "All agents and groups share the live project repository directly without framework-level worktree isolation or agent binding. Models may freely create, inspect, and collaborate across any linked git worktrees of this repository on demand.": ["所有代理和代理组直接共享项目仓库。模型可按需创建、检查和使用此仓库关联的 Git 工作树。", "所有代理和代理組直接共享專案倉庫。模型可按需創建、檢查和使用此倉庫關聯的 Git 工作樹。"],
-  "All caught up": ["已全部处理", "已全部處理"],
-  "All settings up to date": ["设置已保存", "設定已儲存"],
-  "Allow": ["允许", "允許"],
-  "Allow file edits; prompt on risky commands.": ["允许编辑文件，执行高风险命令前需确认。", "允許編輯檔案，執行高風險命令前需確認。"],
-  "Allow insecure": ["允许不加密的", "允許不加密的"],
-  "Answer Interaction": ["回应交互请求", "回應交互請求"],
-  "Appearance, language, window layout, and keyboard shortcuts.": ["外观、语言、窗口布局和键盘快捷键。", "外觀、語言、視窗佈局和鍵盤快捷鍵。"],
-  "Applied to Claude SDK, Codex SDK, ACP agents, and native workers. Toggle per-session anytime from the header.": ["适用于 Claude SDK、Codex SDK、ACP 和内置代理。可在会话顶部单独调整。", "適用於 Claude SDK、Codex SDK、ACP 和內置代理。可在會話頂部單獨調整。"],
-  "Apply & Connect": ["应用并连接", "應用並連接"],
-  "Apply a prompt profile to an existing active worker": ["向现有代理应用提示词配置", "向現有代理應用提示詞設定"],
-  "Apply a role profile to a running agent": ["向运行中的代理应用角色配置", "向運行中的代理應用角色設定"],
-  "Applying…": ["正在应用…", "正在應用…"],
-  "Approval Inbox": ["待审批", "待審批"],
-  "Approve": ["批准", "批准"],
-  "Archive": ["归档", "歸檔"],
-  "Archived": ["已归档", "已歸檔"],
-  "Archived (": ["已归档 (", "已歸檔 ("],
-  "Ask UFOO to route across projects, or type / for commands…": ["让 UFOO 跨项目调度，或输入 / 查看命令…", "讓 UFOO 跨專案調度，或輸入 / 查看命令…"],
-  "Ask approval before edits & shell commands.": ["编辑文件和执行命令前需批准。", "編輯檔案和執行命令前需批准。"],
-  "Ask ufoo, type / for commands, or @ to mention an agent…": ["询问 ufoo，输入 / 查看命令，或输入 @ 提及代理…", "詢問 ufoo，輸入 / 查看命令，或輸入 @ 提及代理…"],
-  "Assign Role": ["分配角色", "分配角色"],
-  "Assign Role to Agent": ["为代理分配角色", "為代理分配角色"],
-  "Attach images or files": ["添加图片或文件", "新增圖片或檔案"],
-  "Attach images or files (or drag & drop / paste)": ["添加图片或文件（支持拖放和粘贴）", "新增圖片或檔案（支持拖放和粘貼）"],
-  "Attaching": ["正在添加附件", "正在新增附件"],
-  "Attaching…": ["正在添加附件…", "正在新增附件…"],
-  "Authentication status, built-in SDKs, and ACP agent extensions.": ["认证状态、内置 SDK 和 ACP 代理扩展。", "認證狀態、內置 SDK 和 ACP 代理擴展。"],
-  "Auto": ["自动", "自動"],
-  "Auto arrange workflow": ["自动排列工作流", "自動排列工作流"],
-  "Auto-Edit": ["自动编辑", "自動編輯"],
-  "Auto-fill commit message": ["自动填写提交说明", "自動填寫提交說明"],
-  "Automate your logged-in Chrome tabs via": ["使用以下命令自动操作已登录的 Chrome 标签页", "使用以下命令自動操作已登入的 Chrome 分頁"],
-  "Available anytime in Settings": ["随时可在设置中打开", "隨時可在設定中打開"],
-  "Back": ["返回", "返回"],
-  "Back (⌘[)": ["后退（⌘[）", "後退（⌘[）"],
-  "Back to document": ["返回文档", "返回文檔"],
-  "Background Tasks": ["后台任务", "後台任務"],
-  "System permissions, CLI tools, the background daemon, and the ACP server.": ["系统权限、命令行工具、后台守护进程与 ACP 服务。", "系統權限、命令列工具、背景常駐程式與 ACP 服務。"],
-  "Balanced reasoning speed and depth": ["平衡推理速度与深度", "平衡推理速度與深度"],
-  "Bearer token if required": ["Bearer 令牌（如需要）", "Bearer 令牌（如需要）"],
-  "Branch isolation policy and command confirmation tier.": ["分支隔离策略和命令确认级别。", "分支隔離策略和命令確認級別。"],
-  "Bring an external agent terminal window forward": ["将外部代理的终端窗口置于前台", "將外部代理的終端視窗置於前台"],
-  "Browse Built-in Skills": ["浏览内置技能", "瀏覽內置技能"],
-  "Browse Projects": ["浏览项目", "瀏覽專案"],
-  "Browse or install built-in ufoo skills and workflows": ["浏览或安装 ufoo 内置技能和工作流", "瀏覽或安裝 ufoo 內置技能和工作流"],
-  "Browse workspace commands (/)": ["浏览工作区命令（/）", "瀏覽工作區命令（/）"],
-  "Bus Status": ["总线状态", "匯流排狀態"],
-  "System Integration": ["系统集成", "系統整合"],
-  "CLI & Tools": ["CLI 与工具", "CLI 與工具"],
-  "CLI Handoff & MCP Cooperation": ["CLI 移交与 MCP 协作", "CLI 移交與 MCP 協作"],
-  "CLI Integration (": ["CLI 集成 (", "CLI 集成 ("],
-  "CLI Shims (`ufoo` & `ucode`)": ["CLI 启动器（ufoo 和 ucode）", "CLI 啓動器（ufoo 和 ucode）"],
-  "Cancel": ["取消", "取消"],
-  "Cancel Task": ["取消任务", "取消任務"],
-  "Cancel a scheduled task by ID or stop all": ["按 ID 取消任务或停止全部任务", "按 ID 取消任務或停止全部任務"],
-  "Change an agent's display nickname": ["更改代理的显示昵称", "更改代理的顯示暱稱"],
-  "Change between Main, Side, and Multi workflow views": ["切换主视图、并排视图和多代理视图", "切換主視圖、並排視圖和多代理視圖"],
-  "Change decision status": ["更改决策状态", "更改決策狀態"],
-  "Changes": ["更改", "更改"],
-  "Check local event bus delivery and queue health": ["检查本地事件总线的投递和队列状态", "檢查本地事件匯流排的投遞和隊列狀態"],
-  "Check whether the background daemon is healthy": ["检查后台守护进程是否正常", "檢查後台守護進程是否正常"],
-  "Checking daemon…": ["正在检查守护进程…", "正在檢查守護進程…"],
-  "Choose Repository Folder…": ["选择仓库文件夹…", "選擇倉庫資料夾…"],
-  "Choose a different folder": ["选择其他文件夹", "選擇其他資料夾"],
-  "Choose a local Git repository folder or select an existing workspace below.": ["选择本地 Git 仓库文件夹，或从下方选择已有工作区。", "選擇本地 Git 倉庫資料夾，或從下方選擇已有工作區。"],
-  "Choose a model for the active provider": ["选择当前服务提供方的模型", "選擇目前服務提供者的模型"],
-  "Choose a specialized role profile to start": ["选择要启动的角色配置", "選擇要啓動的角色設定"],
-  "Choose how ufoo and worker agents share the center stage when a project root is selected.": ["选择项目时，设置 ufoo 和工作代理在主区域的排列方式。", "選擇專案時，設定 ufoo 和工作代理在主區域的排列方式。"],
-  "Cleanly restart the local GlobalDaemon": ["正常重启本地全局守护进程", "正常重啓本地全局守護進程"],
-  "Clear": ["清空", "清空"],
-  "Clear All Decisions": ["清除所有决策", "清除所有決策"],
-  "Clear Closed / Archived": ["清除已关闭或已归档的决策", "清除已關閉或已歸檔的決策"],
-  "Clear Conversation": ["清空对话", "清空對話"],
-  "Clear custom agent model or provider override": ["清除自定义模型和服务提供方设置", "清除自定義模型和服務提供者設定"],
-  "Clear custom ucode provider overrides": ["清除自定义 ucode 服务设置", "清除自定義 ucode 服務設定"],
-  "Clear messages from the current chat view": ["清空当前聊天视图的消息", "清空目前聊天視圖的消息"],
-  "Click to edit": ["点击编辑", "點擊編輯"],
-  "Click to pick a different folder": ["点击选择其他文件夹", "點擊選擇其他資料夾"],
-  "Close": ["关闭", "關閉"],
-  "Close Menu": ["关闭菜单", "關閉菜單"],
-  "Close approval inbox": ["关闭审批箱", "關閉審批箱"],
-  "Close settings": ["关闭设置", "關閉設定"],
-  "Close setup": ["关闭设置向导", "關閉設定嚮導"],
-  "Collapse": ["折叠", "折疊"],
-  "Collapse project": ["折叠项目", "折疊專案"],
-  "Command Palette": ["命令面板", "命令面板"],
-  "Commands": ["命令", "命令"],
-  "Commit": ["提交", "提交"],
-  "Commit message (⌘⏎)…": ["提交说明（⌘⏎）…", "提交說明（⌘⏎）…"],
-  "Completed": ["已完成", "已完成"],
-  "Configure a custom base URL and API key": ["配置自定义基础 URL 和 API 密钥", "設定自定義基礎 URL 和 API 密鑰"],
-  "Configure custom API URL and key": ["配置自定义 API 地址和密钥", "設定自定義 API 地址和密鑰"],
-  "Confirm decision deletion": ["确认删除决策", "確認刪除決策"],
-  "Connect Zed, JetBrains, Neovim, or any ACP host to ufoo:": ["将 Zed、JetBrains、Neovim 或其他 ACP 客户端连接到 ufoo：", "將 Zed、JetBrains、Neovim 或其他 ACP 客戶端連接到 ufoo："],
-  "Connect to Ufoo to load models.": ["连接到 Ufoo 以加载模型。", "連接到 Ufoo 以載入模型。"],
-  "Connected": ["已连接", "已連接"],
-  "Connecting…": ["正在连接…", "正在連接…"],
-  "Context": ["上下文", "上下文"],
-  "Context & Decisions": ["上下文与决策", "上下文與決策"],
-  "Context Health Check": ["检查上下文", "檢查上下文"],
-  "Context Overview": ["上下文概览", "上下文概覽"],
-  "Continue": ["继续", "繼續"],
-  "Continue thread on…": ["用其他引擎继续对话…", "用其他引擎繼續對話…"],
-  "Controls thinking budget for supported reasoning models.": ["调整支持推理的模型的思考预算。", "調整支持推理的模型的思考預算。"],
-  "Conversation": ["对话", "對話"],
-  "Copied": ["已复制", "已複製"],
-  "Copy": ["复制", "複製"],
-  "Copy Link": ["复制链接", "複製鏈接"],
-  "Copy URL": ["复制地址", "複製地址"],
-  "Copy cmd": ["复制命令", "複製命令"],
-  "Copy host key fingerprint": ["复制主机密钥指纹", "複製主機密鑰指紋"],
-  "Copy install": ["复制安装命令", "複製安裝命令"],
-  "Copy last reply": ["复制最后一条回复", "複製最後一條回復"],
-  "Create .ufoo project configuration in this repository": ["在当前仓库中创建 .ufoo 项目配置", "在目前倉庫中創建 .ufoo 專案設定"],
-  "Create PR": ["创建 PR", "創建 PR"],
-  "Create Scheduled Task": ["创建定时任务", "創建定時任務"],
-  "Create, list, or stop recurring background schedules": ["创建、列出或停止周期性后台任务", "創建、列出或停止週期性後台任務"],
-  "Current Project": ["当前项目", "目前專案"],
-  "Custom ACP Agents": ["自定义 ACP 代理", "自定義 ACP 代理"],
-  "Custom API Endpoint": ["自定义 API 端点", "自定義 API 端點"],
-  "Custom Base URL": ["自定义基础 URL", "自定義基礎 URL"],
-  "Custom OpenAI Endpoint": ["自定义 OpenAI 端点", "自定義 OpenAI 端點"],
-  "Custom OpenAI-Compatible Gateway": ["自定义 OpenAI 兼容网关", "自定義 OpenAI 兼容閘道"],
-  "Custom model ID": ["自定义模型 ID", "自定義模型 ID"],
-  "Custom model ID…": ["自定义模型 ID…", "自定義模型 ID…"],
-  "Custom relay": ["自定义中继", "自定義中繼"],
-  "Cycle Layout": ["切换布局", "切換佈局"],
-  "Daemon Service": ["守护进程服务", "守護進程服務"],
-  "Daemon Status": ["守护进程状态", "守護進程狀態"],
-  "Dark": ["深色", "深色"],
-  "Decision rationale & implications…": ["决策理由与影响…", "決策理由與影響…"],
-  "Decision title…": ["决策标题…", "決策標題…"],
-  "Decisions (": ["决策 (", "決策 ("],
-  "Decline": ["拒绝", "拒絕"],
-  "Deep multi-step reasoning for hard problems": ["对复杂问题进行多步推理", "對複雜問題進行多步推理"],
-  "Default": ["默认", "預設"],
-  "Default Permission Policy": ["默认权限策略", "預設權限策略"],
-  "Delete": ["删除", "刪除"],
-  "Delete decision": ["删除决策", "刪除決策"],
-  "Delete project": ["删除项目", "刪除專案"],
-  "Delete session": ["删除会话", "刪除會話"],
-  "Delete “": ["删除“", "刪除“"],
-  "Deleting…": ["正在删除…", "正在刪除…"],
-  "Deliver a direct message to another agent over the bus": ["通过总线向其他代理发送私信", "通過匯流排向其他代理髮送私信"],
-  "Desktop App Handoff": ["移交至桌面应用", "移交至桌面應用"],
-  "Detected ACP Extensions": ["已检测到的 ACP 扩展", "已檢測到的 ACP 擴展"],
-  "Device": ["设备", "設備"],
-  "Device Label": ["设备名称", "設備名稱"],
-  "Direct Pair Link": ["直接配对链接", "直接配對鏈接"],
-  "Direct response without extended reasoning": ["直接回复，不额外推理", "直接回復，不額外推理"],
-  "Disable": ["禁用", "禁用"],
-  "Disable LaunchAgent": ["禁用 LaunchAgent", "禁用 LaunchAgent"],
-  "Disabled": ["已禁用", "已禁用"],
-  "Discard changes": ["放弃更改", "放棄更改"],
-  "Disconnect / Unpair": ["断开连接并解除配对", "斷開連接並解除配對"],
-  "Disconnect link": ["断开连接", "斷開連接"],
-  "Disconnected": ["已断开连接", "已斷開連接"],
-  "Dismiss": ["忽略", "忽略"],
-  "Dismiss all": ["全部忽略", "全部忽略"],
-  "Dismiss all (": ["全部忽略（", "全部忽略（"],
-  "Display all tools exposed via the ufoo MCP bridge": ["显示 ufoo MCP 桥接提供的所有工具", "顯示 ufoo MCP 橋接提供的所有工具"],
-  "Display current provider, model, and runtime config": ["显示当前服务提供方、模型和运行配置", "顯示目前服務提供者、模型和運行設定"],
-  "Display the active conversation ID": ["显示当前对话 ID", "顯示目前對話 ID"],
-  "Display the active provider and model": ["显示当前服务提供方和模型", "顯示目前服務提供者和模型"],
-  "Display ucode provider, model, and endpoint": ["显示 ucode 服务提供方、模型和端点", "顯示 ucode 服務提供者、模型和端點"],
-  "Dissolve temporary group and remove all links": ["解散临时组并移除所有连接", "解散臨時組並移除所有連接"],
-  "Drag from a node’s right port to connect agents into a temp group": ["从节点右侧端口拖动连线，将代理加入临时组", "從節點右側端口拖動連線，將代理加入臨時組"],
-  "Drag to resize · Double-click to reset size": ["拖动调整大小，双击重置", "拖動調整大小，雙擊重置"],
-  "Drag to resize · Double-click to reset width": ["拖动调整大小，双击重置宽度", "拖動調整大小，雙擊重置寬度"],
-  "Drop images or files to attach": ["拖入图片或文件以添加附件", "拖入圖片或檔案以新增附件"],
-  "Durable workspace fact…": ["长期有效的工作区信息…", "長期有效的工作區資訊…"],
-  "Enable": ["启用", "啓用"],
-  "Enable LaunchAgent": ["启用 LaunchAgent", "啓用 LaunchAgent"],
-  "Enable Remote Access": ["启用远程访问", "啓用遠程訪問"],
-  "Enabled": ["已启用", "已啓用"],
-  "End-to-end encrypted control for your desktop agents": ["通过端到端加密连接控制桌面代理", "通過端到端加密連接控制桌面代理"],
-  "End-to-end encrypted session active": ["端到端加密会话已连接", "端到端加密會話已連接"],
-  "Engines & ACP": ["引擎与 ACP", "引擎與 ACP"],
-  "Engines & Auth": ["引擎与认证", "引擎與認證"],
-  "Enter model ID…": ["输入模型 ID…", "輸入模型 ID…"],
-  "Error": ["错误", "錯誤"],
-  "Existing Workspaces (": ["已有工作区 (", "已有工作區 ("],
-  "Expand": ["展开", "展開"],
-  "Expand project": ["展开项目", "展開專案"],
-  "Expand to Single-Worker View": ["展开为单代理视图", "展開為單代理視圖"],
-  "Expired": ["已过期", "已過期"],
-  "Expose ufoo as an ACP Server": ["将 ufoo 用作 ACP 服务器", "將 ufoo 用作 ACP 伺服器"],
-  "External CLI MCP Cooperation (Codex)": ["外部 CLI 的 MCP 协作（Codex）", "外部 CLI 的 MCP 協作（Codex）"],
-  "Extra High": ["极高", "極高"],
-  "FP:": ["指纹：", "指紋："],
-  "Failed": ["失败", "失敗"],
-  "Failed to disable remote access": ["禁用远程访问失败", "禁用遠程訪問失敗"],
-  "Fastest response with light reasoning": ["少量推理，优先快速回复", "少量推理，優先快速回復"],
-  "Fetch available models from the configured endpoint": ["从当前端点获取模型列表", "從目前端點獲取模型列表"],
-  "File edits from ufoo or workers will appear here for review.": ["ufoo 或代理所做的文件更改会显示在这里。", "ufoo 或代理所做的檔案更改會顯示在這裡。"],
-  "Files": ["文件", "檔案"],
-  "Files Edited": ["已编辑文件", "已編輯檔案"],
-  "Fill": ["填入", "填入"],
-  "Fill ↵": ["填入 ↵", "填入 ↵"],
-  "Filter models…": ["筛选模型…", "篩選模型…"],
-  "Fit nodes to view": ["适应视图", "適應視圖"],
-  "Focus Agent Terminal": ["聚焦代理终端", "聚焦代理終端"],
-  "Focus solely on the main conversation": ["仅显示主对话", "僅顯示主對話"],
-  "Forward (⌘])": ["前进（⌘]）", "前進（⌘]）"],
-  "Full Access": ["完全访问", "完全訪問"],
-  "General": ["通用", "通用"],
-  "General & Layout": ["通用与布局", "通用與佈局"],
-  "Generate Pairing QR & Code": ["生成配对二维码和配对码", "生成配對二維碼和配對碼"],
-  "Generate QR": ["生成二维码", "生成二維碼"],
-  "Generate a short-lived one-time QR & pairing code for your phone or remote browser.": ["为手机或远程浏览器生成短时有效的一次性二维码和配对码。", "為手機或遠程瀏覽器生成短時有效的一次性二維碼和配對碼。"],
-  "Generating ECDH P-256 keys, exchanging cryptographic proof, and opening an encrypted tunnel.": ["正在生成 ECDH P-256 密钥、交换验证信息并建立加密连接。", "正在生成 ECDH P-256 密鑰、交換驗證資訊並建立加密連接。"],
-  "Generating…": ["正在生成…", "正在生成…"],
-  "Git & Safety": ["Git 与安全", "Git 與安全"],
-  "GlobalDaemon Supervisor": ["全局守护进程管理", "全局守護進程管理"],
-  "Go Back": ["后退", "後退"],
-  "Go Forward": ["前进", "前進"],
-  "Group Status": ["代理组状态", "代理組狀態"],
-  "Hand off current project to Ufoo Desktop": ["将当前项目移交至 Ufoo 桌面端", "將目前專案移交至 Ufoo 桌面端"],
-  "Hand off to another engine": ["移交给其他引擎", "移交給其他引擎"],
-  "Health Check": ["运行诊断", "運行診斷"],
-  "Hide Workspace Inspector": ["隐藏工作区检查器", "隱藏工作區檢查器"],
-  "Hide Workspace Inspector (⌘⌥B)": ["隐藏工作区检查器（⌘⌥B）", "隱藏工作區檢查器（⌘⌥B）"],
-  "High": ["高", "高"],
-  "Host Device ID": ["主机设备 ID", "主機設備 ID"],
-  "Host Fingerprint": ["主机指纹", "主機指紋"],
-  "Host unreachable — retrying automatically…": ["无法连接主机，正在自动重试…", "無法連接主機，正在自動重試…"],
-  "In progress": ["进行中", "進行中"],
-  "Initialize Workspace": ["初始化工作区", "初始化工作區"],
-  "Inspect Task": ["查看任务详情", "查看任務詳情"],
-  "Inspect active group members and runtime state": ["查看活跃成员与运行状态", "查看活躍成員與運行狀態"],
-  "Inspect active provider and model": ["查看当前服务提供方和模型", "查看目前服務提供者和模型"],
-  "Inspect global MCP bridge status and exposed tools": ["查看全局 MCP 桥接状态和可用工具", "查看全局 MCP 橋接狀態和可用工具"],
-  "Inspect or restart the local ufoo background daemon": ["查看或重启本地 ufoo 守护进程", "查看或重啓本地 ufoo 守護進程"],
-  "Inspect or update main agent and ucode configuration": ["查看或更新主代理和 ucode 的配置", "查看或更新主代理和 ucode 的設定"],
-  "Inspect, validate, or scaffold a group template": ["查看、验证或创建代理组模板", "查看、驗證或創建代理組模板"],
-  "Install Shims": ["安装启动器", "安裝啓動器"],
-  "Install Skills": ["安装技能", "安裝技能"],
-  "Install a specific skill or 'all'": ["安装指定技能，或使用 all 安装全部", "安裝指定技能，或使用 all 安裝全部"],
-  "Installed": ["已安装", "已安裝"],
-  "Jump to workspace, launch worker, switch layout…": ["跳转到工作区、启动代理或切换布局…", "跳轉到工作區、啓動代理或切換佈局…"],
-  "Keeps": ["通过 macOS LaunchAgent 管理", "通過 macOS LaunchAgent 管理"],
-  "Key Files": ["关键文件", "關鍵檔案"],
-  "Keyboard Shortcuts": ["键盘快捷键", "鍵盤快捷鍵"],
-  "Language": ["语言", "語言"],
-  "Launch 2+ workers and drag wires between ports to form a temporary group, or run `/group run`.": ["启动至少两个代理并拖动端口连线以创建临时组，也可运行 /group run。", "啓動至少兩個代理並拖動端口連線以創建臨時組，也可運行 /group run。"],
-  "Launch Solo Role": ["启动独立角色", "啓動獨立角色"],
-  "Launch Worker Agent": ["启动工作代理", "啓動工作代理"],
-  "Launch a native ucode coding agent": ["启动原生 ucode 编程代理", "啓動原生 ucode 編程代理"],
-  "Launch a single worker with a specialized role preset": ["以指定角色预设启动单个代理", "以指定角色預設啓動單個代理"],
-  "Launch an internal Antigravity (agy) worker agent": ["启动内部 Antigravity（agy）代理", "啓動內部 Antigravity（agy）代理"],
-  "Launch an internal Claude Code worker agent": ["启动内部 Claude Code 代理", "啓動內部 Claude Code 代理"],
-  "Launch an internal Codex worker agent": ["启动内部 Codex 代理", "啓動內部 Codex 代理"],
-  "Launch an internal worker (`ucode`, `codex`, or `claude`) to inspect and steer it alongside ufoo.": ["启动内部代理（ucode、Codex 或 Claude），即可在 ufoo 旁查看并与它对话。", "啓動內部代理（ucode、Codex 或 Claude），即可在 ufoo 旁查看並與它對話。"],
-  "Launch worker": ["启动代理", "啓動代理"],
-  "Layout": ["布局", "佈局"],
-  "Layout: Main": ["布局：主视图", "佈局：主視圖"],
-  "Layout: Multi": ["布局：多代理", "佈局：多代理"],
-  "Layout: Side": ["布局：并排", "佈局：並排"],
-  "Let native": ["允许本机", "允許本機"],
-  "Light": ["浅色", "淺色"],
-  "Lightweight .ufoo/ metadata is initialized automatically.": ["将自动初始化 .ufoo/ 项目元数据。", "將自動初始化 .ufoo/ 專案元數據。"],
-  "Link": ["将", "將"],
-  "List Connected Agents": ["列出已连接代理", "列出已連接代理"],
-  "List Decisions": ["列出决策", "列出決策"],
-  "List MCP Tools": ["列出 MCP 工具", "列出 MCP 工具"],
-  "List Projects": ["列出项目", "列出專案"],
-  "List Provider Models": ["列出可用模型", "列出可用模型"],
-  "List Role Profiles": ["列出角色配置", "列出角色設定"],
-  "List Scheduled Tasks": ["列出定时任务", "列出定時任務"],
-  "List Solo Roles": ["列出独立角色", "列出獨立角色"],
-  "List Tasks": ["列出任务", "列出任務"],
-  "List Templates": ["列出模板", "列出模板"],
-  "List available ufoo skills for discovery": ["列出可用的 ufoo 技能", "列出可用的 ufoo 技能"],
-  "List or switch between running projects": ["列出或切换运行中的项目", "列出或切換運行中的專案"],
-  "List running projects from registry": ["列出注册表中的运行项目", "列出注冊表中的運行專案"],
-  "List, inspect, or cancel durable runtime tasks": ["列出、查看或取消持久化任务", "列出、查看或取消持久化任務"],
-  "Loading available options…": ["正在加载选项…", "正在載入選項…"],
-  "Loading models…": ["正在加载模型…", "正在載入模型…"],
-  "Local Coding Engines": ["本地编程引擎", "本地編程引擎"],
-  "Local-first multi-agent workspace · SDK, ACP & MCP": ["本地优先的多代理工作区 · SDK、ACP 和 MCP", "本地優先的多代理工作區 · SDK、ACP 和 MCP"],
-  "Low": ["低", "低"],
-  "MCP Bridge": ["MCP 桥接", "MCP 橋接"],
-  "MCP Bridge Status": ["MCP 桥接状态", "MCP 橋接狀態"],
-  "MCP Setup Guide": ["MCP 配置指南", "MCP 設定指南"],
-  "Main": ["主视图", "主視圖"],
-  "Main Agent Config": ["主代理配置", "主代理設定"],
-  "Main Chat View": ["主聊天视图", "主聊天視圖"],
-  "Main Provider": ["主代理服务提供方", "主代理服務提供者"],
-  "Main chat alongside one active worker": ["并排显示主聊天和一个活跃代理", "並排顯示主聊天和一個活躍代理"],
-  "Manage Templates": ["管理模板", "管理模板"],
-  "Manage native ucode model, base URL, and key": ["管理原生 ucode 模型、基础 URL 和密钥", "管理原生 ucode 模型、基礎 URL 和密鑰"],
-  "Manage ufoo provider, model, and thinking level": ["管理 ufoo 的服务提供方、模型和思考强度", "管理 ufoo 的服務提供者、模型和思考強度"],
-  "Managed worktree (": ["托管工作树 (", "托管工作樹 ("],
-  "Maximum reasoning depth for complex engineering": ["以最大推理深度处理复杂工程问题", "以最大推理深度處理複雜工程問題"],
-  "Medium": ["中", "中"],
-  "Memory (": ["记忆 (", "記憶 ("],
-  "Memory title…": ["记忆标题…", "記憶標題…"],
-  "Mention ↵": ["提及 ↵", "提及 ↵"],
-  "Merge": ["合并", "合併"],
-  "Message {name} directly, or drop images & files…": ["给 {name} 发消息，或拖入图片和文件…", "給 {name} 發消息，或拖入圖片和檔案…"],
-  "Message {name} directly, or type / for commands…": ["给 {name} 发消息，或输入 / 查看命令…", "給 {name} 發消息，或輸入 / 查看命令…"],
-  "Minimal": ["极低", "極低"],
-  "Missing": ["未安装", "未安裝"],
-  "Model": ["模型", "模型"],
-  "Model & Effort": ["模型与思考强度", "模型與思考強度"],
-  "Model ID": ["模型 ID", "模型 ID"],
-  "Models": ["模型", "模型"],
-  "Models & Provider": ["模型与服务提供方", "模型與服務提供者"],
-  "More decision actions": ["更多决策操作", "更多決策操作"],
-  "Multi": ["多代理", "多代理"],
-  "My iPhone": ["我的 iPhone", "我的 iPhone"],
-  "Navigate": ["导航", "導航"],
-  "Needs Login": ["需要登录", "需要登入"],
-  "Negotiating P2P & verifying E2EE keys…": ["正在协商点对点连接并校验加密密钥…", "正在協商點對點連接並校驗加密密鑰…"],
-  "New Conversation": ["新建对话", "新建對話"],
-  "New Session": ["新会话", "新會話"],
-  "New {name} worker": ["启动 {name} 代理", "啓動 {name} 代理"],
-  "No active workers": ["暂无活跃代理", "暫無活躍代理"],
-  "No durable entries in `.ufoo/memory/`": [".ufoo/memory/ 中暂无持久记录", ".ufoo/memory/ 中暫無持久記錄"],
-  "No matching commands": ["没有匹配的命令", "沒有匹配的命令"],
-  "No matching files": ["没有匹配的文件", "沒有匹配的檔案"],
-  "No models available. You can enter a model ID manually.": ["暂无可用模型，可手动输入模型 ID。", "暫無可用模型，可手動輸入模型 ID。"],
-  "No models matching “": ["没有匹配的模型：“", "沒有匹配的模型：“"],
-  "No paired devices yet. Generate a QR code above to connect your phone or browser.": ["暂无已配对设备。请在上方生成二维码以连接手机或浏览器。", "暫無已配對設備。請在上方生成二維碼以連接手機或瀏覽器。"],
-  "No preset models reported": ["没有预设模型", "沒有預設模型"],
-  "No project selected": ["未选择项目", "未選擇專案"],
-  "No projects registered yet": ["尚未添加项目", "尚未新增專案"],
-  "No signed-in primary engine detected yet. Sign in above and re-scan, or configure a Custom Gateway in Settings later.": ["尚未检测到已登录的主引擎。请在上方登录并重新扫描，或稍后在设置中配置自定义网关。", "尚未檢測到已登入的主引擎。請在上方登入並重新掃描，或稍後在設定中設定自定義閘道。"],
-  "No tool approvals or agent confirmation prompts are waiting for you right now.": ["当前没有待审批的工具调用或待确认的问题。", "目前沒有待審批的工具調用或待確認的問題。"],
-  "None": ["无", "無"],
-  "Not installed": ["未安装", "未安裝"],
-  "Offline": ["离线", "離線"],
-  "One-Time Pairing Code": ["一次性配对码", "一次性配對碼"],
-  "One-time 8-char code": ["一次性 8 位配对码", "一次性 8 位配對碼"],
-  "Online ·": ["在线 ·", "在線 ·"],
-  "Open": ["打开", "打開"],
-  "Open Approval Inbox": ["打开审批箱", "打開審批箱"],
-  "Open Folder…": ["打开文件夹…", "打開資料夾…"],
-  "Open Project Path": ["打开项目路径", "打開專案路徑"],
-  "Open Projects Menu": ["打开项目菜单", "打開專案菜單"],
-  "Open Settings": ["打开设置", "打開設定"],
-  "Open a Workspace": ["打开工作区", "打開工作區"],
-  "Open another project directory in global mode": ["在全局模式下打开另一个项目目录", "在全局模式下打開另一個專案目錄"],
-  "Open in Files Inspector": ["在文件面板中打开", "在檔案面板中打開"],
-  "Open in Single-Worker View": ["在单代理视图中打开", "在單代理視圖中打開"],
-  "Open the project menu to pick a workspace and review its Git changes, docs, and context.": ["打开项目菜单，选择工作区以查看 Git 更改、文件和上下文。", "打開專案菜單，選擇工作區以查看 Git 更改、檔案和上下文。"],
-  "Optional integrations for terminal handoff and external native CLI collaboration.": ["可选集成，用于终端移交及与外部 CLI 协作。", "可選集成，用於終端移交及與外部 CLI 協作。"],
-  "Optional note or instructions for {name}…": ["给 {name} 的备注或指令（可选）…", "給 {name} 的備注或指令（可選）…"],
-  "Optional note or instructions…": ["备注或指令（可选）…", "備注或指令（可選）…"],
-  "Or type a custom reply for {name}…": ["或输入给 {name} 的自定义回复…", "或輸入給 {name} 的自定義回復…"],
-  "Or type a custom reply…": ["或输入自定义回复…", "或輸入自定義回復…"],
-  "Other Projects Waiting for You": ["其他待处理的项目", "其他待處理的專案"],
-  "Pair & Connect": ["配对并连接", "配對並連接"],
-  "Pair New Device": ["配对新设备", "配對新設備"],
-  "Paired": ["已配对", "已配對"],
-  "Paired Devices": ["已配对设备", "已配對設備"],
-  "Paired Host": ["已配对的主机", "已配對的主機"],
-  "Pairing": ["正在配对", "正在配對"],
-  "Pairing Code": ["配对码", "配對碼"],
-  "Pairing with Host…": ["正在与主机配对…", "正在與主機配對…"],
-  "Participating agents": ["参与代理", "參與代理"],
-  "Paused": ["已暂停", "已暫停"],
-  "Pending": ["待处理", "待處理"],
-  "Permission": ["权限", "權限"],
-  "Permission: Auto-Edit": ["权限：自动编辑", "權限：自動編輯"],
-  "Permission: Full Access": ["权限：完全访问", "權限：完全訪問"],
-  "Permission: Supervised": ["权限：受监督", "權限：受監督"],
-  "Personal Remote Web URL": ["个人远程 Web 地址", "個人遠程 Web 地址"],
-  "Pick a workflow template to launch a coordinated group": ["选择工作流模板并启动代理组", "選擇工作流模板並啓動代理組"],
-  "Pin": ["置顶", "置頂"],
-  "Pinned": ["已置顶", "已置頂"],
-  "Preview Demo": ["预览演示", "預覽演示"],
-  "Primary Engines & Auth": ["主引擎与认证", "主引擎與認證"],
-  "Primary Orchestrator & SDK Workers": ["主控代理与 SDK 代理", "主控代理與 SDK 代理"],
-  "Project": ["项目", "專案"],
-  "Project Orchestrator (ufoo-agent)": ["项目主控（ufoo-agent）", "專案主控（ufoo-agent）"],
-  "Project archived": ["项目已归档", "專案已歸檔"],
-  "Project options": ["项目选项", "專案選項"],
-  "Project pinned": ["项目已置顶", "專案已置頂"],
-  "Project removed": ["项目已移除", "專案已移除"],
-  "Project unpinned": ["已取消项目置顶", "已取消專案置頂"],
-  "Projects": ["项目", "專案"],
-  "Protected by ECDH P-256 + HKDF-SHA256 + AES-256-GCM. Relay servers only forward opaque ciphertext and cannot inspect transcripts or approvals.": ["使用 ECDH P-256、HKDF-SHA256 和 AES-256-GCM 加密。中继服务器仅转发密文，无法读取对话或审批内容。", "使用 ECDH P-256、HKDF-SHA256 和 AES-256-GCM 加密。中繼伺服器僅轉發密文，無法讀取對話或審批內容。"],
-  "Provider default": ["服务提供方默认值", "服務提供者預設值"],
-  "Push": ["推送", "推送"],
-  "Push branch": ["推送分支", "推送分支"],
-  "Queue a follow-up for ufoo… (Enter to queue, ⌥⏎ to send now)": ["给 ufoo 追加消息…（Enter 排队，⌥⏎ 立即发送）", "給 ufoo 追加消息…（Enter 排隊，⌥⏎ 立即發送）"],
-  "Queue a follow-up for {name}… (Enter to queue, ⌥⏎ to send now)": ["给 {name} 追加消息…（Enter 排队，⌥⏎ 立即发送）", "給 {name} 追加消息…（Enter 排隊，⌥⏎ 立即發送）"],
-  "Queue follow-up": ["排队发送", "排隊發送"],
-  "Queue follow-up (Enter) · ⌥⏎ to send now": ["Enter 排队发送，⌥⏎ 立即发送", "Enter 排隊發送，⌥⏎ 立即發送"],
-  "Queued": ["排队中", "排隊中"],
-  "Quick reasoning for straightforward tasks": ["快速处理简单任务", "快速處理簡單任務"],
-  "Re-check": ["重新检测", "重新檢測"],
-  "Ready": ["就绪", "就緒"],
-  "Reasoning Effort": ["推理强度", "推理強度"],
-  "Reconnect": ["重新连接", "重新連接"],
-  "Reconnecting": ["正在重新连接", "正在重新連接"],
-  "Reconnecting to host…": ["正在重新连接主机…", "正在重新連接主機…"],
-  "Reconnecting…": ["正在重新连接…", "正在重新連接…"],
-  "Refresh": ["刷新", "重新整理"],
-  "Refresh daemon status": ["刷新守护进程状态", "重新整理守護進程狀態"],
-  "Refresh remote status": ["刷新远程连接状态", "重新整理遠程連接狀態"],
-  "Regenerate QR": ["重新生成二维码", "重新生成二維碼"],
-  "Relay": ["中继", "中繼"],
-  "Relay Auth Token": ["中继认证令牌", "中繼認證令牌"],
-  "Relay E2EE": ["中继端到端加密", "中繼端到端加密"],
-  "Relay Endpoint": ["中继端点", "中繼端點"],
-  "Relay URL": ["中继地址", "中繼地址"],
-  "Relay:": ["中继：", "中繼："],
-  "Reload Window": ["重新加载窗口", "重新載入視窗"],
-  "Remote Access": ["远程访问", "遠程訪問"],
-  "Remote Access & Mobile": ["远程访问与移动端", "遠程訪問與移動端"],
-  "Remote Access & Mobile Pairing": ["远程访问与移动设备配对", "遠程訪問與移動設備配對"],
-  "Remote access disabled": ["远程访问已禁用", "遠程訪問已禁用"],
-  "Remove": ["移除", "移除"],
-  "Remove attachment": ["移除附件", "移除附件"],
-  "Remove custom ACP agent": ["移除自定义 ACP 代理", "移除自定義 ACP 代理"],
-  "Remove this project from the sidebar and clear its saved sidebar preferences? Files and chat history stay on disk.": ["从侧栏移除此项目并清除侧栏偏好？项目文件和聊天记录将保留。", "從側邊欄移除此專案並清除側邊欄偏好？專案檔案和聊天記錄將保留。"],
-  "Rename": ["重命名", "重命名"],
-  "Rename Agent": ["重命名代理", "重命名代理"],
-  "Rename archived session": ["重命名已归档会话", "重命名已歸檔會話"],
-  "Rename session": ["重命名会话", "重命名會話"],
-  "Render the topology diagram for the active group": ["显示当前代理组的拓扑图", "顯示目前代理組的拓撲圖"],
-  "Reply to a pending runtime approval or question by ID": ["按 ID 回应待处理的审批或问题", "按 ID 回應待處理的審批或問題"],
-  "Reply to question…": ["回复问题…", "回復問題…"],
-  "Reply to {name}'s question…": ["回复 {name} 的问题…", "回復 {name} 的問題…"],
-  "Reply…": ["回复…", "回復…"],
-  "Reset Agent Config": ["重置代理配置", "重置代理設定"],
-  "Reset ucode Config": ["重置 ucode 配置", "重置 ucode 設定"],
-  "Reset zoom (100%)": ["重置缩放（100%）", "重置縮放（100%）"],
-  "Resize workspace inspector": ["调整工作区检查器大小", "調整工作區檢查器大小"],
-  "Resolved": ["已解决", "已解決"],
-  "Restart Daemon": ["重启守护进程", "重啓守護進程"],
-  "Restore a previous internal worker session or group": ["恢复之前的内部代理会话或代理组", "恢復之前的內部代理會話或代理組"],
-  "Resume": ["恢复", "恢復"],
-  "Resume Session": ["恢复会话", "恢復會話"],
-  "Retry Now": ["立即重试", "立即重試"],
-  "Return to Chat": ["返回聊天", "返回聊天"],
-  "Reuses your local Claude Code, Codex, and ACP credentials directly.": ["直接使用本机的 Claude Code、Codex 和 ACP 凭据。", "直接使用本機的 Claude Code、Codex 和 ACP 憑據。"],
-  "Revert": ["还原", "還原"],
-  "Review architectural decisions and shared context health": ["查看架构决策和共享上下文状态", "查看架構決策和共享上下文狀態"],
-  "Review open decisions and archive those that are resolved or obsolete.": ["检查待处理的决策，归档已解决或过时的条目。", "檢查待處理的決策，歸檔已解決或過時的條目。"],
-  "Revoke": ["撤销", "撤銷"],
-  "Revoking…": ["正在撤销…", "正在撤銷…"],
-  "Run Group Template": ["运行代理组模板", "運行代理組模板"],
-  "Run Setup & Auth Wizard": ["运行设置与认证向导", "運行設定與認證嚮導"],
-  "Run diagnostics on workspace setup and AI providers": ["检查工作区配置和 AI 服务", "檢查工作區設定和 AI 服務"],
-  "Run ↵": ["运行 ↵", "運行 ↵"],
-  "Run, inspect, or stop multi-agent workflow groups": ["启动、查看或停止多代理工作流", "啓動、查看或停止多代理工作流"],
-  "Save": ["保存", "儲存"],
-  "Save Changes": ["保存更改", "儲存更改"],
-  "Save Decision": ["保存决策", "儲存決策"],
-  "Save Memory": ["保存记忆", "儲存記憶"],
-  "Save the gateway settings to load its model list.": ["保存网关设置后即可加载模型列表。", "儲存閘道設定後即可載入模型列表。"],
-  "Saving…": ["正在保存…", "正在儲存…"],
-  "Scheduled": ["已计划", "已計劃"],
-  "Scheduled Tasks": ["定时任务", "定時任務"],
-  "Scroll agents left": ["向左查看代理", "向左查看代理"],
-  "Scroll agents right": ["向右查看代理", "向右查看代理"],
-  "Search & Commands": ["搜索与命令", "搜索與命令"],
-  "Search & Commands (⌘K)": ["搜索与命令（⌘K）", "搜索與命令（⌘K）"],
-  "Search files…": ["搜索文件…", "搜索檔案…"],
-  "Select Model": ["选择模型", "選擇模型"],
-  "Select a changed file above to review its diff.": ["选择上方已更改的文件以查看差异。", "選擇上方已更改的檔案以查看差異。"],
-  "Select a model": ["选择模型", "選擇模型"],
-  "Select an option above, or type a custom reply below": ["选择上方选项，或在下方输入回复", "選擇上方選項，或在下方輸入回復"],
-  "Select reasoning intensity level": ["选择推理强度级别", "選擇推理強度級別"],
-  "Send": ["发送", "發送"],
-  "Send Message to Agent": ["给代理发消息", "給代理髮消息"],
-  "Send bus message to @{name}…": ["通过总线给 @{name} 发消息…", "通過匯流排給 @{name} 發消息…"],
-  "Send messages, list, or rename connected agents": ["发送消息、列出或重命名已连接的代理", "發送消息、列出或重命名已連接的代理"],
-  "Send now": ["立即发送", "立即發送"],
-  "Session & View": ["会话与视图", "會話與視圖"],
-  "Session archived": ["会话已归档", "會話已歸檔"],
-  "Session deleted": ["会话已删除", "會話已刪除"],
-  "Session options": ["会话选项", "會話選項"],
-  "Session pinned": ["会话已置顶", "會話已置頂"],
-  "Session unpinned": ["已取消会话置顶", "已取消會話置頂"],
-  "Set Provider / Model": ["设置服务提供方和模型", "設定服務提供者和模型"],
-  "Set provider and model directly": ["直接设置服务提供方与模型", "直接設定服務提供者與模型"],
-  "Set ucode provider, model, URL, or API key": ["设置 ucode 服务提供方、模型、URL 或 API 密钥", "設定 ucode 服務提供者、模型、URL 或 API 密鑰"],
-  "Settings": ["设置", "設定"],
-  "Settings (⌘,)": ["设置（⌘,）", "設定（⌘,）"],
-  "Settings Overview": ["设置概览", "設定概覽"],
-  "Settings saved": ["设置已保存", "設定已儲存"],
-  "Settings → Remote Access": ["设置 → 远程访问", "設定 → 遠程訪問"],
-  "Setup Ufoo": ["设置 Ufoo", "設定 Ufoo"],
-  "Setup Wizard": ["设置向导", "設定嚮導"],
-  "Shared Workspace & Model-Managed Worktrees": ["共享工作区与模型管理的工作树", "共享工作區與模型管理的工作樹"],
-  "Shared across GUI and CLI daemon.": ["图形界面和 CLI 守护进程共用。", "圖形介面和 CLI 守護進程共用。"],
-  "Shared with CLI daemon": ["与 CLI 守护进程共享", "與 CLI 守護進程共享"],
-  "Show": ["显示", "顯示"],
-  "Show Current Provider": ["查看当前服务提供方", "查看目前服務提供者"],
-  "Show Main Agent Config": ["查看主代理配置", "查看主代理設定"],
-  "Show Session Info": ["查看会话信息", "查看會話資訊"],
-  "Show Sidebar": ["显示侧栏", "顯示側邊欄"],
-  "Show Sidebar (⌘B)": ["显示侧栏（⌘B）", "顯示側邊欄（⌘B）"],
-  "Show Workspace Inspector": ["显示工作区检查器", "顯示工作區檢查器"],
-  "Show Workspace Inspector (⌘⌥B)": ["显示工作区检查器（⌘⌥B）", "顯示工作區檢查器（⌘⌥B）"],
-  "Show active agents, tasks, and daemon health summary": ["查看活跃代理、任务和守护进程状态", "查看活躍代理、任務和守護進程狀態"],
-  "Show active and recent durable tasks": ["显示活跃及最近的持久化任务", "顯示活躍及最近的持久化任務"],
-  "Show active project path": ["显示当前项目路径", "顯示目前專案路徑"],
-  "Show all active internal and MCP agents": ["查看所有活跃的内部代理和 MCP 代理", "查看所有活躍的內部代理和 MCP 代理"],
-  "Show all active recurring cron jobs": ["显示所有活跃的 cron 任务", "顯示所有活躍的 cron 任務"],
-  "Show all available group workflow templates": ["查看可用的代理组工作流模板", "查看可用的代理組工作流模板"],
-  "Show all available solo role profiles": ["查看可用的独立角色配置", "查看可用的獨立角色設定"],
-  "Show available prompt profiles": ["查看可用的提示词配置", "查看可用的提示詞設定"],
-  "Show global MCP server connection state": ["显示全局 MCP 服务器连接状态", "顯示全局 MCP 伺服器連接狀態"],
-  "Show less": ["收起", "收起"],
-  "Show setup instructions for external AI clients": ["查看外部 AI 客户端的配置说明", "查看外部 AI 客戶端的設定說明"],
-  "Show shared decisions and durable memory status": ["查看共享决策和持久记忆的状态", "查看共享決策和持久記憶的狀態"],
-  "Show ucode Config": ["查看 ucode 配置", "查看 ucode 設定"],
-  "Show ufoo workspace protocol overview": ["查看 ufoo 工作区协议概览", "查看 ufoo 工作區協議概覽"],
-  "Shut down a currently running group": ["关闭运行中的代理组", "關閉運行中的代理組"],
-  "Side": ["并排", "並排"],
-  "Side pane ready for workers": ["侧栏已就绪", "側邊欄已就緒"],
-  "Side-by-Side View": ["并排视图", "並排視圖"],
-  "Sign in": ["登录", "登入"],
-  "Skills & Presets": ["技能与预设", "技能與預設"],
-  "Skip": ["跳过", "跳過"],
-  "Skipped": ["已跳过", "已跳過"],
-  "Solo Role Agent": ["独立角色代理", "獨立角色代理"],
-  "Stage": ["暂存", "暫存"],
-  "Staged": ["已暂存", "已暫存"],
-  "Standalone Coding Agent (ucode)": ["独立编程代理（ucode）", "獨立編程代理（ucode）"],
-  "Start Daemon": ["启动守护进程", "啓動守護進程"],
-  "Start a clean ufoo conversation with current settings": ["使用当前设置开始新的 ufoo 对话", "使用目前設定開始新的 ufoo 對話"],
-  "Start a fresh conversation or inspect session info": ["新建对话或查看会话信息", "新建對話或查看會話資訊"],
-  "Start a fresh main conversation (/session new)": ["开始新的主会话（/session new）", "開始新的主會話（/session new）"],
-  "Start a new recurring task with an optional title": ["启动新的周期性任务，可指定标题", "啓動新的週期性任務，可指定標題"],
-  "Start a new ucode, Codex, Claude, or Antigravity worker in this project": ["在此项目中启动 ucode、Codex、Claude 或 Antigravity", "在此專案中啓動 ucode、Codex、Claude 或 Antigravity"],
-  "Start the local daemon if stopped": ["启动已停止的本地守护进程", "啓動已停止的本地守護進程"],
-  "Stop Daemon": ["停止守护进程", "停止守護進程"],
-  "Stop Group": ["停止代理组", "停止代理組"],
-  "Stop Scheduled Task": ["停止定时任务", "停止定時任務"],
-  "Stop a running task by its run ID": ["按运行 ID 停止任务", "按運行 ID 停止任務"],
-  "Stop current turn": ["停止当前回复", "停止目前回復"],
-  "Stop the running local daemon": ["停止正在运行的本地守护进程", "停止正在運行的本地守護進程"],
-  "Stopped": ["已停止", "已停止"],
-  "Supervised": ["受监督", "受監督"],
-  "Switch & Review": ["切换并查看", "切換並查看"],
-  "Switch Layout": ["切换布局", "切換佈局"],
-  "Switch Project": ["切换项目", "切換專案"],
-  "Switch active model and thinking intensity for ufoo": ["切换 ufoo 当前使用的模型与思考强度", "切換 ufoo 目前使用的模型與思考強度"],
-  "Switch active project by index or path": ["按索引或路径切换当前项目", "按索引或路徑切換目前專案"],
-  "Switch conversation": ["切换对话", "切換對話"],
-  "Switch main agent to default Claude model": ["切换主代理到 Claude 默认模型", "切換主代理到 Claude 預設模型"],
-  "Switch main agent to default Codex model": ["切换主代理到 Codex 默认模型", "切換主代理到 Codex 預設模型"],
-  "Switch the AI provider powering the ufoo main agent": ["切换 ufoo 主代理使用的 AI 服务", "切換 ufoo 主代理使用的 AI 服務"],
-  "Synced": ["已同步", "已同步"],
-  "System": ["跟随系统", "跟隨系統"],
-  "Tags (comma-separated, e.g. runtime, auth)": ["标签（以英文逗号分隔，例如 runtime, auth）", "標籤（以英文逗號分隔，例如 runtime, auth）"],
-  "Target this worker in the composer": ["在输入框中选择此代理", "在輸入框中選擇此代理"],
-  "Theme": ["主题", "主題"],
-  "Thinking": ["思考中", "思考中"],
-  "Thinking Effort": ["思考强度", "思考強度"],
-  "Thinking…": ["思考中…", "思考中…"],
-  "This Conversation": ["当前对话", "目前對話"],
-  "This Device": ["本机", "本機"],
-  "This Mac": ["本机 Mac", "本機 Mac"],
-  "This stops the session if running and permanently removes its registration, pin, and local state. Use": ["这会停止正在运行的会话，并永久移除其注册记录、置顶和本地状态。选择", "這會停止正在運行的會話，並永久移除其注冊記錄、置頂和本地狀態。選擇"],
-  "Thought": ["思考", "思考"],
-  "Toggle Inspector": ["切换检查器", "切換檢查器"],
-  "Toggle Sidebar": ["切换侧栏", "切換側邊欄"],
-  "Toggle Sidebar (⌘B)": ["切换侧栏（⌘B）", "切換側邊欄（⌘B）"],
-  "Type custom instruction or reply…": ["输入指令或回复…", "輸入指令或回復…"],
-  "Type your reply below and press Enter": ["输入回复，然后按 Enter 发送", "輸入回復，然後按 Enter 發送"],
-  "UI Render Error": ["界面显示异常", "介面顯示異常"],
-  "Bridged": ["桥接", "橋接"],
-  "Fixed": ["固定", "固定"],
-  "Provider": ["服务提供方", "服務提供者"],
-  "Same as Ufoo": ["跟随 Ufoo", "跟隨 Ufoo"],
-  "Signed in": ["已登录", "已登入"],
-  "Ufoo Provider": ["Ufoo 服务提供方", "Ufoo 服務提供者"],
-  "Ufoo Remote": ["Ufoo 远程连接", "Ufoo 遠程連接"],
-  "Unattended execution without prompts.": ["自动执行，无需确认。", "自動執行，無需確認。"],
-  "Ungroup": ["解散组", "解散組"],
-  "Unmanaged": ["未托管", "未托管"],
-  "Unpair": ["解除配对", "解除配對"],
-  "Unpin": ["取消置顶", "取消置頂"],
-  "Unsaved changes": ["有未保存的更改", "有未儲存的更改"],
-  "Unstage": ["取消暂存", "取消暫存"],
-  "Update available": ["有可用更新", "有可用更新"],
-  "Update ucode Config": ["更新 ucode 配置", "更新 ucode 設定"],
-  "Use": ["使用", "使用"],
-  "Use Antigravity for the ufoo main agent": ["使用 Antigravity 作为 ufoo 主代理", "使用 Antigravity 作為 ufoo 主代理"],
-  "Use Claude Default": ["使用 Claude 默认模型", "使用 Claude 預設模型"],
-  "Use Claude for the ufoo main agent": ["使用 Claude 作为 ufoo 主代理", "使用 Claude 作為 ufoo 主代理"],
-  "Use Codex Default": ["使用 Codex 默认模型", "使用 Codex 預設模型"],
-  "Use Codex for the ufoo main agent": ["使用 Codex 作为 ufoo 主代理", "使用 Codex 作為 ufoo 主代理"],
-  "Use Kimi Code for the ufoo main agent": ["使用 Kimi Code 作为 ufoo 主代理", "使用 Kimi Code 作為 ufoo 主代理"],
-  "Use default": ["使用默认值", "使用預設值"],
-  "Verify shared context files and index integrity": ["验证共享上下文文件和索引的完整性", "驗證共享上下文檔案和索引的完整性"],
-  "View detailed state for a specific task run ID": ["按运行 ID 查看任务的详细状态", "按運行 ID 查看任務的詳細狀態"],
-  "View open and recorded architectural decisions": ["查看待处理及已记录的架构决策", "查看待處理及已記錄的架構決策"],
-  "Visual node canvas for coordinating multiple workers": ["通过节点画布协调多个代理", "通過節點畫布協調多個代理"],
-  "Web Client Base URL": ["Web 客户端基础 URL", "Web 客戶端基礎 URL"],
-  "Window Layout": ["窗口布局", "視窗佈局"],
-  "Worker": ["工作代理", "工作代理"],
-  "Worker Engines & ACP": ["代理引擎与 ACP", "代理引擎與 ACP"],
-  "Workflow Diagram": ["工作流图", "工作流圖"],
-  "Working tree clean": ["工作树干净", "工作樹幹淨"],
-  "Working…": ["处理中…", "處理中…"],
-  "Workspace": ["工作区", "工作區"],
-  "Workspace & Tools": ["工作区与工具", "工作區與工具"],
-  "Workspace Files": ["工作区文件", "工作區檔案"],
-  "Workspace Navigation": ["工作区导航", "工作區導航"],
-  "Workspace Status": ["工作区状态", "工作區狀態"],
-  "Worktree & Permissions": ["工作树与权限", "工作樹與權限"],
-  "Zero-Knowledge E2EE pairing for mobile PWA and remote web clients.": ["通过端到端加密配对移动端 PWA 或远程 Web 客户端。", "通過端到端加密配對移動端 PWA 或遠程 Web 客戶端。"],
-  "Zero-Knowledge End-to-End Encrypted": ["零知识端到端加密", "零知識端到端加密"],
-  "Zoom in": ["放大", "放大"],
-  "Zoom out": ["缩小", "縮小"],
-  "agent msg": ["条代理消息", "條代理消息"],
-  "agent msgs": ["条代理消息", "條代理消息"],
-  "agents": ["个代理", "個代理"],
-  "and": ["和", "和"],
-  "args": ["参数", "參數"],
-  "binary path or command": ["可执行文件路径或命令", "可執行檔案路徑或命令"],
-  "command": ["条命令", "條命令"],
-  "commands": ["条命令", "條命令"],
-  "detected)": ["个已检测到)", "個已檢測到)"],
-  "edit": ["处编辑", "處編輯"],
-  "edits": ["处编辑", "處編輯"],
-  "file": ["个文件", "個檔案"],
-  "files": ["个文件", "個檔案"],
-  "id (e.g. mybot)": ["标识符（例如 mybot）", "標識符（例如 mybot）"],
-  "in the Ufoo desktop app to scan a pairing QR code or copy a one-time code.": ["，在 Ufoo 桌面端扫描配对二维码或复制一次性配对码。", "，在 Ufoo 桌面端掃描配對二維碼或複製一次性配對碼。"],
-  "instead if you want to keep history and restore it later.": ["可以保留历史并在以后恢复。", "可以保留歷史並在以後恢復。"],
-  "into": ["链接到", "鏈接到"],
-  "just now": ["刚刚", "剛剛"],
-  "launchd active": ["launchd 已启用", "launchd 已啓用"],
-  "more": ["更多", "更多"],
-  "or": ["或", "或"],
-  "read": ["次读取", "次讀取"],
-  "reads": ["次读取", "次讀取"],
-  "share Decisions, Memory, and Event Bus directly over MCP.": ["通过 MCP 共享决策、记忆和事件总线。", "通過 MCP 共享決策、記憶和事件匯流排。"],
-  "step": ["步", "步"],
-  "steps": ["步", "步"],
-  "supervised via macOS LaunchAgent (": ["（服务名称：", "（服務名稱："],
-  "to": ["至", "至"],
-  "to the bundled Node runtime.": ["到内置 Node 运行时。", "到內置 Node 運行時。"],
-  "tool": ["次工具调用", "次工具調用"],
-  "tools": ["次工具调用", "次工具調用"],
-  "ucode Provider Config": ["ucode 服务配置", "ucode 服務設定"],
-  "ufoo Browser (Optional)": ["ufoo 浏览器（可选）", "ufoo 瀏覽器（可選）"],
-  "ufoo Protocol": ["ufoo 协议", "ufoo 協議"],
-  "ufoo waiting for confirmation": ["ufoo 正在等待确认", "ufoo 正在等待確認"],
-  "using the bundled Node runtime.": ["，使用内置 Node 运行时。", "，使用內置 Node 運行時。"],
-  "· Ready": ["· 就绪", "· 就緒"],
-  "· Seen": ["· 上次在线", "· 上次在線"],
-  "· bus delivery": ["· 总线投递", "· 匯流排投遞"],
-  "•••••••• (configured)": ["••••••••（已配置）", "••••••••（已設定）"]
+  "Budget trims / overflow retries": [
+    "预算收缩 / 溢出重试",
+    "預算縮減 / 溢位重試"
+  ],
+  "Inputs with clipped tool results": [
+    "工具结果被截断的输入",
+    "工具結果被截斷的輸入"
+  ],
+  "Metadata only": [
+    "仅轮次信息",
+    "僅回合資訊"
+  ],
+  "Last activity": [
+    "最近活动",
+    "最近活動"
+  ],
+  "Reads during system wakes": [
+    "唤醒期间的回读",
+    "喚醒期間的回讀"
+  ],
+  "Unknown": [
+    "未知",
+    "未知"
+  ],
+  "Interrupted": [
+    "中断",
+    "中斷"
+  ],
+  "User request": [
+    "用户请求",
+    "使用者請求"
+  ],
+  "Message": [
+    "消息",
+    "訊息"
+  ],
+  "Accepted": [
+    "已验收",
+    "已驗收"
+  ],
+  "Assigned": [
+    "已分派",
+    "已分派"
+  ],
+  "Rejected": [
+    "已退回",
+    "已退回"
+  ],
+  "Withdrawn": [
+    "已撤回",
+    "已撤回"
+  ],
+  "Delivery uncertain": [
+    "送达待核实",
+    "送達待核實"
+  ],
+  "No acceptance record": [
+    "无验收记录",
+    "無驗收紀錄"
+  ],
+  "Artifact": [
+    "产物",
+    "產物"
+  ],
+  "Transcript page": [
+    "历史页",
+    "歷史頁"
+  ],
+  "Outside window": [
+    "窗口外",
+    "視窗外"
+  ],
+  "In window": [
+    "窗口内",
+    "視窗內"
+  ],
+  "Index fallback": [
+    "仅索引摘要",
+    "僅索引摘要"
+  ],
+  "Partial record": [
+    "部分记录",
+    "部分紀錄"
+  ],
+  "Transcript": [
+    "会话记录",
+    "對話紀錄"
+  ],
+  "Runtime log": [
+    "运行日志",
+    "執行日誌"
+  ],
+  "Earlier log": [
+    "旧版日志",
+    "舊版日誌"
+  ],
+  "Intact": [
+    "完整带入",
+    "完整帶入"
+  ],
+  "Clipped": [
+    "已截断",
+    "已截斷"
+  ],
+  "Unconfirmed": [
+    "未确认",
+    "未確認"
+  ],
+  "Mission": [
+    "任务",
+    "任務"
+  ],
+  "No activity for 5 min": [
+    "5 分钟无活动",
+    "5 分鐘無活動"
+  ],
+  "Pages received": [
+    "带入原文",
+    "帶入原文"
+  ],
+  "Model requests": [
+    "模型请求",
+    "模型請求"
+  ],
+  "Peak turns in / outside window": [
+    "窗口内 / 外最多轮次",
+    "視窗內 / 外最多回合"
+  ],
+  "Summaries included / selected": [
+    "带入 / 选中摘要",
+    "帶入 / 選中摘要"
+  ],
+  "Reported done": [
+    "已报完成",
+    "已回報完成"
+  ],
+  "Steps completed": [
+    "已完成步骤",
+    "已完成步驟"
+  ],
+  "Steps with passing checks": [
+    "检查通过的步骤",
+    "檢查通過的步驟"
+  ],
+  "No task records for this runtime.": [
+    "尚无该引擎的任务记录。",
+    "尚無此引擎的任務紀錄。"
+  ],
+  "Completed / finished": [
+    "执行完成 / 已结束",
+    "執行完成 / 已結束"
+  ],
+  "Running / waiting / queued": [
+    "运行 / 等待答复 / 排队",
+    "執行 / 等待答覆 / 排隊"
+  ],
+  "Failed / stopped / interrupted": [
+    "失败 / 取消 / 中断",
+    "失敗 / 取消 / 中斷"
+  ],
+  "System wakes excluded": [
+    "单列的系统唤醒",
+    "單列的系統喚醒"
+  ],
+  "Delivery": [
+    "交付与验收",
+    "交付與驗收"
+  ],
+  "Earlier history": [
+    "旧历史回读",
+    "舊歷史回讀"
+  ],
+  "Tasks with history outside window": [
+    "有窗口外历史的任务",
+    "有視窗外歷史的任務"
+  ],
+  "Responses with input evidence": [
+    "有输入记录的响应",
+    "有輸入紀錄的回應"
+  ],
+  "Searches with hits": [
+    "搜索命中 / 搜索次数",
+    "搜尋命中 / 搜尋次數"
+  ],
+  "Matching pages received / lookups": [
+    "命中页送达 / 原文定位",
+    "命中頁送達 / 原文定位"
+  ],
+  "Misses / multiple matches / scan limits": [
+    "未命中 / 多条命中 / 超限",
+    "未命中 / 多筆命中 / 超限"
+  ],
+  "Match found": [
+    "命中原文",
+    "命中原文"
+  ],
+  "No match": [
+    "未命中",
+    "未命中"
+  ],
+  "Multiple matches": [
+    "多条命中",
+    "多筆命中"
+  ],
+  "Scan limit": [
+    "超出扫描上限",
+    "超出掃描上限"
+  ],
+  "Match on another page": [
+    "其他页命中",
+    "其他頁命中"
+  ],
+  "Pages received / returned": [
+    "完整带入 / 回读原文页",
+    "完整帶入 / 回讀原文頁"
+  ],
+  "Completed after reading outside window": [
+    "执行完成 / 读到窗口外原文",
+    "執行完成 / 讀到視窗外原文"
+  ],
+  "Artifact reads": [
+    "产物读取",
+    "產物讀取"
+  ],
+  "Index fallback / partial": [
+    "仅摘要 / 部分记录",
+    "僅摘要 / 部分紀錄"
+  ],
+  "Unknown sources": [
+    "来源不明",
+    "來源不明"
+  ],
+  "Failed / pending reads": [
+    "读取失败 / 进行中",
+    "讀取失敗 / 進行中"
+  ],
+  "Clipped / unconfirmed": [
+    "截断 / 未确认",
+    "截斷 / 未確認"
+  ],
+  "Missing input records are excluded.": [
+    "缺少输入记录的响应不计入回读确认。",
+    "缺少輸入紀錄的回應不計入回讀確認。"
+  ],
+  "Recent tasks": [
+    "最近任务",
+    "最近任務"
+  ],
+  "Task monitor": [
+    "任务监控",
+    "任務監控"
+  ],
+  "Could not refresh task records.": [
+    "无法刷新任务记录。",
+    "無法重新整理任務紀錄。"
+  ],
+  "Reading local records…": [
+    "正在读取本地记录…",
+    "正在讀取本機紀錄…"
+  ],
+  "Some local records are incomplete.": [
+    "部分本地记录不完整，统计仅覆盖可读数据。",
+    "部分本機紀錄不完整，統計僅涵蓋可讀資料。"
+  ],
+  "Report expired": [
+    "报告已过期",
+    "報告已過期"
+  ],
+  "Earlier report": [
+    "历史报告",
+    "歷史報告"
+  ],
+  "Report saved": [
+    "报告已保存",
+    "報告已儲存"
+  ],
+  "Files selected": [
+    "已选文件",
+    "已選檔案"
+  ],
+  "Shared workspace": [
+    "共享工作区",
+    "共用工作區"
+  ],
+  "Auto review & commit": [
+    "自动审查并提交",
+    "自動審查並提交"
+  ],
+  "Review, fix and commit relevant changes locally": [
+    "审查、修复并在本地提交相关改动",
+    "審查、修復並在本機提交相關變更"
+  ],
+  "Fully automatic": [
+    "完全自动",
+    "完全自動"
+  ],
+  "Ask when needed": [
+    "必要时询问",
+    "必要時詢問"
+  ],
+  "Manual": [
+    "手动",
+    "手動"
+  ],
+  "Review, repair and commit matched changes. Skip uncertain or sensitive changes.": [
+    "自动审查、修复并提交符合需求的改动，跳过归属不明或敏感的内容。",
+    "自動審查、修復並提交符合需求的變更，略過歸屬不明或敏感的內容。"
+  ],
+  "Ask only which tasks to include. Block sensitive and inseparable changes automatically.": [
+    "自动审查并提交。仅在需求归属不明时询问，自动拦截敏感或无法拆分的改动。",
+    "自動審查並提交。僅在需求歸屬不明時詢問，自動攔截敏感或無法拆分的變更。"
+  ],
+  "Choose the scope and confirm the reviewed changes before committing.": [
+    "由你确认改动范围，审查和修复完成后再确认提交。",
+    "由你確認變更範圍，審查和修復完成後再確認提交。"
+  ],
+  "Starting the worker group": [
+    "正在启动工作组",
+    "正在啟動工作群組"
+  ],
+  "Matching changes to your request": [
+    "正在判断改动范围",
+    "正在判斷變更範圍"
+  ],
+  "Reviewing selected changes": [
+    "正在审查相关改动",
+    "正在審查相關變更"
+  ],
+  "Repairing the proposed changes": [
+    "正在修复问题",
+    "正在修復問題"
+  ],
+  "Reviewing the repaired version": [
+    "正在复审修复结果",
+    "正在複審修復結果"
+  ],
+  "Writing the commit message": [
+    "正在撰写提交说明",
+    "正在撰寫提交說明"
+  ],
+  "Checking the branch and working tree": [
+    "正在核对分支和工作区",
+    "正在核對分支和工作區"
+  ],
+  "Creating a local commit": [
+    "正在本地提交",
+    "正在本機提交"
+  ],
+  "Sensitive content": [
+    "疑似敏感信息",
+    "疑似敏感資訊"
+  ],
+  "Overlapping changes": [
+    "混合改动",
+    "混合變更"
+  ],
+  "Which tasks belong in this commit?": [
+    "这次要提交哪些需求？",
+    "這次要提交哪些需求？"
+  ],
+  "Confirm the local commit": [
+    "确认本次提交",
+    "確認本次提交"
+  ],
+  "Decision required": [
+    "待你确认",
+    "待你確認"
+  ],
+  "Committed locally": [
+    "已在本地提交",
+    "已在本機提交"
+  ],
+  "Repair round {name}": [
+    "第 {name} 轮修复",
+    "第 {name} 輪修復"
+  ],
+  "Issues sent for repair": [
+    "待修复的问题",
+    "待修復的問題"
+  ],
+  "Committed files": [
+    "已提交文件",
+    "已提交檔案"
+  ],
+  "Proposed files": [
+    "拟提交文件",
+    "擬提交檔案"
+  ],
+  "Included changes": [
+    "已纳入的改动",
+    "已納入的變更"
+  ],
+  "Excluded changes": [
+    "已排除的改动",
+    "已排除的變更"
+  ],
+  "Confirm local commit": [
+    "确认本地提交",
+    "確認本機提交"
+  ],
+  "Confirm scope and continue": [
+    "确认范围并继续",
+    "確認範圍並繼續"
+  ],
+  "Continue with matched changes": [
+    "仅按已匹配范围继续",
+    "僅按已比對範圍繼續"
+  ],
+  "Final changes": [
+    "最终改动",
+    "最終變更"
+  ],
+  "Latest group review": [
+    "最近一次工作组审查",
+    "最近一次工作群組審查"
+  ],
+  "Run in background": [
+    "后台运行",
+    "背景執行"
+  ],
+  "Next": [
+    "下一页",
+    "下一頁"
+  ],
+  "Previous": [
+    "上一页",
+    "上一頁"
+  ],
+  "Review preferences changed. Start again with the new mode.": [
+    "审查模式已改变，请按新模式重新启动。",
+    "審查模式已變更，請按新模式重新啟動。"
+  ],
+  "The Mission or conversation changed. Check the latest intent and start again.": [
+    "任务或对话已更新，请核对最新需求后重试。",
+    "任務或對話已更新，請核對最新需求後重試。"
+  ],
+  "The branch or changes moved. Check the latest changes and start again.": [
+    "分支或文件已变化，请核对最新改动后重试。",
+    "分支或檔案已變更，請核對最新變更後重試。"
+  ],
+  "The selected changes could not be safely isolated.": [
+    "无法安全拆分这些改动。",
+    "無法安全拆分這些變更。"
+  ],
+  "An overlapping edit could not be separated. Split the changes before trying again.": [
+    "改动存在重叠，请手动拆分后重试。",
+    "變更存在重疊，請手動拆分後重試。"
+  ],
+  "No changes matched the task.": [
+    "没有符合本次需求的可提交改动。",
+    "沒有符合本次需求的可提交變更。"
+  ],
+  "Switch to a local branch first.": [
+    "请先切换到本地分支。",
+    "請先切換到本機分支。"
+  ],
+  "Finish the current Git operation or resolve conflicts first.": [
+    "请先完成当前 Git 操作或解决冲突。",
+    "請先完成目前的 Git 操作或解決衝突。"
+  ],
+  "The Git index is busy. Wait for the other operation to finish.": [
+    "Git 暂存区正被占用，请稍后重试。",
+    "Git 暫存區正被佔用，請稍後重試。"
+  ],
+  "The review group could not start. Check your ucode settings.": [
+    "无法启动审查工作组，请检查 ucode 设置。",
+    "無法啟動審查工作群組，請檢查 ucode 設定。"
+  ],
+  "A worker could not finish. Check its transcript and model settings.": [
+    "工作组成员未完成任务，请查看对话记录和模型设置。",
+    "工作群組成員未完成任務，請查看對話紀錄和模型設定。"
+  ],
+  "A worker timed out. Check the group before retrying.": [
+    "工作组成员超时，请检查工作组后重试。",
+    "工作群組成員逾時，請檢查工作群組後重試。"
+  ],
+  "The reviewer could not approve these changes.": [
+    "这些改动未通过审查。",
+    "這些變更未通過審查。"
+  ],
+  "ufoo could not deliver this assignment to the group.": [
+    "ufoo 未能将任务派发给工作组。",
+    "ufoo 未能將任務派發給工作群組。"
+  ],
+  "A worker did not verify all assigned changes.": [
+    "工作组未完整检查所有分配的改动。",
+    "工作群組未完整檢查所有分配的變更。"
+  ],
+  "Sensitive content detected. Remove it before continuing.": [
+    "检测到疑似敏感信息，移除后可继续。",
+    "偵測到疑似敏感資訊，移除後可繼續。"
+  ],
+  "The repair could not be completed within the approved scope.": [
+    "无法在已确认的范围内完成修复。",
+    "無法在已確認的範圍內完成修復。"
+  ],
+  "Issues remain after two repair rounds.": [
+    "两轮修复后仍有未解决的问题。",
+    "兩輪修復後仍有未解決的問題。"
+  ],
+  "Provide a single-line commit message without sensitive information.": [
+    "请使用不含敏感信息的单行提交说明。",
+    "請使用不含敏感資訊的單行提交說明。"
+  ],
+  "Git refused the commit. Check hooks, signing and author settings.": [
+    "Git 拒绝了提交，请检查钩子、签名和作者设置。",
+    "Git 拒絕了提交，請檢查掛鉤、簽章和作者設定。"
+  ],
+  "A Git hook changed the proposed commit. Check the changes before retrying.": [
+    "Git 钩子修改了待提交内容，请核对后重试。",
+    "Git 掛鉤修改了待提交內容，請核對後重試。"
+  ],
+  "Check the working tree. A repair could not be fully rolled back.": [
+    "修复未能完全撤回，请检查工作区。",
+    "修復未能完全復原，請檢查工作區。"
+  ],
+  "The commit was created but the index could not be updated. Inspect Git before retrying.": [
+    "已创建提交，暂存区更新失败。请先检查 Git 状态。",
+    "已建立提交，暫存區更新失敗。請先檢查 Git 狀態。"
+  ],
+  "The workflow was interrupted. Check Git history before retrying.": [
+    "流程中断，请先核对 Git 提交记录。",
+    "流程中斷，請先核對 Git 提交紀錄。"
+  ],
+  "A review is already running. Reopen it to check progress.": [
+    "已有审查正在运行，可打开查看进度。",
+    "已有審查正在執行，可開啟查看進度。"
+  ],
+  "Details": [
+    "详情",
+    "詳情"
+  ],
+  "Review & commit": [
+    "自动审查并提交",
+    "自動審查並提交"
+  ],
+  "Checking review status…": [
+    "正在核对审查状态…",
+    "正在核對審查狀態…"
+  ],
+  "Starting review…": [
+    "正在启动审查…",
+    "正在啟動審查…"
+  ],
+  "{name} optional tasks": [
+    "另有 {name} 项可选需求",
+    "另有 {name} 項可選需求"
+  ],
+  "{name} changes selected": [
+    "已选 {name} 处改动",
+    "已選 {name} 處變更"
+  ],
+  "Kept local by default": [
+    "默认保留在本地",
+    "預設保留在本機"
+  ],
+  "Include this task too?": [
+    "这次也要提交这项需求吗？",
+    "這次也要提交這項需求嗎？"
+  ],
+  "Blocked changes": [
+    "已拦截的改动",
+    "已攔截的變更"
+  ],
+  "Ask ufoo for a repair plan": [
+    "交给 ufoo 制定修复计划",
+    "交給 ufoo 制定修復計畫"
+  ],
+  "Retry repair plan": [
+    "重新制定修复计划",
+    "重新制定修復計畫"
+  ],
+  "Open ufoo chat": [
+    "打开 ufoo 对话",
+    "開啟 ufoo 對話"
+  ],
+  "View repair plan": [
+    "查看修复计划",
+    "查看修復計畫"
+  ],
+  "Could not send the report to ufoo. Try again.": [
+    "未能把报告交给 ufoo，请重试。",
+    "未能將報告交給 ufoo，請重試。"
+  ],
+  "The project conversation changed. This report belongs to the earlier conversation.": [
+    "项目对话已切换，这份报告属于之前的对话。",
+    "專案對話已切換，這份報告屬於先前的對話。"
+  ],
+  "Attempted fixes were not applied to your working tree.": [
+    "本轮尝试的修复未写入工作区。",
+    "本輪嘗試的修復未寫入工作區。"
+  ],
+  "Repair plan queued in ufoo": [
+    "ufoo 已收到报告，修复计划正在排队",
+    "ufoo 已收到報告，修復計畫正在排隊"
+  ],
+  "ufoo is preparing a repair plan…": [
+    "ufoo 正在制定修复计划…",
+    "ufoo 正在制定修復計畫…"
+  ],
+  "ufoo can plan the next steps from this report without editing or committing.": [
+    "ufoo 会根据这份报告制定计划，不会改动或提交代码。",
+    "ufoo 會根據這份報告制定計畫，不會變更或提交程式碼。"
+  ],
+  "ufoo could not finish the repair plan.": [
+    "ufoo 未能完成修复计划。",
+    "ufoo 未能完成修復計畫。"
+  ],
+  "The repair plan is ready in the project chat.": [
+    "修复计划已生成，可在项目对话中查看。",
+    "修復計畫已產生，可在專案對話中查看。"
+  ],
+  "Possible sensitive data was kept local. Check the blocked changes before reviewing again.": [
+    "疑似敏感内容已留在本地。再次审查前，请核对被拦截的改动。",
+    "疑似敏感內容已保留在本機。再次審查前，請核對被攔截的變更。"
+  ],
+  "Matches a credential format": [
+    "匹配已知凭据格式",
+    "符合已知憑證格式"
+  ],
+  "Possible credential in a configuration value": [
+    "配置值中可能包含凭据",
+    "設定值中可能包含憑證"
+  ],
+  "Possible hardcoded credential": [
+    "疑似在代码中直接写入了凭据",
+    "疑似在程式碼中直接寫入憑證"
+  ],
+  "Protected file path": [
+    "文件路径受保护",
+    "檔案路徑受保護"
+  ],
+  "Flagged by the review group": [
+    "审查工作组标记为疑似敏感",
+    "審查工作組標記為疑似敏感"
+  ],
+  "Line in the previous version": [
+    "行号对应改动前的版本",
+    "行號對應變更前的版本"
+  ],
+  "Review blocked. ufoo is preparing a repair plan.": [
+    "审查受阻，ufoo 正在制定修复计划。",
+    "審查受阻，ufoo 正在制定修復計畫。"
+  ],
+  "Open the latest review to ask ufoo for a repair plan.": [
+    "审查受阻，可从最近一次审查交给 ufoo 制定修复计划。",
+    "審查受阻，可從最近一次審查交給 ufoo 制定修復計畫。"
+  ],
+  "Review and commit again": [
+    "重新审查并提交",
+    "重新審查並提交"
+  ],
+  "Review timed out before the group returned a verdict. No commit was made.": [
+    "审查超时，工作组未能给出最终结论，未创建提交。",
+    "審查逾時，工作組未能給出最終結論，未建立提交。"
+  ],
+  "Change reviews": [
+    "改动审查",
+    "變更審查"
+  ],
+  "Needs your input": [
+    "等你决定",
+    "等你決定"
+  ],
+  "I checked the outcome. Retry": [
+    "已核对执行结果，重试",
+    "已核對執行結果，重試"
+  ],
+  "Plan change pending": [
+    "等待切换计划",
+    "等待切換計畫"
+  ],
+  "Assigning": [
+    "派发中",
+    "派發中"
+  ],
+  "Delivered to worker": [
+    "已送达",
+    "已送達"
+  ],
+  "Waiting for checks": [
+    "待验证",
+    "待驗證"
+  ],
+  "Running checks": [
+    "验证中",
+    "驗證中"
+  ],
+  "Needs rework": [
+    "待返工",
+    "待返工"
+  ],
+  "Needs reconciliation": [
+    "待核对",
+    "待核對"
+  ],
+  "Awaiting reassignment": [
+    "等待重新分派",
+    "等待重新分派"
+  ],
+  "Offline before starting": [
+    "开工前已离线",
+    "開工前已離線"
+  ],
+  "Pause": [
+    "暂停",
+    "暫停"
+  ],
+  "Automations": [
+    "自动化",
+    "自動化"
+  ],
+  "Pause All": [
+    "全部暂停",
+    "全部暫停"
+  ],
+  "Resume All": [
+    "全部恢复",
+    "全部恢復"
+  ],
+  "Runs": [
+    "运行次数",
+    "執行次數"
+  ],
+  "Files changed since verification": [
+    "文件已变，需复验",
+    "檔案已變，需複驗"
+  ],
+  "Retrying delivery to the main agent": [
+    "正在重新通知主代理",
+    "正在重新通知主代理"
+  ],
+  "Final integration": [
+    "整体验收",
+    "整體驗收"
+  ],
+  "Read-only task": [
+    "只读任务",
+    "唯讀任務"
+  ],
+  "Write scope": [
+    "负责文件",
+    "負責檔案"
+  ],
+  "Acceptance criteria": [
+    "验收标准",
+    "驗收標準"
+  ],
+  "Depends on": [
+    "依赖步骤",
+    "依賴步驟"
+  ],
+  "Checked version": [
+    "验收版本",
+    "驗收版本"
+  ],
+  "Evidence IDs": [
+    "验收依据",
+    "驗收依據"
+  ],
+  "Awaiting upstream work": [
+    "等待上游",
+    "等待上游"
+  ],
+  "Recent missions": [
+    "近期任务",
+    "近期任務"
+  ],
+  "Mission ended. Existing changes were kept.": [
+    "任务已终止，已有改动已保留。",
+    "任務已終止，現有變更已保留。"
+  ],
+  "Cancelled": [
+    "已终止",
+    "已終止"
+  ],
+  "Last note": [
+    "最近备注",
+    "最近備註"
+  ],
+  "High Risk": [
+    "高风险",
+    "高風險"
+  ],
+  "Standard": [
+    "常规",
+    "一般"
+  ],
+  "For new projects": [
+    "新项目默认",
+    "新專案預設"
+  ],
+  "Some patches were not reviewed. The partial report is saved below.": [
+    "部分补丁未完成审查，已保留下方的部分报告。",
+    "部分修補程式未完成審查，已保留下方的部分報告。"
+  ],
+  "Clear selection": [
+    "清空选择",
+    "清除選取"
+  ],
+  "Select tracked files": [
+    "选择受跟踪文件",
+    "選取受追蹤檔案"
+  ],
+  "End mission": [
+    "终止任务",
+    "終止任務"
+  ],
+  "New work will stop. Running commands may finish and existing changes will be kept. This mission cannot be resumed.": [
+    "终止后不再派发新工作。已启动的命令可能继续执行，已有改动会保留。此任务无法恢复。",
+    "終止後不再派發新工作。已啟動的命令可能繼續執行，現有變更會保留。此任務無法恢復。"
+  ],
+  "Action not confirmed. Check the mission before retrying.": [
+    "未收到操作回执，请核对任务状态后再试。",
+    "未收到操作回執，請核對任務狀態後再試。"
+  ],
+  "Choose an engine and a project folder to get started.": [
+    "选择引擎和项目文件夹，即可开始。",
+    "選擇引擎和專案資料夾，即可開始。"
+  ],
+  "Engine scan failed. Re-scan or continue to the workspace.": [
+    "检测引擎失败。可重新扫描或继续打开仓库。",
+    "偵測引擎失敗。可重新掃描或繼續開啟儲存庫。"
+  ],
+  "Could not open the selected workspace.": [
+    "无法打开所选工作区。",
+    "無法開啟所選工作區。"
+  ],
+  "Could not save the selected engine.": [
+    "无法保存所选引擎。",
+    "無法儲存所選引擎。"
+  ],
+  "Workspace ready": [
+    "工作区已就绪",
+    "工作區已就緒"
+  ],
+  "Optional setup · CLI, MCP, Chrome and Mac permissions": [
+    "可选设置 · CLI、MCP、Chrome 和 Mac 权限",
+    "選用設定 · CLI、MCP、Chrome 和 Mac 權限"
+  ],
+  "Scanning": [
+    "正在检测",
+    "正在偵測"
+  ],
+  "Re-scan": [
+    "重新检测",
+    "重新偵測"
+  ],
+  "Opening…": [
+    "正在打开…",
+    "正在開啟…"
+  ],
+  "Open workspace": [
+    "打开工作区",
+    "開啟工作區"
+  ],
+  "The active workspace changed. Select the folder again.": [
+    "工作区已切换，请重新选择文件夹。",
+    "工作區已切換，請重新選擇資料夾。"
+  ],
+  "flagged line": [
+    "处需关注",
+    "處需關注"
+  ],
+  "flagged lines": [
+    "处需关注",
+    "處需關注"
+  ],
+  "1 line flagged in both reviews": [
+    "两轮均指出 1 处",
+    "兩輪均指出 1 處"
+  ],
+  "{name} lines flagged in both reviews": [
+    "两轮均指出 {name} 处",
+    "兩輪均指出 {name} 處"
+  ],
+  "A review is running.": [
+    "审查正在进行中。",
+    "審查正在進行中。"
+  ],
+  "A review is running. Open its progress to continue.": [
+    "已有审查在进行，请打开最近审查查看进度。",
+    "已有審查在進行，請開啟最近審查查看進度。"
+  ],
+  "Cannot read the local review history.": [
+    "无法读取本地审查记录。",
+    "無法讀取本機審查紀錄。"
+  ],
+  "Changes have moved since the first review.": [
+    "改动与首次审查时不再一致。",
+    "變更與首次審查時不再一致。"
+  ],
+  "Choose current changes or the latest commit.": [
+    "请选择当前改动或最近一次提交。",
+    "請選擇目前變更或最近一次提交。"
+  ],
+  "Open a readable Git working tree and try again.": [
+    "请打开可读取的 Git 工作区再试。",
+    "請開啟可讀取的 Git 工作區再試。"
+  ],
+  "Review status unavailable. Reopen the review before trying again.": [
+    "未收到确认。请先重新打开审查核对状态。",
+    "未收到確認。請先重新開啟審查核對狀態。"
+  ],
+  "Review the current changes before accepting.": [
+    "改动已变化，请重新审查后再验收。",
+    "變更已更新，請重新審查後再驗收。"
+  ],
+  "Review unavailable. Check the project and model settings.": [
+    "审查不可用，请检查项目和模型设置。",
+    "審查無法使用，請檢查專案和模型設定。"
+  ],
+  "Select a Git working tree.": [
+    "请选择 Git 工作区。",
+    "請選擇 Git 工作區。"
+  ],
+  "Select a Git worktree belonging to this project.": [
+    "请选择属于当前项目的 Git 工作区。",
+    "請選擇屬於目前專案的 Git 工作區。"
+  ],
+  "The Git output exceeds the review limit.": [
+    "Git 输出超出审查上限。",
+    "Git 輸出超出審查上限。"
+  ],
+  "The Git revision changed. Refresh the review scope.": [
+    "Git 版本已改变，请刷新审查范围。",
+    "Git 版本已變更，請重新整理審查範圍。"
+  ],
+  "The files changed before the second review. The earlier report is preserved below.": [
+    "独立复核前文件发生了变化，下方保留首次报告。",
+    "獨立複核前檔案發生變更，下方保留首次報告。"
+  ],
+  "The files changed. Review the new diff before sending.": [
+    "文件已改变，请在发送前重新查看差异。",
+    "檔案已變更，請在傳送前重新查看差異。"
+  ],
+  "The model configuration changed. Review the destination again.": [
+    "模型配置已改变，请重新核对接收方。",
+    "模型設定已變更，請重新核對接收方。"
+  ],
+  "The model could not finish. Check your connection and model settings before retrying.": [
+    "模型未能完成审查，请检查连接和模型设置后重试。",
+    "模型未能完成審查，請檢查連線和模型設定後重試。"
+  ],
+  "The model did not confirm coverage of every patch. Retry before accepting.": [
+    "模型未确认审查了所有补丁，请重试后再验收。",
+    "模型未確認審查了所有修補檔，請重試後再驗收。"
+  ],
+  "The model returned an invalid report or cited a line outside this diff.": [
+    "报告格式无效或引用的行不在本次差异内。",
+    "報告格式無效或引用的行不在本次差異內。"
+  ],
+  "The previous commit is unavailable in this shallow clone.": [
+    "此浅克隆中没有上一次提交。",
+    "此淺層複製中沒有上一次提交。"
+  ],
+  "The project changed. Reopen the review.": [
+    "项目已切换，请重新打开审查。",
+    "專案已切換，請重新開啟審查。"
+  ],
+  "The project runtime is closing.": [
+    "项目运行时正在关闭。",
+    "專案執行環境正在關閉。"
+  ],
+  "The review has changed. Refresh before acting.": [
+    "审查状态已更新，请刷新后再操作。",
+    "審查狀態已更新，請重新整理後再操作。"
+  ],
+  "The review is incomplete. Check the missing patches and retry.": [
+    "审查未完成，请检查遗漏的补丁后重试。",
+    "審查未完成，請檢查遺漏的修補檔後重試。"
+  ],
+  "The review was interrupted. It will not restart automatically.": [
+    "审查被中断，不会自动重启。",
+    "審查已中斷，不會自動重新啟動。"
+  ],
+  "The selected files have changed. Refresh the review scope.": [
+    "已选文件发生变化，请刷新审查范围。",
+    "所選檔案發生變更，請重新整理審查範圍。"
+  ],
+  "There are no commits to review yet.": [
+    "暂无可审查的提交。",
+    "尚無可審查的提交。"
+  ],
+  "Too many changed files. Narrow the checkout before reviewing.": [
+    "改动文件过多，请缩小范围后审查。",
+    "變更檔案過多，請縮小範圍後審查。"
+  ],
+  "Unable to verify the current version. Refresh before accepting.": [
+    "无法核对当前版本，请刷新后再验收。",
+    "無法核對目前版本，請重新整理後再驗收。"
+  ],
+  "Unsupported review action.": [
+    "不支持此审查操作。",
+    "不支援此審查操作。"
+  ],
+  "Select the original project to review changes.": [
+    "请返回原项目审查改动。",
+    "請返回原專案審查變更。"
+  ],
+  "Open this project in the desktop app to review local changes.": [
+    "请使用桌面应用打开项目，审查本地改动。",
+    "請使用桌面應用程式開啟專案，審查本機變更。"
+  ],
+  "Accept report": [
+    "接受审查报告",
+    "接受審查報告"
+  ],
+  "Acceptance records your decision about this report. Code, commits and branches stay unchanged.": [
+    "接受仅确认这份审查报告，不会修改代码、提交或合并。",
+    "接受僅確認這份審查報告，不會修改程式碼、提交或合併。"
+  ],
+  "Added line": [
+    "新增行",
+    "新增行"
+  ],
+  "Awaiting acceptance": [
+    "待验收",
+    "待驗收"
+  ],
+  "Binary file": [
+    "二进制文件",
+    "二進位檔案"
+  ],
+  "Change review": [
+    "改动审查",
+    "變更審查"
+  ],
+  "Checking the current version…": [
+    "正在核对版本…",
+    "正在核對版本…"
+  ],
+  "Collect changes": [
+    "收集改动",
+    "收集變更"
+  ],
+  "Collecting changes…": [
+    "正在收集改动…",
+    "正在收集變更…"
+  ],
+  "Current changes": [
+    "当前改动",
+    "目前變更"
+  ],
+  "Detached HEAD": [
+    "游离 HEAD",
+    "分離 HEAD"
+  ],
+  "End task": [
+    "结束任务",
+    "結束任務"
+  ],
+  "Evidence": [
+    "查看依据",
+    "查看依據"
+  ],
+  "Excluded": [
+    "未纳入",
+    "未納入"
+  ],
+  "File too large": [
+    "文件过大",
+    "檔案過大"
+  ],
+  "First review": [
+    "首次审查",
+    "首次審查"
+  ],
+  "Independent second review": [
+    "独立复核",
+    "獨立複核"
+  ],
+  "Keeps the first report. Only the missing pass will run.": [
+    "保留第一份报告，仅补做未完成的复核。",
+    "保留第一份報告，僅補做未完成的複核。"
+  ],
+  "Last commit": [
+    "最近一次提交",
+    "最近一次提交"
+  ],
+  "Latest review": [
+    "最近审查",
+    "最近審查"
+  ],
+  "Matches the reviewed version.": [
+    "当前改动与审查版本一致。",
+    "目前變更與審查版本一致。"
+  ],
+  "Model settings": [
+    "模型设置",
+    "模型設定"
+  ],
+  "Model usage": [
+    "模型用量",
+    "模型用量"
+  ],
+  "New reviews are disabled for this project.": [
+    "此项目已关闭新审查。",
+    "此專案已關閉新審查。"
+  ],
+  "No changes to review yet. Edit a file or add one to this repository.": [
+    "暂无可审查的改动。请在仓库中编辑或添加文件。",
+    "尚無可審查的變更。請在儲存庫中編輯或新增檔案。"
+  ],
+  "No commits yet": [
+    "暂无提交",
+    "尚無提交"
+  ],
+  "No further review will run. Previously sent requests may still count toward model usage.": [
+    "审查已停止。已发送的请求仍可能计入模型用量。",
+    "審查已停止。已傳送的請求仍可能計入模型用量。"
+  ],
+  "No issues reported in the reviewed lines.": [
+    "已审查的改动行中未报告问题。",
+    "已審查的變更行中未回報問題。"
+  ],
+  "No local changes. Select Last commit to review the latest commit.": [
+    "工作区没有改动。可切换到“最近一次提交”进行审查。",
+    "工作區沒有變更。可切換至「最近一次提交」進行審查。"
+  ],
+  "No review saved yet.": [
+    "暂无已保存的审查。",
+    "尚無已儲存的審查。"
+  ],
+  "No text changes": [
+    "无文本改动",
+    "無文字變更"
+  ],
+  "Not reported": [
+    "未提供",
+    "未提供"
+  ],
+  "Not verified": [
+    "未验证",
+    "未驗證"
+  ],
+  "Patches reviewed": [
+    "已审查的补丁",
+    "已審查的修補檔"
+  ],
+  "Possible secrets masked": [
+    "已遮盖疑似凭据",
+    "已遮蔽疑似憑證"
+  ],
+  "Recent reviews": [
+    "审查记录",
+    "審查紀錄"
+  ],
+  "Refresh scope": [
+    "重新选择范围",
+    "重新選擇範圍"
+  ],
+  "Removed line": [
+    "删除行",
+    "刪除行"
+  ],
+  "Report accepted": [
+    "报告已验收",
+    "報告已驗收"
+  ],
+  "Request another review": [
+    "要求复核",
+    "要求複核"
+  ],
+  "Results expired. The selected changes have moved since this snapshot.": [
+    "结果已过期。所选改动与审查时的快照不再一致。",
+    "結果已過期。所選變更與審查時的快照不再一致。"
+  ],
+  "Retry review": [
+    "重试审查",
+    "重試審查"
+  ],
+  "Review closed": [
+    "任务已结束",
+    "任務已結束"
+  ],
+  "Review in progress": [
+    "正在审查",
+    "正在審查"
+  ],
+  "Review incomplete": [
+    "审查未完成",
+    "審查未完成"
+  ],
+  "Review risks": [
+    "审查风险",
+    "審查風險"
+  ],
+  "Review snapshot": [
+    "查看审查快照",
+    "查看審查快照"
+  ],
+  "Review stopped": [
+    "审查已停止",
+    "審查已停止"
+  ],
+  "Review unavailable": [
+    "审查暂不可用",
+    "審查暫不可用"
+  ],
+  "Sensitive file": [
+    "敏感文件",
+    "敏感檔案"
+  ],
+  "Sign in or configure a text model in Settings to review changes.": [
+    "请先登录，或在设置中配置可进行文本审查的模型。",
+    "請先登入，或在設定中配置可進行文字審查的模型。"
+  ],
+  "Start review": [
+    "开始审查",
+    "開始審查"
+  ],
+  "Static review only. Tests not run.": [
+    "仅静态审查，未运行测试。",
+    "僅靜態審查，未執行測試。"
+  ],
+  "Stop review": [
+    "停止审查",
+    "停止審查"
+  ],
+  "Submodule": [
+    "子模块",
+    "子模組"
+  ],
+  "Summarize findings": [
+    "汇总结论",
+    "彙整結論"
+  ],
+  "Symbolic link": [
+    "符号链接",
+    "符號連結"
+  ],
+  "Text only. No model tools, file edits or test runs.": [
+    "仅分析文本。模型无法调用工具、修改文件或运行测试。",
+    "僅分析文字。模型無法呼叫工具、修改檔案或執行測試。"
+  ],
+  "Unresolved conflict": [
+    "冲突未解决",
+    "衝突未解決"
+  ],
+  "Unstaged": [
+    "未暂存",
+    "未暫存"
+  ],
+  "Unsupported": [
+    "不支持",
+    "不支援"
+  ],
+  "Untracked": [
+    "未跟踪",
+    "未追蹤"
+  ],
+  "Untracked copy excluded": [
+    "未纳入未跟踪的副本",
+    "未納入未追蹤的副本"
+  ],
+  "Uses a separate session with the same model and sends the selected diff again. Additional usage may apply.": [
+    "使用同一模型的新会话再次审查所选差异，会增加模型用量。",
+    "使用同一模型的新對話再次審查所選差異，會增加模型用量。"
+  ],
+  "You can close this window. The review will continue.": [
+    "可关闭窗口，审查会在后台继续。",
+    "可關閉視窗，審查會在背景繼續。"
+  ],
+  "excluded": [
+    "项未纳入",
+    "項未納入"
+  ],
+  "selected": [
+    "项已选",
+    "項已選"
+  ],
+  "findings": [
+    "个问题",
+    "個問題"
+  ],
+  "finding": [
+    "个问题",
+    "個問題"
+  ],
+  "high severity": [
+    "个高风险",
+    "個高風險"
+  ],
+  "input tokens": [
+    "输入 token",
+    "輸入 token"
+  ],
+  "output tokens": [
+    "输出 token",
+    "輸出 token"
+  ],
+  "What do you want to do now?": [
+    "现在想做什么？",
+    "現在想做什麼？"
+  ],
+  "Applies to the main agent and new workers. Existing workers have separate settings. SDK options can override these defaults.": [
+    "对主 Agent 和新建 Worker 生效。已有 Worker 单独设置，SDK 显式选项可覆盖默认值。",
+    "適用於主 Agent 和新建 Worker。既有 Worker 需另行設定，SDK 明確選項可覆寫預設值。"
+  ],
+  "Blocks file writes, shell, browser and Mac control tools.": [
+    "阻止文件写入、命令执行、浏览器和 Mac 控制工具。",
+    "阻止檔案寫入、指令執行、瀏覽器和 Mac 控制工具。"
+  ],
+  "Granted tools can edit files and run commands without a prompt.": [
+    "已授权的工具可直接编辑文件和执行命令。",
+    "已授權的工具可直接編輯檔案和執行指令。"
+  ],
+  "Granted tools can run without a prompt. Tool grants still apply.": [
+    "已授权的工具可直接运行，仍受工具授权范围限制。",
+    "已授權的工具可直接執行，仍受工具授權範圍限制。"
+  ],
+  "Workspace writes and network are enabled. The SDK may request approval.": [
+    "允许工作区写入和联网，SDK 可按需请求批准。",
+    "允許工作區寫入和連網，SDK 可依需要請求核准。"
+  ],
+  "Full filesystem access and network. The SDK uses on-failure approval.": [
+    "文件系统和网络访问不受 SDK 沙箱限制。审批策略为 on-failure。",
+    "檔案系統和網路存取不受 SDK 沙箱限制。審核策略為 on-failure。"
+  ],
+  "Full filesystem access and network. SDK approval is disabled.": [
+    "文件系统和网络访问不受 SDK 沙箱限制，关闭 SDK 审批。",
+    "檔案系統和網路存取不受 SDK 沙箱限制，關閉 SDK 審核。"
+  ],
+  "Uses the SDK default permission checks.": [
+    "使用 SDK 默认权限检查。",
+    "使用 SDK 預設權限檢查。"
+  ],
+  "Uses acceptEdits. Other tools follow SDK permission checks.": [
+    "自动接受编辑，其他工具遵循 SDK 权限检查。",
+    "自動接受編輯，其他工具遵循 SDK 權限檢查。"
+  ],
+  "Requests bypassPermissions from the SDK.": [
+    "请求 SDK 跳过权限检查。",
+    "請求 SDK 略過權限檢查。"
+  ],
+  "Host writes need approval. Other checks depend on the ACP client.": [
+    "通过宿主写入需批准，其他检查由 ACP 客户端决定。",
+    "透過主機寫入需核准，其他檢查由 ACP 用戶端決定。"
+  ],
+  "Allows read and edit requests. Other requests may need approval.": [
+    "自动允许读取和编辑，其他请求可能需要批准。",
+    "自動允許讀取和編輯，其他請求可能需要核准。"
+  ],
+  "Automatically accepts permission requests sent to ufoo.": [
+    "自动同意发给 ufoo 的权限请求。",
+    "自動同意送至 ufoo 的權限請求。"
+  ],
+  "Restrictions depend on the engine.": [
+    "限制取决于引擎。",
+    "限制取決於引擎。"
+  ],
+  "Edits and commands may run without a prompt.": [
+    "编辑和命令可能直接执行。",
+    "編輯和指令可能直接執行。"
+  ],
+  "Requests broad access without approval prompts.": [
+    "请求无需审批的广泛权限。",
+    "請求無需審核的廣泛權限。"
+  ],
+  "This worker": [
+    "当前 Worker",
+    "目前 Worker"
+  ],
+  "Main and new workers": [
+    "主 Agent 和新建 Worker",
+    "主 Agent 和新建 Worker"
+  ],
+  "Add note": [
+    "添加备注",
+    "新增備註"
+  ],
+  "Add a note without approving": [
+    "仅保存备注，不批准",
+    "僅儲存備註，不核准"
+  ],
+  "Save note": [
+    "保存备注",
+    "儲存備註"
+  ],
+  "Note saved. Decision still pending.": [
+    "备注已保存，仍待决定。",
+    "備註已儲存，仍待決定。"
+  ],
+  "Mission paused": [
+    "任务已暂停",
+    "任務已暫停"
+  ],
+  "Waiting for the current check to stop": [
+    "正在等待本次检查结束",
+    "正在等待本次檢查結束"
+  ],
+  "Review decision": [
+    "查看待办",
+    "查看待辦"
+  ],
+  "Checks passed": [
+    "检查通过",
+    "檢查通過"
+  ],
+  "Checks failed": [
+    "检查失败",
+    "檢查失敗"
+  ],
+  "Checks not run": [
+    "未运行检查",
+    "未執行檢查"
+  ],
+  "Check outcome unknown": [
+    "检查结果未知，需核对",
+    "檢查結果未知，需核對"
+  ],
+  "Approve & continue": [
+    "批准并继续",
+    "核准並繼續"
+  ],
+  "Request rework": [
+    "要求返工",
+    "要求重做"
+  ],
+  "Retry (+2)": [
+    "重试（增加 2 次）",
+    "重試（增加 2 次）"
+  ],
+  "Skip step": [
+    "跳过这一步",
+    "略過這一步"
+  ],
+  "Pause mission": [
+    "暂停任务",
+    "暫停任務"
+  ],
+  "Mission Gate": [
+    "任务审批",
+    "任務審核"
+  ],
+  "Missions": [
+    "任务",
+    "任務"
+  ],
+  "No durable project missions yet. Ask ufoo to start a multi-step mission.": [
+    "暂无项目任务。可以让 ufoo 开始一项多步骤任务。",
+    "暫無專案任務。可以讓 ufoo 開始一項多步驟任務。"
+  ],
+  "Skills": [
+    "技能",
+    "技能"
+  ],
+  "Skills Market": [
+    "技能市场",
+    "技能市場"
+  ],
+  "Skills views": [
+    "技能视图",
+    "技能檢視"
+  ],
+  "Browse the skills.sh Hot leaderboard": [
+    "浏览 skills.sh 热榜",
+    "瀏覽 skills.sh 熱榜"
+  ],
+  "Browse and install skills from skills.sh": [
+    "浏览并安装 skills.sh 中的技能",
+    "瀏覽並安裝 skills.sh 中的技能"
+  ],
+  "Browse and manage installed skills": [
+    "浏览并管理已安装的技能",
+    "瀏覽並管理已安裝的技能"
+  ],
+  "Browse Installed Skills": [
+    "浏览已安装技能",
+    "瀏覽已安裝技能"
+  ],
+  "Browse Skills Market": [
+    "浏览技能市场",
+    "瀏覽技能市場"
+  ],
+  "Open Skills Market": [
+    "打开技能市场",
+    "開啟技能市場"
+  ],
+  "Hot": [
+    "热门",
+    "熱門"
+  ],
+  "Trending": [
+    "趋势",
+    "趨勢"
+  ],
+  "All Time": [
+    "总榜",
+    "總榜"
+  ],
+  "Global": [
+    "全局",
+    "全域"
+  ],
+  "Built-in": [
+    "内置",
+    "內建"
+  ],
+  "In Project": [
+    "当前项目",
+    "目前專案"
+  ],
+  "Install globally": [
+    "安装到全局",
+    "安裝到全域"
+  ],
+  "Installed in project": [
+    "已安装到当前项目",
+    "已安裝到目前專案"
+  ],
+  "Installed globally": [
+    "已安装到全局",
+    "已安裝到全域"
+  ],
+  "Installed to current project": [
+    "已安装到当前项目",
+    "已安裝到目前專案"
+  ],
+  "Installed globally — available in all projects": [
+    "已安装到全局 — 所有项目均可使用",
+    "已安裝到全域 — 所有專案皆可使用"
+  ],
+  "Installing to project…": [
+    "正在安装到当前项目…",
+    "正在安裝到目前專案…"
+  ],
+  "Installing globally…": [
+    "正在安装到全局…",
+    "正在安裝到全域…"
+  ],
+  "Already installed": [
+    "已安装",
+    "已安裝"
+  ],
+  "Loading…": [
+    "正在加载…",
+    "正在載入…"
+  ],
+  "Loading skills.sh…": [
+    "正在加载 skills.sh…",
+    "正在載入 skills.sh…"
+  ],
+  "Searching skills.sh…": [
+    "正在搜索 skills.sh…",
+    "正在搜尋 skills.sh…"
+  ],
+  "Fetching skill metadata and files from GitHub…": [
+    "正在从 GitHub 获取技能信息与文件…",
+    "正在從 GitHub 取得技能資訊與檔案…"
+  ],
+  "Reading SKILL.md…": [
+    "正在读取 SKILL.md…",
+    "正在讀取 SKILL.md…"
+  ],
+  "Filter installed skills…": [
+    "筛选已安装的技能…",
+    "篩選已安裝的技能…"
+  ],
+  "No project skills yet": [
+    "当前项目暂无技能",
+    "目前專案尚無技能"
+  ],
+  "No skills found": [
+    "未找到技能",
+    "找不到技能"
+  ],
+  "Install skills from the market into .agents/skills or place SKILL.md under .claude/skills.": [
+    "可从技能市场安装到 .agents/skills，或将 SKILL.md 放入 .claude/skills。",
+    "可從技能市場安裝到 .agents/skills，或將 SKILL.md 放入 .claude/skills。"
+  ],
+  "Browse skills.sh to discover and install skills for your project or globally.": [
+    "前往 skills.sh 发现并安装技能到当前项目或全局。",
+    "前往 skills.sh 探索並安裝技能到目前專案或全域。"
+  ],
+  "Select a skill to inspect its instructions and files.": [
+    "在左侧选择技能以查看说明与包含文件。",
+    "在左側選擇技能以檢視說明與包含檔案。"
+  ],
+  "Explore skills from skills.sh": [
+    "探索 skills.sh 技能",
+    "探索 skills.sh 技能"
+  ],
+  "Click any skill on the left to preview its SKILL.md instructions, included files, and install to the current project or globally.": [
+    "点击左侧任意技能即可预览 SKILL.md 说明与文件，并一键安装到当前项目或全局。",
+    "點擊左側任意技能即可預覽 SKILL.md 說明與檔案，並一鍵安裝到目前專案或全域。"
+  ],
+  "Try a broader keyword or browse the leaderboard.": [
+    "尝试更换更宽泛的关键词，或返回浏览榜单。",
+    "嘗試更換更寬泛的關鍵字，或返回瀏覽榜單。"
+  ],
+  "Open SKILL.md": [
+    "打开 SKILL.md",
+    "開啟 SKILL.md"
+  ],
+  "Open image": [
+    "打开图片",
+    "開啟圖片"
+  ],
+  "Could not open file": [
+    "无法打开文件",
+    "無法開啟檔案"
+  ],
+  "Image generation": [
+    "图片生成",
+    "圖片生成"
+  ],
+  "Same as chat": [
+    "跟随对话服务",
+    "跟隨對話服務"
+  ],
+  "{name} can read images. To generate images, choose a separate service here. Your chat model stays the same.": [
+    "{name} 可以读图。要生成图片，请在这里另选生图服务，对话模型保持不变。",
+    "{name} 可以讀圖。要產生圖片，請在這裡另選圖片生成服務，對話模型維持不變。"
+  ],
+  "Vision lets a model read images. ufoo and ucode only generate images if the current chat service also supports it.": [
+    "Vision 表示模型可以读图。当前对话服务也支持生图时，ufoo 和 ucode 才会启用生图工具。",
+    "Vision 表示模型可以讀圖。目前的對話服務也支援圖片生成時，ufoo 和 ucode 才會啟用圖片生成工具。"
+  ],
+  "For a separate API connection, set {name}.": [
+    "单独接入时需设置环境变量 {name}。",
+    "單獨串接時需設定環境變數 {name}。"
+  ],
+  "Hide the image generation tool in ufoo and ucode across all projects.": [
+    "所有项目的 ufoo 和 ucode 都将关闭生图工具。",
+    "所有專案的 ufoo 和 ucode 都會關閉生圖工具。"
+  ],
+  "Across all projects, ufoo and ucode send image prompts and selected references to this service and use its quota.": [
+    "所有项目的 ufoo 和 ucode 都会将生图提示词和选定的参考图发给此服务，并使用它的额度。",
+    "所有專案的 ufoo 和 ucode 都會將生圖提示詞與選定的參考圖傳送給此服務，並使用其額度。"
+  ],
+  "Generating image…": [
+    "正在生成图片…",
+    "正在生成圖片…"
+  ],
+  "Image generation failed": [
+    "图片生成失败",
+    "圖片生成失敗"
+  ],
+  "Image changed or unavailable": [
+    "图片已修改或无法读取",
+    "圖片已修改或無法讀取"
+  ],
+  "Open skills.sh": [
+    "打开 skills.sh",
+    "開啟 skills.sh"
+  ],
+  "Open on skills.sh": [
+    "在 skills.sh 中查看",
+    "在 skills.sh 中檢視"
+  ],
+  "Open a project to use this skill in composer": [
+    "请先打开项目以在输入框中使用该技能",
+    "請先開啟專案以在輸入框中使用此技能"
+  ],
+  "Select a project first": [
+    "请先选择一个项目",
+    "請先選擇一個專案"
+  ],
+  "No additional instructions in SKILL.md.": [
+    "SKILL.md 中暂无其他说明内容。",
+    "SKILL.md 中尚無其他說明內容。"
+  ],
+  "Triggers": [
+    "触发词",
+    "觸發詞"
+  ],
+  "Copy path": [
+    "复制路径",
+    "複製路徑"
+  ],
+  "Uninstall": [
+    "卸载",
+    "移除"
+  ],
+  "Remove this skill?": [
+    "确认移除该技能？",
+    "確認移除此技能？"
+  ],
+  "Confirm": [
+    "确认",
+    "確認"
+  ],
+  "Removing…": [
+    "正在移除…",
+    "正在移除…"
+  ],
+  "Could not load local skills": [
+    "无法加载本地技能",
+    "無法載入本機技能"
+  ],
+  "Could not preview skill": [
+    "无法预览该技能",
+    "無法預覽此技能"
+  ],
+  "Could not install skill": [
+    "无法安装该技能",
+    "無法安裝此技能"
+  ],
+  "Could not read SKILL.md": [
+    "无法读取 SKILL.md",
+    "無法讀取 SKILL.md"
+  ],
+  "Could not remove skill": [
+    "无法移除该技能",
+    "無法移除此技能"
+  ],
+  "installs": [
+    "次安装",
+    "次安裝"
+  ],
+  "{name} skill file(s) had parse warnings": [
+    "有 {name} 个技能文件解析出现警告",
+    "有 {name} 個技能檔案解析出現警告"
+  ],
+  "Hot on skills.sh": [
+    "skills.sh 热门技能",
+    "skills.sh 熱門技能"
+  ],
+  "Back to Hot": [
+    "返回热榜",
+    "返回熱榜"
+  ],
+  "Search results": [
+    "搜索结果",
+    "搜尋結果"
+  ],
+  "Retry": [
+    "重试",
+    "重試"
+  ],
+  "Browse skills available to this project": [
+    "浏览当前项目可用的技能",
+    "瀏覽目前專案可用的技能"
+  ],
+  "Search skills.sh": [
+    "搜索 skills.sh",
+    "搜尋 skills.sh"
+  ],
+  "Search": [
+    "搜索",
+    "搜尋"
+  ],
+  "Preview": [
+    "预览",
+    "預覽"
+  ],
+  "Refresh Skills": [
+    "刷新技能",
+    "重新整理技能"
+  ],
+  "Rescan project skills": [
+    "重新扫描项目技能",
+    "重新掃描專案技能"
+  ],
+  "Use in composer": [
+    "在输入框中使用",
+    "在輸入框中使用"
+  ],
+  "Install to current project": [
+    "安装到当前项目",
+    "安裝到目前專案"
+  ],
+  "Could not load skills.sh": [
+    "无法加载 skills.sh",
+    "無法載入 skills.sh"
+  ],
+  "No matching skills": [
+    "未找到匹配的技能",
+    "找不到相符的技能"
+  ],
+  "Mac permissions": [
+    "Mac 权限",
+    "Mac 權限"
+  ],
+  "Accessibility": [
+    "辅助功能",
+    "輔助使用"
+  ],
+  "Screen & System Audio Recording": [
+    "录屏与系统录音",
+    "螢幕與系統音訊錄製"
+  ],
+  "Allow Ufoo to control Mac apps.": [
+    "允许 Ufoo 操作 Mac 上的应用。",
+    "允許 Ufoo 操作 Mac 上的 App。"
+  ],
+  "Allow Ufoo to capture the screen.": [
+    "允许 Ufoo 截取屏幕画面。",
+    "允許 Ufoo 擷取螢幕畫面。"
+  ],
+  "Granted": [
+    "已授权",
+    "已授權"
+  ],
+  "Available to Ufoo": [
+    "Ufoo 可使用",
+    "Ufoo 可使用"
+  ],
+  "Unavailable to this Ufoo process": [
+    "当前 Ufoo 进程不可用",
+    "目前的 Ufoo 程序無法使用"
+  ],
+  "Status unavailable": [
+    "无法读取状态",
+    "無法讀取狀態"
+  ],
+  "Checking…": [
+    "正在检查…",
+    "正在檢查…"
+  ],
+  "Open System Settings": [
+    "打开系统设置",
+    "打開系統設定"
+  ],
+  "Could not open System Settings.": [
+    "无法打开系统设置。",
+    "無法打開系統設定。"
+  ],
+  "(optional)": [
+    "（可选）",
+    "（可選）"
+  ],
+  "(self-hosted LAN relay)": [
+    "（自托管局域网中继）",
+    "（自托管局域網中繼）"
+  ],
+  ") so crashes and restarts heal automatically.": [
+    "），以便异常退出后自动恢复。",
+    "），以便異常退出後自動恢復。"
+  ],
+  ") will only be removed if it has no uncommitted changes.": [
+    ") 仅在没有未提交更改时移除。",
+    ") 僅在沒有未提交更改時移除。"
+  ],
+  "+ New": [
+    "+ 新建",
+    "+ 新建"
+  ],
+  "ACP Extensions (": [
+    "ACP 扩展 (",
+    "ACP 擴展 ("
+  ],
+  "API Key (stored locally, never returned in snapshots)": [
+    "API 密钥（仅保存在本地，快照中不包含密钥）",
+    "API 密鑰（僅儲存在本地，快照中不包含密鑰）"
+  ],
+  "Action": [
+    "操作",
+    "操作"
+  ],
+  "Add ACP agent": [
+    "添加 ACP 代理",
+    "新增 ACP 代理"
+  ],
+  "Add Project Folder": [
+    "添加项目文件夹",
+    "新增專案資料夾"
+  ],
+  "Agent Bus": [
+    "代理总线",
+    "代理匯流排"
+  ],
+  "Agent Group": [
+    "代理组",
+    "代理組"
+  ],
+  "Agent Group Canvas": [
+    "代理组画布",
+    "代理組畫布"
+  ],
+  "Agent Group canvas ready": [
+    "代理组画布已就绪",
+    "代理組畫布已就緒"
+  ],
+  "Agent Groups": [
+    "代理组",
+    "代理組"
+  ],
+  "Agents & Workflows": [
+    "代理与工作流",
+    "代理與工作流"
+  ],
+  "All": [
+    "全部",
+    "全部"
+  ],
+  "Agents and groups share the project files by default. A separate Git worktree must be created explicitly. Agents with sufficient permissions can access other linked worktrees.": [
+    "默认情况下，代理和代理组共享项目文件。独立的 Git 工作树需要显式创建。权限允许时，代理仍能访问其他关联工作树。",
+    "預設情況下，代理和代理組共用專案檔案。獨立的 Git 工作樹需要明確建立。權限允許時，代理仍能存取其他關聯工作樹。"
+  ],
+  "All caught up": [
+    "已全部处理",
+    "已全部處理"
+  ],
+  "All settings up to date": [
+    "设置已保存",
+    "設定已儲存"
+  ],
+  "Allow": [
+    "允许",
+    "允許"
+  ],
+  "Allow file edits; prompt on risky commands.": [
+    "允许编辑文件，执行高风险命令前需确认。",
+    "允許編輯檔案，執行高風險命令前需確認。"
+  ],
+  "Allow insecure": [
+    "允许不加密的",
+    "允許不加密的"
+  ],
+  "Answer Interaction": [
+    "回应交互请求",
+    "回應交互請求"
+  ],
+  "Appearance, language, window layout, and keyboard shortcuts.": [
+    "外观、语言、窗口布局和键盘快捷键。",
+    "外觀、語言、視窗佈局和鍵盤快捷鍵。"
+  ],
+  "Applied to Claude SDK, Codex SDK, ACP agents, and native workers. Toggle per-session anytime from the header.": [
+    "适用于 Claude SDK、Codex SDK、ACP 和内置代理。可在会话顶部单独调整。",
+    "適用於 Claude SDK、Codex SDK、ACP 和內置代理。可在會話頂部單獨調整。"
+  ],
+  "Apply & Connect": [
+    "应用并连接",
+    "應用並連接"
+  ],
+  "Apply a prompt profile to an existing active worker": [
+    "向现有代理应用提示词配置",
+    "向現有代理應用提示詞設定"
+  ],
+  "Apply a role profile to a running agent": [
+    "向运行中的代理应用角色配置",
+    "向運行中的代理應用角色設定"
+  ],
+  "Applying…": [
+    "正在应用…",
+    "正在應用…"
+  ],
+  "Approval Inbox": [
+    "待审批",
+    "待審批"
+  ],
+  "Approve": [
+    "批准",
+    "批准"
+  ],
+  "Archive": [
+    "归档",
+    "歸檔"
+  ],
+  "Archived": [
+    "已归档",
+    "已歸檔"
+  ],
+  "Archived (": [
+    "已归档 (",
+    "已歸檔 ("
+  ],
+  "Ask UFOO to route across projects, or type / for commands…": [
+    "让 UFOO 跨项目调度，或输入 / 查看命令…",
+    "讓 UFOO 跨專案調度，或輸入 / 查看命令…"
+  ],
+  "Ask approval before edits & shell commands.": [
+    "编辑文件和执行命令前需批准。",
+    "編輯檔案和執行命令前需批准。"
+  ],
+  "Ask ufoo, type / for commands, or @ to mention an agent…": [
+    "询问 ufoo，输入 / 查看命令，或输入 @ 提及代理…",
+    "詢問 ufoo，輸入 / 查看命令，或輸入 @ 提及代理…"
+  ],
+  "Assign Role": [
+    "分配角色",
+    "分配角色"
+  ],
+  "Assign Role to Agent": [
+    "为代理分配角色",
+    "為代理分配角色"
+  ],
+  "Attach images or files": [
+    "添加图片或文件",
+    "新增圖片或檔案"
+  ],
+  "Attach images or files (or drag & drop / paste)": [
+    "添加图片或文件（支持拖放和粘贴）",
+    "新增圖片或檔案（支持拖放和粘貼）"
+  ],
+  "Attaching": [
+    "正在添加附件",
+    "正在新增附件"
+  ],
+  "Attaching…": [
+    "正在添加附件…",
+    "正在新增附件…"
+  ],
+  "Authentication status, built-in SDKs, and ACP agent extensions.": [
+    "认证状态、内置 SDK 和 ACP 代理扩展。",
+    "認證狀態、內置 SDK 和 ACP 代理擴展。"
+  ],
+  "Auto": [
+    "自动",
+    "自動"
+  ],
+  "Auto arrange workflow": [
+    "自动排列工作流",
+    "自動排列工作流"
+  ],
+  "Auto-Edit": [
+    "自动编辑",
+    "自動編輯"
+  ],
+  "Auto-fill commit message": [
+    "自动填写提交说明",
+    "自動填寫提交說明"
+  ],
+  "Automate your logged-in Chrome tabs via": [
+    "使用以下命令自动操作已登录的 Chrome 标签页",
+    "使用以下命令自動操作已登入的 Chrome 分頁"
+  ],
+  "Available anytime in Settings": [
+    "随时可在设置中打开",
+    "隨時可在設定中打開"
+  ],
+  "Back": [
+    "返回",
+    "返回"
+  ],
+  "Back (⌘[)": [
+    "后退（⌘[）",
+    "後退（⌘[）"
+  ],
+  "Back to document": [
+    "返回文档",
+    "返回文檔"
+  ],
+  "Background Tasks": [
+    "后台任务",
+    "後台任務"
+  ],
+  "System permissions, CLI tools, the background daemon, and the ACP server.": [
+    "系统权限、命令行工具、后台守护进程与 ACP 服务。",
+    "系統權限、命令列工具、背景常駐程式與 ACP 服務。"
+  ],
+  "Balanced reasoning speed and depth": [
+    "平衡推理速度与深度",
+    "平衡推理速度與深度"
+  ],
+  "Bearer token if required": [
+    "Bearer 令牌（如需要）",
+    "Bearer 令牌（如需要）"
+  ],
+  "Review settings, shared files and agent permissions.": [
+    "管理改动审查、共享文件和代理权限。",
+    "管理變更審查、共用檔案和代理權限。"
+  ],
+  "Bring an external agent terminal window forward": [
+    "将外部代理的终端窗口置于前台",
+    "將外部代理的終端視窗置於前台"
+  ],
+  "Browse Built-in Skills": [
+    "浏览内置技能",
+    "瀏覽內置技能"
+  ],
+  "Browse Projects": [
+    "浏览项目",
+    "瀏覽專案"
+  ],
+  "Browse or install built-in ufoo skills and workflows": [
+    "浏览或安装 ufoo 内置技能和工作流",
+    "瀏覽或安裝 ufoo 內置技能和工作流"
+  ],
+  "Browse workspace commands (/)": [
+    "浏览工作区命令（/）",
+    "瀏覽工作區命令（/）"
+  ],
+  "Bus Status": [
+    "总线状态",
+    "匯流排狀態"
+  ],
+  "System Integration": [
+    "系统集成",
+    "系統整合"
+  ],
+  "CLI & Tools": [
+    "CLI 与工具",
+    "CLI 與工具"
+  ],
+  "CLI Handoff & MCP Cooperation": [
+    "CLI 移交与 MCP 协作",
+    "CLI 移交與 MCP 協作"
+  ],
+  "CLI Integration (": [
+    "CLI 集成 (",
+    "CLI 集成 ("
+  ],
+  "CLI Shims (`ufoo` & `ucode`)": [
+    "CLI 启动器（ufoo 和 ucode）",
+    "CLI 啓動器（ufoo 和 ucode）"
+  ],
+  "Cancel": [
+    "取消",
+    "取消"
+  ],
+  "Cancel Task": [
+    "取消任务",
+    "取消任務"
+  ],
+  "Cancel a scheduled task by ID or stop all": [
+    "按 ID 取消任务或停止全部任务",
+    "按 ID 取消任務或停止全部任務"
+  ],
+  "Change an agent's display nickname": [
+    "更改代理的显示昵称",
+    "更改代理的顯示暱稱"
+  ],
+  "Change between Main, Side, and Multi workflow views": [
+    "切换主视图、并排视图和多代理视图",
+    "切換主視圖、並排視圖和多代理視圖"
+  ],
+  "Change decision status": [
+    "更改决策状态",
+    "更改決策狀態"
+  ],
+  "Changes": [
+    "更改",
+    "更改"
+  ],
+  "Check local event bus delivery and queue health": [
+    "检查本地事件总线的投递和队列状态",
+    "檢查本地事件匯流排的投遞和隊列狀態"
+  ],
+  "Check whether the background daemon is healthy": [
+    "检查后台守护进程是否正常",
+    "檢查後台守護進程是否正常"
+  ],
+  "Checking daemon…": [
+    "正在检查守护进程…",
+    "正在檢查守護進程…"
+  ],
+  "Choose Repository Folder…": [
+    "选择仓库文件夹…",
+    "選擇倉庫資料夾…"
+  ],
+  "Choose a different folder": [
+    "选择其他文件夹",
+    "選擇其他資料夾"
+  ],
+  "Choose a local Git repository folder or select an existing workspace below.": [
+    "选择本地 Git 仓库文件夹，或从下方选择已有工作区。",
+    "選擇本地 Git 倉庫資料夾，或從下方選擇已有工作區。"
+  ],
+  "Choose a model for the active provider": [
+    "选择当前服务提供方的模型",
+    "選擇目前服務提供者的模型"
+  ],
+  "Choose a specialized role profile to start": [
+    "选择要启动的角色配置",
+    "選擇要啓動的角色設定"
+  ],
+  "Choose how ufoo and worker agents share the center stage when a project root is selected.": [
+    "选择项目时，设置 ufoo 和工作代理在主区域的排列方式。",
+    "選擇專案時，設定 ufoo 和工作代理在主區域的排列方式。"
+  ],
+  "Cleanly restart the local GlobalDaemon": [
+    "正常重启本地全局守护进程",
+    "正常重啓本地全局守護進程"
+  ],
+  "Clear": [
+    "清空",
+    "清空"
+  ],
+  "Clear All Decisions": [
+    "清除所有决策",
+    "清除所有決策"
+  ],
+  "Clear Closed / Archived": [
+    "清除已关闭或已归档的决策",
+    "清除已關閉或已歸檔的決策"
+  ],
+  "Clear Conversation": [
+    "清空对话",
+    "清空對話"
+  ],
+  "Clear custom agent model or provider override": [
+    "清除自定义模型和服务提供方设置",
+    "清除自定義模型和服務提供者設定"
+  ],
+  "Clear custom ucode provider overrides": [
+    "清除自定义 ucode 服务设置",
+    "清除自定義 ucode 服務設定"
+  ],
+  "Clear messages from the current chat view": [
+    "清空当前聊天视图的消息",
+    "清空目前聊天視圖的消息"
+  ],
+  "Click to edit": [
+    "点击编辑",
+    "點擊編輯"
+  ],
+  "Click to pick a different folder": [
+    "点击选择其他文件夹",
+    "點擊選擇其他資料夾"
+  ],
+  "Close": [
+    "关闭",
+    "關閉"
+  ],
+  "Close Menu": [
+    "关闭菜单",
+    "關閉菜單"
+  ],
+  "Close approval inbox": [
+    "关闭审批箱",
+    "關閉審批箱"
+  ],
+  "Close settings": [
+    "关闭设置",
+    "關閉設定"
+  ],
+  "Close setup": [
+    "关闭设置向导",
+    "關閉設定嚮導"
+  ],
+  "Collapse": [
+    "折叠",
+    "折疊"
+  ],
+  "Collapse project": [
+    "折叠项目",
+    "折疊專案"
+  ],
+  "Command Palette": [
+    "命令面板",
+    "命令面板"
+  ],
+  "Commands": [
+    "命令",
+    "命令"
+  ],
+  "Commit": [
+    "提交",
+    "提交"
+  ],
+  "Commit message (⌘⏎)…": [
+    "提交说明（⌘⏎）…",
+    "提交說明（⌘⏎）…"
+  ],
+  "Completed": [
+    "已完成",
+    "已完成"
+  ],
+  "Configure a custom base URL and API key": [
+    "配置自定义基础 URL 和 API 密钥",
+    "設定自定義基礎 URL 和 API 密鑰"
+  ],
+  "Configure custom API URL and key": [
+    "配置自定义 API 地址和密钥",
+    "設定自定義 API 地址和密鑰"
+  ],
+  "Confirm decision deletion": [
+    "确认删除决策",
+    "確認刪除決策"
+  ],
+  "Connect Zed, JetBrains, Neovim, or any ACP host to ufoo:": [
+    "将 Zed、JetBrains、Neovim 或其他 ACP 客户端连接到 ufoo：",
+    "將 Zed、JetBrains、Neovim 或其他 ACP 客戶端連接到 ufoo："
+  ],
+  "Connect to Ufoo to load models.": [
+    "连接到 Ufoo 以加载模型。",
+    "連接到 Ufoo 以載入模型。"
+  ],
+  "Connected": [
+    "已连接",
+    "已連接"
+  ],
+  "Connecting…": [
+    "正在连接…",
+    "正在連接…"
+  ],
+  "Context": [
+    "上下文",
+    "上下文"
+  ],
+  "Context & Decisions": [
+    "上下文与决策",
+    "上下文與決策"
+  ],
+  "Context Health Check": [
+    "检查上下文",
+    "檢查上下文"
+  ],
+  "Context Overview": [
+    "上下文概览",
+    "上下文概覽"
+  ],
+  "Continue": [
+    "继续",
+    "繼續"
+  ],
+  "Continue thread on…": [
+    "用其他引擎继续对话…",
+    "用其他引擎繼續對話…"
+  ],
+  "Controls thinking budget for supported reasoning models.": [
+    "调整支持推理的模型的思考预算。",
+    "調整支持推理的模型的思考預算。"
+  ],
+  "Conversation": [
+    "对话",
+    "對話"
+  ],
+  "Copied": [
+    "已复制",
+    "已複製"
+  ],
+  "Copy": [
+    "复制",
+    "複製"
+  ],
+  "Copy Link": [
+    "复制链接",
+    "複製鏈接"
+  ],
+  "Copy URL": [
+    "复制地址",
+    "複製地址"
+  ],
+  "Copy cmd": [
+    "复制命令",
+    "複製命令"
+  ],
+  "Copy host key fingerprint": [
+    "复制主机密钥指纹",
+    "複製主機密鑰指紋"
+  ],
+  "Copy install": [
+    "复制安装命令",
+    "複製安裝命令"
+  ],
+  "Copy last reply": [
+    "复制最后一条回复",
+    "複製最後一條回復"
+  ],
+  "Create .ufoo project configuration in this repository": [
+    "在当前仓库中创建 .ufoo 项目配置",
+    "在目前倉庫中創建 .ufoo 專案設定"
+  ],
+  "Create PR": [
+    "创建 PR",
+    "創建 PR"
+  ],
+  "Create Scheduled Task": [
+    "创建定时任务",
+    "創建定時任務"
+  ],
+  "Create, list, or stop recurring background schedules": [
+    "创建、列出或停止周期性后台任务",
+    "創建、列出或停止週期性後台任務"
+  ],
+  "Current Project": [
+    "当前项目",
+    "目前專案"
+  ],
+  "Custom ACP Agents": [
+    "自定义 ACP 代理",
+    "自定義 ACP 代理"
+  ],
+  "Custom API Endpoint": [
+    "自定义 API 端点",
+    "自定義 API 端點"
+  ],
+  "Custom Base URL": [
+    "自定义基础 URL",
+    "自定義基礎 URL"
+  ],
+  "Custom OpenAI Endpoint": [
+    "自定义 OpenAI 端点",
+    "自定義 OpenAI 端點"
+  ],
+  "Custom OpenAI-Compatible Gateway": [
+    "自定义 OpenAI 兼容网关",
+    "自定義 OpenAI 兼容閘道"
+  ],
+  "Custom model ID": [
+    "自定义模型 ID",
+    "自定義模型 ID"
+  ],
+  "Custom model ID…": [
+    "自定义模型 ID…",
+    "自定義模型 ID…"
+  ],
+  "Custom relay": [
+    "自定义中继",
+    "自定義中繼"
+  ],
+  "Cycle Layout": [
+    "切换布局",
+    "切換佈局"
+  ],
+  "Daemon Service": [
+    "守护进程服务",
+    "守護進程服務"
+  ],
+  "Daemon Status": [
+    "守护进程状态",
+    "守護進程狀態"
+  ],
+  "Dark": [
+    "深色",
+    "深色"
+  ],
+  "Decision rationale & implications…": [
+    "决策理由与影响…",
+    "決策理由與影響…"
+  ],
+  "Decision title…": [
+    "决策标题…",
+    "決策標題…"
+  ],
+  "Decisions (": [
+    "决策 (",
+    "決策 ("
+  ],
+  "Decline": [
+    "拒绝",
+    "拒絕"
+  ],
+  "Deep multi-step reasoning for hard problems": [
+    "对复杂问题进行多步推理",
+    "對複雜問題進行多步推理"
+  ],
+  "Default": [
+    "默认",
+    "預設"
+  ],
+  "Default Permission Policy": [
+    "默认权限策略",
+    "預設權限策略"
+  ],
+  "Default Worker Engine": [
+    "默认 Worker 引擎",
+    "預設 Worker 引擎"
+  ],
+  "Default worker engine, authentication status, built-in SDKs, and ACP agent extensions.": [
+    "默认 Worker 引擎、认证状态、内置 SDK 与 ACP 代理扩展。",
+    "預設 Worker 引擎、認證狀態、內置 SDK 與 ACP 代理擴展。"
+  ],
+  "Delete": [
+    "删除",
+    "刪除"
+  ],
+  "Delete decision": [
+    "删除决策",
+    "刪除決策"
+  ],
+  "Delete project": [
+    "删除项目",
+    "刪除專案"
+  ],
+  "Delete session": [
+    "删除会话",
+    "刪除會話"
+  ],
+  "Delete “": [
+    "删除“",
+    "刪除“"
+  ],
+  "Deleting…": [
+    "正在删除…",
+    "正在刪除…"
+  ],
+  "Deliver a direct message to another agent over the bus": [
+    "通过总线向其他代理发送私信",
+    "通過匯流排向其他代理髮送私信"
+  ],
+  "Desktop App Handoff": [
+    "移交至桌面应用",
+    "移交至桌面應用"
+  ],
+  "Detected ACP Extensions": [
+    "已检测到的 ACP 扩展",
+    "已檢測到的 ACP 擴展"
+  ],
+  "Device": [
+    "设备",
+    "設備"
+  ],
+  "Device Label": [
+    "设备名称",
+    "設備名稱"
+  ],
+  "Direct Pair Link": [
+    "直接配对链接",
+    "直接配對鏈接"
+  ],
+  "Direct response without extended reasoning": [
+    "直接回复，不额外推理",
+    "直接回復，不額外推理"
+  ],
+  "Disable": [
+    "禁用",
+    "禁用"
+  ],
+  "Disable LaunchAgent": [
+    "禁用 LaunchAgent",
+    "禁用 LaunchAgent"
+  ],
+  "Disabled": [
+    "已禁用",
+    "已禁用"
+  ],
+  "Discard changes": [
+    "放弃更改",
+    "放棄更改"
+  ],
+  "Disconnect / Unpair": [
+    "断开连接并解除配对",
+    "斷開連接並解除配對"
+  ],
+  "Disconnect link": [
+    "断开连接",
+    "斷開連接"
+  ],
+  "Disconnected": [
+    "已断开连接",
+    "已斷開連接"
+  ],
+  "Dismiss": [
+    "忽略",
+    "忽略"
+  ],
+  "Dismiss all": [
+    "全部忽略",
+    "全部忽略"
+  ],
+  "Dismiss all (": [
+    "全部忽略（",
+    "全部忽略（"
+  ],
+  "Display all tools exposed via the ufoo MCP bridge": [
+    "显示 ufoo MCP 桥接提供的所有工具",
+    "顯示 ufoo MCP 橋接提供的所有工具"
+  ],
+  "Display current provider, model, and runtime config": [
+    "显示当前服务提供方、模型和运行配置",
+    "顯示目前服務提供者、模型和運行設定"
+  ],
+  "Display the active conversation ID": [
+    "显示当前对话 ID",
+    "顯示目前對話 ID"
+  ],
+  "Display the active provider and model": [
+    "显示当前服务提供方和模型",
+    "顯示目前服務提供者和模型"
+  ],
+  "Display ucode provider, model, and endpoint": [
+    "显示 ucode 服务提供方、模型和端点",
+    "顯示 ucode 服務提供者、模型和端點"
+  ],
+  "Dissolve temporary group and remove all links": [
+    "解散临时组并移除所有连接",
+    "解散臨時組並移除所有連接"
+  ],
+  "Drag from a node’s right port to connect agents into a temp group": [
+    "从节点右侧端口拖动连线，将代理加入临时组",
+    "從節點右側端口拖動連線，將代理加入臨時組"
+  ],
+  "Drag to resize · Double-click to reset size": [
+    "拖动调整大小，双击重置",
+    "拖動調整大小，雙擊重置"
+  ],
+  "Drag to resize · Double-click to reset width": [
+    "拖动调整大小，双击重置宽度",
+    "拖動調整大小，雙擊重置寬度"
+  ],
+  "Drop images or files to attach": [
+    "拖入图片或文件以添加附件",
+    "拖入圖片或檔案以新增附件"
+  ],
+  "Durable workspace fact…": [
+    "长期有效的工作区信息…",
+    "長期有效的工作區資訊…"
+  ],
+  "Enable": [
+    "启用",
+    "啓用"
+  ],
+  "Enable LaunchAgent": [
+    "启用 LaunchAgent",
+    "啓用 LaunchAgent"
+  ],
+  "Enable Remote Access": [
+    "启用远程访问",
+    "啓用遠程訪問"
+  ],
+  "Enabled": [
+    "已启用",
+    "已啓用"
+  ],
+  "End-to-end encrypted control for your desktop agents": [
+    "通过端到端加密连接控制桌面代理",
+    "通過端到端加密連接控制桌面代理"
+  ],
+  "End-to-end encrypted session active": [
+    "端到端加密会话已连接",
+    "端到端加密會話已連接"
+  ],
+  "Engines & ACP": [
+    "引擎与 ACP",
+    "引擎與 ACP"
+  ],
+  "Engines & Auth": [
+    "引擎与认证",
+    "引擎與認證"
+  ],
+  "Enter model ID…": [
+    "输入模型 ID…",
+    "輸入模型 ID…"
+  ],
+  "Error": [
+    "错误",
+    "錯誤"
+  ],
+  "Existing Workspaces (": [
+    "已有工作区 (",
+    "已有工作區 ("
+  ],
+  "Expand": [
+    "展开",
+    "展開"
+  ],
+  "Expand project": [
+    "展开项目",
+    "展開專案"
+  ],
+  "Expand to Single-Worker View": [
+    "展开为单代理视图",
+    "展開為單代理視圖"
+  ],
+  "Expired": [
+    "已过期",
+    "已過期"
+  ],
+  "Expose ufoo as an ACP Server": [
+    "将 ufoo 用作 ACP 服务器",
+    "將 ufoo 用作 ACP 伺服器"
+  ],
+  "External CLI MCP Cooperation (Codex)": [
+    "外部 CLI 的 MCP 协作（Codex）",
+    "外部 CLI 的 MCP 協作（Codex）"
+  ],
+  "Extra High": [
+    "极高",
+    "極高"
+  ],
+  "FP:": [
+    "指纹：",
+    "指紋："
+  ],
+  "Failed": [
+    "失败",
+    "失敗"
+  ],
+  "Failed to disable remote access": [
+    "禁用远程访问失败",
+    "禁用遠程訪問失敗"
+  ],
+  "Fastest response with light reasoning": [
+    "少量推理，优先快速回复",
+    "少量推理，優先快速回復"
+  ],
+  "Fetch available models from the configured endpoint": [
+    "从当前端点获取模型列表",
+    "從目前端點獲取模型列表"
+  ],
+  "File edits from ufoo or workers will appear here for review.": [
+    "ufoo 或代理所做的文件更改会显示在这里。",
+    "ufoo 或代理所做的檔案更改會顯示在這裡。"
+  ],
+  "Files": [
+    "文件",
+    "檔案"
+  ],
+  "Files Edited": [
+    "已编辑文件",
+    "已編輯檔案"
+  ],
+  "Fill": [
+    "填入",
+    "填入"
+  ],
+  "Fill ↵": [
+    "填入 ↵",
+    "填入 ↵"
+  ],
+  "Filter models…": [
+    "筛选模型…",
+    "篩選模型…"
+  ],
+  "Fit nodes to view": [
+    "适应视图",
+    "適應視圖"
+  ],
+  "Focus Agent Terminal": [
+    "聚焦代理终端",
+    "聚焦代理終端"
+  ],
+  "Focus solely on the main conversation": [
+    "仅显示主对话",
+    "僅顯示主對話"
+  ],
+  "Forward (⌘])": [
+    "前进（⌘]）",
+    "前進（⌘]）"
+  ],
+  "Full Access": [
+    "完全访问",
+    "完全訪問"
+  ],
+  "General": [
+    "通用",
+    "通用"
+  ],
+  "General & Layout": [
+    "通用与布局",
+    "通用與佈局"
+  ],
+  "Generate Pairing QR & Code": [
+    "生成配对二维码和配对码",
+    "生成配對二維碼和配對碼"
+  ],
+  "Generate QR": [
+    "生成二维码",
+    "生成二維碼"
+  ],
+  "Generate a short-lived one-time QR & pairing code for your phone or remote browser.": [
+    "为手机或远程浏览器生成短时有效的一次性二维码和配对码。",
+    "為手機或遠程瀏覽器生成短時有效的一次性二維碼和配對碼。"
+  ],
+  "Generating ECDH P-256 keys, exchanging cryptographic proof, and opening an encrypted tunnel.": [
+    "正在生成 ECDH P-256 密钥、交换验证信息并建立加密连接。",
+    "正在生成 ECDH P-256 密鑰、交換驗證資訊並建立加密連接。"
+  ],
+  "Generating…": [
+    "正在生成…",
+    "正在生成…"
+  ],
+  "Git & Safety": [
+    "Git 与安全",
+    "Git 與安全"
+  ],
+  "GlobalDaemon Supervisor": [
+    "全局守护进程管理",
+    "全局守護進程管理"
+  ],
+  "Go Back": [
+    "后退",
+    "後退"
+  ],
+  "Go Forward": [
+    "前进",
+    "前進"
+  ],
+  "Group Status": [
+    "代理组状态",
+    "代理組狀態"
+  ],
+  "Hand off current project to Ufoo Desktop": [
+    "将当前项目移交至 Ufoo 桌面端",
+    "將目前專案移交至 Ufoo 桌面端"
+  ],
+  "Hand off to another engine": [
+    "移交给其他引擎",
+    "移交給其他引擎"
+  ],
+  "Health Check": [
+    "运行诊断",
+    "運行診斷"
+  ],
+  "Hide Workspace Inspector": [
+    "隐藏工作区检查器",
+    "隱藏工作區檢查器"
+  ],
+  "Hide Workspace Inspector (⌘⌥B)": [
+    "隐藏工作区检查器（⌘⌥B）",
+    "隱藏工作區檢查器（⌘⌥B）"
+  ],
+  "High": [
+    "高",
+    "高"
+  ],
+  "Host Device ID": [
+    "主机设备 ID",
+    "主機設備 ID"
+  ],
+  "Host Fingerprint": [
+    "主机指纹",
+    "主機指紋"
+  ],
+  "Host unreachable — retrying automatically…": [
+    "无法连接主机，正在自动重试…",
+    "無法連接主機，正在自動重試…"
+  ],
+  "In progress": [
+    "进行中",
+    "進行中"
+  ],
+  "Initialize Workspace": [
+    "初始化工作区",
+    "初始化工作區"
+  ],
+  "Inspect Task": [
+    "查看任务详情",
+    "查看任務詳情"
+  ],
+  "Inspect active group members and runtime state": [
+    "查看活跃成员与运行状态",
+    "查看活躍成員與運行狀態"
+  ],
+  "Inspect active provider and model": [
+    "查看当前服务提供方和模型",
+    "查看目前服務提供者和模型"
+  ],
+  "Inspect global MCP bridge status and exposed tools": [
+    "查看全局 MCP 桥接状态和可用工具",
+    "查看全局 MCP 橋接狀態和可用工具"
+  ],
+  "Inspect or restart the local ufoo background daemon": [
+    "查看或重启本地 ufoo 守护进程",
+    "查看或重啓本地 ufoo 守護進程"
+  ],
+  "Inspect or update main agent and ucode configuration": [
+    "查看或更新主代理和 ucode 的配置",
+    "查看或更新主代理和 ucode 的設定"
+  ],
+  "Inspect, validate, or scaffold a group template": [
+    "查看、验证或创建代理组模板",
+    "查看、驗證或創建代理組模板"
+  ],
+  "Install Shims": [
+    "安装启动器",
+    "安裝啓動器"
+  ],
+  "Install Skills": [
+    "安装技能",
+    "安裝技能"
+  ],
+  "Install a specific skill or 'all'": [
+    "安装指定技能，或使用 all 安装全部",
+    "安裝指定技能，或使用 all 安裝全部"
+  ],
+  "Installed": [
+    "已安装",
+    "已安裝"
+  ],
+  "Jump to workspace, launch worker, switch layout…": [
+    "跳转到工作区、启动代理或切换布局…",
+    "跳轉到工作區、啓動代理或切換佈局…"
+  ],
+  "Keeps": [
+    "通过 macOS LaunchAgent 管理",
+    "通過 macOS LaunchAgent 管理"
+  ],
+  "Key Files": [
+    "关键文件",
+    "關鍵檔案"
+  ],
+  "Keyboard Shortcuts": [
+    "键盘快捷键",
+    "鍵盤快捷鍵"
+  ],
+  "Language": [
+    "语言",
+    "語言"
+  ],
+  "Launch 2+ workers and drag wires between ports to form a temporary group, or run `/group run`.": [
+    "启动至少两个代理并拖动端口连线以创建临时组，也可运行 /group run。",
+    "啓動至少兩個代理並拖動端口連線以創建臨時組，也可運行 /group run。"
+  ],
+  "Launch Solo Role": [
+    "启动独立角色",
+    "啓動獨立角色"
+  ],
+  "Launch Worker Agent": [
+    "启动工作代理",
+    "啓動工作代理"
+  ],
+  "Launch a native ucode coding agent": [
+    "启动原生 ucode 编程代理",
+    "啓動原生 ucode 編程代理"
+  ],
+  "Launch a single worker with a specialized role preset": [
+    "以指定角色预设启动单个代理",
+    "以指定角色預設啓動單個代理"
+  ],
+  "Launch an internal Antigravity (agy) worker agent": [
+    "启动内部 Antigravity（agy）代理",
+    "啓動內部 Antigravity（agy）代理"
+  ],
+  "Launch an internal Claude Code worker agent": [
+    "启动内部 Claude Code 代理",
+    "啓動內部 Claude Code 代理"
+  ],
+  "Launch an internal Codex worker agent": [
+    "启动内部 Codex 代理",
+    "啓動內部 Codex 代理"
+  ],
+  "Launch an internal worker (`ucode`, `codex`, or `claude`) to inspect and steer it alongside ufoo.": [
+    "启动内部代理（ucode、Codex 或 Claude），即可在 ufoo 旁查看并与它对话。",
+    "啓動內部代理（ucode、Codex 或 Claude），即可在 ufoo 旁查看並與它對話。"
+  ],
+  "Launch worker": [
+    "启动代理",
+    "啓動代理"
+  ],
+  "Layout": [
+    "布局",
+    "佈局"
+  ],
+  "Layout: Main": [
+    "布局：主视图",
+    "佈局：主視圖"
+  ],
+  "Layout: Multi": [
+    "布局：多代理",
+    "佈局：多代理"
+  ],
+  "Layout: Side": [
+    "布局：并排",
+    "佈局：並排"
+  ],
+  "Let native": [
+    "允许本机",
+    "允許本機"
+  ],
+  "Light": [
+    "浅色",
+    "淺色"
+  ],
+  "Lightweight .ufoo/ metadata is initialized automatically.": [
+    "将自动初始化 .ufoo/ 项目元数据。",
+    "將自動初始化 .ufoo/ 專案元數據。"
+  ],
+  "Link": [
+    "将",
+    "將"
+  ],
+  "List Connected Agents": [
+    "列出已连接代理",
+    "列出已連接代理"
+  ],
+  "List Decisions": [
+    "列出决策",
+    "列出決策"
+  ],
+  "List MCP Tools": [
+    "列出 MCP 工具",
+    "列出 MCP 工具"
+  ],
+  "List Projects": [
+    "列出项目",
+    "列出專案"
+  ],
+  "List Provider Models": [
+    "列出可用模型",
+    "列出可用模型"
+  ],
+  "List Role Profiles": [
+    "列出角色配置",
+    "列出角色設定"
+  ],
+  "List Scheduled Tasks": [
+    "列出定时任务",
+    "列出定時任務"
+  ],
+  "List Solo Roles": [
+    "列出独立角色",
+    "列出獨立角色"
+  ],
+  "List Tasks": [
+    "列出任务",
+    "列出任務"
+  ],
+  "List Templates": [
+    "列出模板",
+    "列出模板"
+  ],
+  "List available ufoo skills for discovery": [
+    "列出可用的 ufoo 技能",
+    "列出可用的 ufoo 技能"
+  ],
+  "List or switch between running projects": [
+    "列出或切换运行中的项目",
+    "列出或切換運行中的專案"
+  ],
+  "List running projects from registry": [
+    "列出注册表中的运行项目",
+    "列出注冊表中的運行專案"
+  ],
+  "List, inspect, or cancel durable runtime tasks": [
+    "列出、查看或取消持久化任务",
+    "列出、查看或取消持久化任務"
+  ],
+  "Loading available options…": [
+    "正在加载选项…",
+    "正在載入選項…"
+  ],
+  "Loading models…": [
+    "正在加载模型…",
+    "正在載入模型…"
+  ],
+  "Local Coding Engines": [
+    "本地编程引擎",
+    "本地編程引擎"
+  ],
+  "Local-first multi-agent workspace · SDK, ACP & MCP": [
+    "本地优先的多代理工作区 · SDK、ACP 和 MCP",
+    "本地優先的多代理工作區 · SDK、ACP 和 MCP"
+  ],
+  "Low": [
+    "低",
+    "低"
+  ],
+  "MCP Bridge": [
+    "MCP 桥接",
+    "MCP 橋接"
+  ],
+  "MCP Bridge Status": [
+    "MCP 桥接状态",
+    "MCP 橋接狀態"
+  ],
+  "MCP Setup Guide": [
+    "MCP 配置指南",
+    "MCP 設定指南"
+  ],
+  "Main": [
+    "主视图",
+    "主視圖"
+  ],
+  "Main Agent Config": [
+    "主代理配置",
+    "主代理設定"
+  ],
+  "Main Chat View": [
+    "主聊天视图",
+    "主聊天視圖"
+  ],
+  "Main Provider": [
+    "主代理服务提供方",
+    "主代理服務提供者"
+  ],
+  "Main chat alongside one active worker": [
+    "并排显示主聊天和一个活跃代理",
+    "並排顯示主聊天和一個活躍代理"
+  ],
+  "Manage Templates": [
+    "管理模板",
+    "管理模板"
+  ],
+  "Manage native ucode model, base URL, and key": [
+    "管理原生 ucode 模型、基础 URL 和密钥",
+    "管理原生 ucode 模型、基礎 URL 和密鑰"
+  ],
+  "Manage ufoo provider, model, and thinking level": [
+    "管理 ufoo 的服务提供方、模型和思考强度",
+    "管理 ufoo 的服務提供者、模型和思考強度"
+  ],
+  "Managed worktree (": [
+    "托管工作树 (",
+    "托管工作樹 ("
+  ],
+  "Maximum reasoning depth for complex engineering": [
+    "以最大推理深度处理复杂工程问题",
+    "以最大推理深度處理複雜工程問題"
+  ],
+  "Medium": [
+    "中",
+    "中"
+  ],
+  "Med": [
+    "中",
+    "中"
+  ],
+  "XHigh": [
+    "超高",
+    "超高"
+  ],
+  "Max": [
+    "最高",
+    "最高"
+  ],
+  "Persistent": [
+    "持续",
+    "持續"
+  ],
+  "Keep working on long tasks. This may use more tokens.": [
+    "持续推进长任务，可能增加用量。",
+    "持續推進長任務，可能增加用量。"
+  ],
+  "Memory (": [
+    "记忆 (",
+    "記憶 ("
+  ],
+  "Memory title…": [
+    "记忆标题…",
+    "記憶標題…"
+  ],
+  "Mention ↵": [
+    "提及 ↵",
+    "提及 ↵"
+  ],
+  "Merge": [
+    "合并",
+    "合併"
+  ],
+  "Message {name} directly, or drop images & files…": [
+    "给 {name} 发消息，或拖入图片和文件…",
+    "給 {name} 發消息，或拖入圖片和檔案…"
+  ],
+  "Message {name} directly, or type / for commands…": [
+    "给 {name} 发消息，或输入 / 查看命令…",
+    "給 {name} 發消息，或輸入 / 查看命令…"
+  ],
+  "Minimal": [
+    "极低",
+    "極低"
+  ],
+  "Missing": [
+    "未安装",
+    "未安裝"
+  ],
+  "Model": [
+    "模型",
+    "模型"
+  ],
+  "Model & Effort": [
+    "模型与思考强度",
+    "模型與思考強度"
+  ],
+  "Model ID": [
+    "模型 ID",
+    "模型 ID"
+  ],
+  "Models": [
+    "模型",
+    "模型"
+  ],
+  "Models & Provider": [
+    "模型与服务提供方",
+    "模型與服務提供者"
+  ],
+  "More decision actions": [
+    "更多决策操作",
+    "更多決策操作"
+  ],
+  "Multi": [
+    "多代理",
+    "多代理"
+  ],
+  "My iPhone": [
+    "我的 iPhone",
+    "我的 iPhone"
+  ],
+  "Navigate": [
+    "导航",
+    "導航"
+  ],
+  "Needs Login": [
+    "需要登录",
+    "需要登入"
+  ],
+  "Negotiating P2P & verifying E2EE keys…": [
+    "正在协商点对点连接并校验加密密钥…",
+    "正在協商點對點連接並校驗加密密鑰…"
+  ],
+  "New Conversation": [
+    "新建对话",
+    "新建對話"
+  ],
+  "New Session": [
+    "新会话",
+    "新會話"
+  ],
+  "New {name} worker": [
+    "启动 {name} 代理",
+    "啓動 {name} 代理"
+  ],
+  "No active workers": [
+    "暂无活跃代理",
+    "暫無活躍代理"
+  ],
+  "No durable entries in `.ufoo/memory/`": [
+    ".ufoo/memory/ 中暂无持久记录",
+    ".ufoo/memory/ 中暫無持久記錄"
+  ],
+  "No matching commands": [
+    "没有匹配的命令",
+    "沒有匹配的命令"
+  ],
+  "No matching files": [
+    "没有匹配的文件",
+    "沒有匹配的檔案"
+  ],
+  "No models available. You can enter a model ID manually.": [
+    "暂无可用模型，可手动输入模型 ID。",
+    "暫無可用模型，可手動輸入模型 ID。"
+  ],
+  "No models matching “": [
+    "没有匹配的模型：“",
+    "沒有匹配的模型：“"
+  ],
+  "No paired devices yet. Generate a QR code above to connect your phone or browser.": [
+    "暂无已配对设备。请在上方生成二维码以连接手机或浏览器。",
+    "暫無已配對設備。請在上方生成二維碼以連接手機或瀏覽器。"
+  ],
+  "No preset models reported": [
+    "没有预设模型",
+    "沒有預設模型"
+  ],
+  "No project selected": [
+    "未选择项目",
+    "未選擇專案"
+  ],
+  "No projects registered yet": [
+    "尚未添加项目",
+    "尚未新增專案"
+  ],
+  "No signed-in primary engine detected yet. Sign in above and re-scan, or configure a Custom Gateway in Settings later.": [
+    "尚未检测到已登录的主引擎。请在上方登录并重新扫描，或稍后在设置中配置自定义网关。",
+    "尚未檢測到已登入的主引擎。請在上方登入並重新掃描，或稍後在設定中設定自定義閘道。"
+  ],
+  "No tool approvals or agent confirmation prompts are waiting for you right now.": [
+    "当前没有待审批的工具调用或待确认的问题。",
+    "目前沒有待審批的工具調用或待確認的問題。"
+  ],
+  "None": [
+    "无",
+    "無"
+  ],
+  "Not installed": [
+    "未安装",
+    "未安裝"
+  ],
+  "Offline": [
+    "离线",
+    "離線"
+  ],
+  "One-Time Pairing Code": [
+    "一次性配对码",
+    "一次性配對碼"
+  ],
+  "One-time 8-char code": [
+    "一次性 8 位配对码",
+    "一次性 8 位配對碼"
+  ],
+  "Online ·": [
+    "在线 ·",
+    "在線 ·"
+  ],
+  "Open": [
+    "打开",
+    "打開"
+  ],
+  "Open Approval Inbox": [
+    "打开审批箱",
+    "打開審批箱"
+  ],
+  "Open Folder…": [
+    "打开文件夹…",
+    "打開資料夾…"
+  ],
+  "Open Project Path": [
+    "打开项目路径",
+    "打開專案路徑"
+  ],
+  "Open Projects Menu": [
+    "打开项目菜单",
+    "打開專案菜單"
+  ],
+  "Open Settings": [
+    "打开设置",
+    "打開設定"
+  ],
+  "Open a Workspace": [
+    "打开工作区",
+    "打開工作區"
+  ],
+  "Open another project directory in global mode": [
+    "在全局模式下打开另一个项目目录",
+    "在全局模式下打開另一個專案目錄"
+  ],
+  "Open in Files Inspector": [
+    "在文件面板中打开",
+    "在檔案面板中打開"
+  ],
+  "Open in Single-Worker View": [
+    "在单代理视图中打开",
+    "在單代理視圖中打開"
+  ],
+  "Open the project menu to pick a workspace and review its Git changes, docs, and context.": [
+    "打开项目菜单，选择工作区以查看 Git 更改、文件和上下文。",
+    "打開專案菜單，選擇工作區以查看 Git 更改、檔案和上下文。"
+  ],
+  "Optional integrations for terminal handoff and external native CLI collaboration.": [
+    "可选集成，用于终端移交及与外部 CLI 协作。",
+    "可選集成，用於終端移交及與外部 CLI 協作。"
+  ],
+  "Optional note or instructions for {name}…": [
+    "给 {name} 的备注或指令（可选）…",
+    "給 {name} 的備注或指令（可選）…"
+  ],
+  "Optional note or instructions…": [
+    "备注或指令（可选）…",
+    "備注或指令（可選）…"
+  ],
+  "Or type a custom reply for {name}…": [
+    "或输入给 {name} 的自定义回复…",
+    "或輸入給 {name} 的自定義回復…"
+  ],
+  "Or type a custom reply…": [
+    "或输入自定义回复…",
+    "或輸入自定義回復…"
+  ],
+  "Other Projects Waiting for You": [
+    "其他待处理的项目",
+    "其他待處理的專案"
+  ],
+  "Pair & Connect": [
+    "配对并连接",
+    "配對並連接"
+  ],
+  "Pair New Device": [
+    "配对新设备",
+    "配對新設備"
+  ],
+  "Paired": [
+    "已配对",
+    "已配對"
+  ],
+  "Paired Devices": [
+    "已配对设备",
+    "已配對設備"
+  ],
+  "Paired Host": [
+    "已配对的主机",
+    "已配對的主機"
+  ],
+  "Pairing": [
+    "正在配对",
+    "正在配對"
+  ],
+  "Pairing Code": [
+    "配对码",
+    "配對碼"
+  ],
+  "Pairing with Host…": [
+    "正在与主机配对…",
+    "正在與主機配對…"
+  ],
+  "Participating agents": [
+    "参与代理",
+    "參與代理"
+  ],
+  "Paused": [
+    "已暂停",
+    "已暫停"
+  ],
+  "Pending": [
+    "待处理",
+    "待處理"
+  ],
+  "Permission": [
+    "权限",
+    "權限"
+  ],
+  "Permission: Auto-Edit": [
+    "权限：自动编辑",
+    "權限：自動編輯"
+  ],
+  "Permission: Full Access": [
+    "权限：完全访问",
+    "權限：完全訪問"
+  ],
+  "Permission: Supervised": [
+    "权限：受监督",
+    "權限：受監督"
+  ],
+  "Personal Remote Web URL": [
+    "个人远程 Web 地址",
+    "個人遠程 Web 地址"
+  ],
+  "Pick a workflow template to launch a coordinated group": [
+    "选择工作流模板并启动代理组",
+    "選擇工作流模板並啓動代理組"
+  ],
+  "Pin": [
+    "置顶",
+    "置頂"
+  ],
+  "Pinned": [
+    "已置顶",
+    "已置頂"
+  ],
+  "Preview Demo": [
+    "预览演示",
+    "預覽演示"
+  ],
+  "Primary Engines & Auth": [
+    "主引擎与认证",
+    "主引擎與認證"
+  ],
+  "Primary Orchestrator & SDK Workers": [
+    "主控代理与 SDK 代理",
+    "主控代理與 SDK 代理"
+  ],
+  "Project": [
+    "项目",
+    "專案"
+  ],
+  "Project Orchestrator (ufoo-agent)": [
+    "项目主控（ufoo-agent）",
+    "專案主控（ufoo-agent）"
+  ],
+  "Project archived": [
+    "项目已归档",
+    "專案已歸檔"
+  ],
+  "Project options": [
+    "项目选项",
+    "專案選項"
+  ],
+  "Project pinned": [
+    "项目已置顶",
+    "專案已置頂"
+  ],
+  "Project removed": [
+    "项目已移除",
+    "專案已移除"
+  ],
+  "Project unpinned": [
+    "已取消项目置顶",
+    "已取消專案置頂"
+  ],
+  "Projects": [
+    "项目",
+    "專案"
+  ],
+  "Protected by ECDH P-256 + HKDF-SHA256 + AES-256-GCM. Relay servers only forward opaque ciphertext and cannot inspect transcripts or approvals.": [
+    "使用 ECDH P-256、HKDF-SHA256 和 AES-256-GCM 加密。中继服务器仅转发密文，无法读取对话或审批内容。",
+    "使用 ECDH P-256、HKDF-SHA256 和 AES-256-GCM 加密。中繼伺服器僅轉發密文，無法讀取對話或審批內容。"
+  ],
+  "Provider default": [
+    "服务提供方默认值",
+    "服務提供者預設值"
+  ],
+  "Push": [
+    "推送",
+    "推送"
+  ],
+  "Push branch": [
+    "推送分支",
+    "推送分支"
+  ],
+  "Message {name}… (Enter to queue, ⌥⏎ to insert after this step)": [
+    "给 {name} 追加消息…（Enter 排队，⌥⏎ 本步结束后插入）",
+    "給 {name} 追加消息…（Enter 排隊，⌥⏎ 本步結束後插入）"
+  ],
+  "Message {name}… (Enter to queue, ⌥⏎ to send next)": [
+    "给 {name} 追加消息…（Enter 排队，⌥⏎ 优先发送）",
+    "給 {name} 追加消息…（Enter 排隊，⌥⏎ 優先發送）"
+  ],
+  "Queue follow-up": [
+    "排队发送",
+    "排隊發送"
+  ],
+  "Queue (Enter) · Insert after the current step (⌥⏎)": [
+    "Enter 排队，⌥⏎ 当前步骤结束后插入",
+    "Enter 排隊，⌥⏎ 目前步驟結束後插入"
+  ],
+  "Queue (Enter) · Send next (⌥⏎)": [
+    "Enter 排队，⌥⏎ 优先发送",
+    "Enter 排隊，⌥⏎ 優先發送"
+  ],
+  "Insert after the current step": [
+    "当前步骤结束后插入",
+    "目前步驟結束後插入"
+  ],
+  "Send next": [
+    "优先发送",
+    "優先發送"
+  ],
+  "Answer the pending question first": [
+    "请先回答当前问题",
+    "請先回答目前的問題"
+  ],
+  "Queued": [
+    "排队中",
+    "排隊中"
+  ],
+  "Quick reasoning for straightforward tasks": [
+    "快速处理简单任务",
+    "快速處理簡單任務"
+  ],
+  "Re-check": [
+    "重新检测",
+    "重新檢測"
+  ],
+  "Ready": [
+    "就绪",
+    "就緒"
+  ],
+  "Reasoning Effort": [
+    "推理强度",
+    "推理強度"
+  ],
+  "Reconnect": [
+    "重新连接",
+    "重新連接"
+  ],
+  "Reconnecting": [
+    "正在重新连接",
+    "正在重新連接"
+  ],
+  "Reconnecting to host…": [
+    "正在重新连接主机…",
+    "正在重新連接主機…"
+  ],
+  "Reconnecting…": [
+    "正在重新连接…",
+    "正在重新連接…"
+  ],
+  "Refresh": [
+    "刷新",
+    "重新整理"
+  ],
+  "Refresh daemon status": [
+    "刷新守护进程状态",
+    "重新整理守護進程狀態"
+  ],
+  "Refresh remote status": [
+    "刷新远程连接状态",
+    "重新整理遠程連接狀態"
+  ],
+  "Regenerate QR": [
+    "重新生成二维码",
+    "重新生成二維碼"
+  ],
+  "Relay": [
+    "中继",
+    "中繼"
+  ],
+  "Relay Auth Token": [
+    "中继认证令牌",
+    "中繼認證令牌"
+  ],
+  "Relay E2EE": [
+    "中继端到端加密",
+    "中繼端到端加密"
+  ],
+  "Relay Endpoint": [
+    "中继端点",
+    "中繼端點"
+  ],
+  "Relay URL": [
+    "中继地址",
+    "中繼地址"
+  ],
+  "Relay:": [
+    "中继：",
+    "中繼："
+  ],
+  "Reload Window": [
+    "重新加载窗口",
+    "重新載入視窗"
+  ],
+  "Remote Access": [
+    "远程访问",
+    "遠程訪問"
+  ],
+  "Remote Access & Mobile": [
+    "远程访问与移动端",
+    "遠程訪問與移動端"
+  ],
+  "Remote Access & Mobile Pairing": [
+    "远程访问与移动设备配对",
+    "遠程訪問與移動設備配對"
+  ],
+  "Remote access disabled": [
+    "远程访问已禁用",
+    "遠程訪問已禁用"
+  ],
+  "Remove": [
+    "移除",
+    "移除"
+  ],
+  "Remove attachment": [
+    "移除附件",
+    "移除附件"
+  ],
+  "Remove custom ACP agent": [
+    "移除自定义 ACP 代理",
+    "移除自定義 ACP 代理"
+  ],
+  "Remove this project from the sidebar and clear its saved sidebar preferences? Files and chat history stay on disk.": [
+    "从侧栏移除此项目并清除侧栏偏好？项目文件和聊天记录将保留。",
+    "從側邊欄移除此專案並清除側邊欄偏好？專案檔案和聊天記錄將保留。"
+  ],
+  "Rename": [
+    "重命名",
+    "重命名"
+  ],
+  "Rename Agent": [
+    "重命名代理",
+    "重命名代理"
+  ],
+  "Rename archived session": [
+    "重命名已归档会话",
+    "重命名已歸檔會話"
+  ],
+  "Rename session": [
+    "重命名会话",
+    "重命名會話"
+  ],
+  "Render the topology diagram for the active group": [
+    "显示当前代理组的拓扑图",
+    "顯示目前代理組的拓撲圖"
+  ],
+  "Reply to a pending runtime approval or question by ID": [
+    "按 ID 回应待处理的审批或问题",
+    "按 ID 回應待處理的審批或問題"
+  ],
+  "Reply to question…": [
+    "回复问题…",
+    "回復問題…"
+  ],
+  "Reply to {name}'s question…": [
+    "回复 {name} 的问题…",
+    "回復 {name} 的問題…"
+  ],
+  "Reply…": [
+    "回复…",
+    "回復…"
+  ],
+  "Reset Agent Config": [
+    "重置代理配置",
+    "重置代理設定"
+  ],
+  "Reset ucode Config": [
+    "重置 ucode 配置",
+    "重置 ucode 設定"
+  ],
+  "Reset zoom (100%)": [
+    "重置缩放（100%）",
+    "重置縮放（100%）"
+  ],
+  "Resize workspace inspector": [
+    "调整工作区检查器大小",
+    "調整工作區檢查器大小"
+  ],
+  "Resolved": [
+    "已解决",
+    "已解決"
+  ],
+  "Restart Daemon": [
+    "重启守护进程",
+    "重啓守護進程"
+  ],
+  "Restore a previous internal worker session or group": [
+    "恢复之前的内部代理会话或代理组",
+    "恢復之前的內部代理會話或代理組"
+  ],
+  "Resume": [
+    "恢复",
+    "恢復"
+  ],
+  "Resume Session": [
+    "恢复会话",
+    "恢復會話"
+  ],
+  "Retry Now": [
+    "立即重试",
+    "立即重試"
+  ],
+  "Return to Chat": [
+    "返回聊天",
+    "返回聊天"
+  ],
+  "Reuses your local Claude Code, Codex, and ACP credentials directly.": [
+    "直接使用本机的 Claude Code、Codex 和 ACP 凭据。",
+    "直接使用本機的 Claude Code、Codex 和 ACP 憑據。"
+  ],
+  "Revert": [
+    "还原",
+    "還原"
+  ],
+  "Review architectural decisions and shared context health": [
+    "查看架构决策和共享上下文状态",
+    "查看架構決策和共享上下文狀態"
+  ],
+  "Review open decisions and archive those that are resolved or obsolete.": [
+    "检查待处理的决策，归档已解决或过时的条目。",
+    "檢查待處理的決策，歸檔已解決或過時的條目。"
+  ],
+  "Revoke": [
+    "撤销",
+    "撤銷"
+  ],
+  "Revoking…": [
+    "正在撤销…",
+    "正在撤銷…"
+  ],
+  "Run Group Template": [
+    "运行代理组模板",
+    "運行代理組模板"
+  ],
+  "Run Setup & Auth Wizard": [
+    "运行设置与认证向导",
+    "運行設定與認證嚮導"
+  ],
+  "Run diagnostics on workspace setup and AI providers": [
+    "检查工作区配置和 AI 服务",
+    "檢查工作區設定和 AI 服務"
+  ],
+  "Run ↵": [
+    "运行 ↵",
+    "運行 ↵"
+  ],
+  "Run, inspect, or stop multi-agent workflow groups": [
+    "启动、查看或停止多代理工作流",
+    "啓動、查看或停止多代理工作流"
+  ],
+  "Save": [
+    "保存",
+    "儲存"
+  ],
+  "Save Changes": [
+    "保存更改",
+    "儲存更改"
+  ],
+  "Save Decision": [
+    "保存决策",
+    "儲存決策"
+  ],
+  "Save Memory": [
+    "保存记忆",
+    "儲存記憶"
+  ],
+  "Save the gateway settings to load its model list.": [
+    "保存网关设置后即可加载模型列表。",
+    "儲存閘道設定後即可載入模型列表。"
+  ],
+  "Saving…": [
+    "正在保存…",
+    "正在儲存…"
+  ],
+  "Scheduled": [
+    "已计划",
+    "已計劃"
+  ],
+  "Scheduled Tasks": [
+    "定时任务",
+    "定時任務"
+  ],
+  "Scroll agents left": [
+    "向左查看代理",
+    "向左查看代理"
+  ],
+  "Scroll agents right": [
+    "向右查看代理",
+    "向右查看代理"
+  ],
+  "Search & Commands": [
+    "搜索与命令",
+    "搜索與命令"
+  ],
+  "Search & Commands (⌘K)": [
+    "搜索与命令（⌘K）",
+    "搜索與命令（⌘K）"
+  ],
+  "Search files…": [
+    "搜索文件…",
+    "搜索檔案…"
+  ],
+  "Select Model": [
+    "选择模型",
+    "選擇模型"
+  ],
+  "Select a changed file above to review its diff.": [
+    "选择上方已更改的文件以查看差异。",
+    "選擇上方已更改的檔案以查看差異。"
+  ],
+  "Select a model": [
+    "选择模型",
+    "選擇模型"
+  ],
+  "Select an option above, or type a custom reply below": [
+    "选择上方选项，或在下方输入回复",
+    "選擇上方選項，或在下方輸入回復"
+  ],
+  "Select reasoning intensity level": [
+    "选择推理强度级别",
+    "選擇推理強度級別"
+  ],
+  "Send": [
+    "发送",
+    "發送"
+  ],
+  "Send Message to Agent": [
+    "给代理发消息",
+    "給代理髮消息"
+  ],
+  "Send bus message to @{name}…": [
+    "通过总线给 @{name} 发消息…",
+    "通過匯流排給 @{name} 發消息…"
+  ],
+  "Send messages, list, or rename connected agents": [
+    "发送消息、列出或重命名已连接的代理",
+    "發送消息、列出或重命名已連接的代理"
+  ],
+  "Send now": [
+    "立即发送",
+    "立即發送"
+  ],
+  "Session & View": [
+    "会话与视图",
+    "會話與視圖"
+  ],
+  "Session archived": [
+    "会话已归档",
+    "會話已歸檔"
+  ],
+  "Session deleted": [
+    "会话已删除",
+    "會話已刪除"
+  ],
+  "Session options": [
+    "会话选项",
+    "會話選項"
+  ],
+  "Session pinned": [
+    "会话已置顶",
+    "會話已置頂"
+  ],
+  "Session unpinned": [
+    "已取消会话置顶",
+    "已取消會話置頂"
+  ],
+  "Set Provider / Model": [
+    "设置服务提供方和模型",
+    "設定服務提供者和模型"
+  ],
+  "Set provider and model directly": [
+    "直接设置服务提供方与模型",
+    "直接設定服務提供者與模型"
+  ],
+  "Set ucode provider, model, URL, or API key": [
+    "设置 ucode 服务提供方、模型、URL 或 API 密钥",
+    "設定 ucode 服務提供者、模型、URL 或 API 密鑰"
+  ],
+  "Settings": [
+    "设置",
+    "設定"
+  ],
+  "Settings (⌘,)": [
+    "设置（⌘,）",
+    "設定（⌘,）"
+  ],
+  "Settings Overview": [
+    "设置概览",
+    "設定概覽"
+  ],
+  "Settings saved": [
+    "设置已保存",
+    "設定已儲存"
+  ],
+  "Settings → Remote Access": [
+    "设置 → 远程访问",
+    "設定 → 遠程訪問"
+  ],
+  "Setup Ufoo": [
+    "设置 Ufoo",
+    "設定 Ufoo"
+  ],
+  "Setup Wizard": [
+    "设置向导",
+    "設定嚮導"
+  ],
+  "Shared across GUI and CLI daemon.": [
+    "图形界面和 CLI 守护进程共用。",
+    "圖形介面和 CLI 守護進程共用。"
+  ],
+  "Shared with CLI daemon": [
+    "与 CLI 守护进程共享",
+    "與 CLI 守護進程共享"
+  ],
+  "Show": [
+    "显示",
+    "顯示"
+  ],
+  "Show Current Provider": [
+    "查看当前服务提供方",
+    "查看目前服務提供者"
+  ],
+  "Show Main Agent Config": [
+    "查看主代理配置",
+    "查看主代理設定"
+  ],
+  "Show Session Info": [
+    "查看会话信息",
+    "查看會話資訊"
+  ],
+  "Show Sidebar": [
+    "显示侧栏",
+    "顯示側邊欄"
+  ],
+  "Show Sidebar (⌘B)": [
+    "显示侧栏（⌘B）",
+    "顯示側邊欄（⌘B）"
+  ],
+  "Show Workspace Inspector": [
+    "显示工作区检查器",
+    "顯示工作區檢查器"
+  ],
+  "Show Workspace Inspector (⌘⌥B)": [
+    "显示工作区检查器（⌘⌥B）",
+    "顯示工作區檢查器（⌘⌥B）"
+  ],
+  "Show active agents, tasks, and daemon health summary": [
+    "查看活跃代理、任务和守护进程状态",
+    "查看活躍代理、任務和守護進程狀態"
+  ],
+  "Show active and recent durable tasks": [
+    "显示活跃及最近的持久化任务",
+    "顯示活躍及最近的持久化任務"
+  ],
+  "Show active project path": [
+    "显示当前项目路径",
+    "顯示目前專案路徑"
+  ],
+  "Show all active internal and MCP agents": [
+    "查看所有活跃的内部代理和 MCP 代理",
+    "查看所有活躍的內部代理和 MCP 代理"
+  ],
+  "Show all active recurring cron jobs": [
+    "显示所有活跃的 cron 任务",
+    "顯示所有活躍的 cron 任務"
+  ],
+  "Show all available group workflow templates": [
+    "查看可用的代理组工作流模板",
+    "查看可用的代理組工作流模板"
+  ],
+  "Show all available solo role profiles": [
+    "查看可用的独立角色配置",
+    "查看可用的獨立角色設定"
+  ],
+  "Show available prompt profiles": [
+    "查看可用的提示词配置",
+    "查看可用的提示詞設定"
+  ],
+  "Show global MCP server connection state": [
+    "显示全局 MCP 服务器连接状态",
+    "顯示全局 MCP 伺服器連接狀態"
+  ],
+  "Show less": [
+    "收起",
+    "收起"
+  ],
+  "Show setup instructions for external AI clients": [
+    "查看外部 AI 客户端的配置说明",
+    "查看外部 AI 客戶端的設定說明"
+  ],
+  "Show shared decisions and durable memory status": [
+    "查看共享决策和持久记忆的状态",
+    "查看共享決策和持久記憶的狀態"
+  ],
+  "Show ucode Config": [
+    "查看 ucode 配置",
+    "查看 ucode 設定"
+  ],
+  "Show ufoo workspace protocol overview": [
+    "查看 ufoo 工作区协议概览",
+    "查看 ufoo 工作區協議概覽"
+  ],
+  "Shut down a currently running group": [
+    "关闭运行中的代理组",
+    "關閉運行中的代理組"
+  ],
+  "Side": [
+    "并排",
+    "並排"
+  ],
+  "Side pane ready for workers": [
+    "侧栏已就绪",
+    "側邊欄已就緒"
+  ],
+  "Side-by-Side View": [
+    "并排视图",
+    "並排視圖"
+  ],
+  "Sign in": [
+    "登录",
+    "登入"
+  ],
+  "Skills & Presets": [
+    "技能与预设",
+    "技能與預設"
+  ],
+  "Skip": [
+    "跳过",
+    "跳過"
+  ],
+  "Skipped": [
+    "已跳过",
+    "已跳過"
+  ],
+  "Solo Role Agent": [
+    "独立角色代理",
+    "獨立角色代理"
+  ],
+  "Stage": [
+    "暂存",
+    "暫存"
+  ],
+  "Staged": [
+    "已暂存",
+    "已暫存"
+  ],
+  "Standalone Coding Agent (ucode)": [
+    "独立编程代理（ucode）",
+    "獨立編程代理（ucode）"
+  ],
+  "Start Daemon": [
+    "启动守护进程",
+    "啓動守護進程"
+  ],
+  "Start a clean ufoo conversation with current settings": [
+    "使用当前设置开始新的 ufoo 对话",
+    "使用目前設定開始新的 ufoo 對話"
+  ],
+  "Start a fresh conversation or inspect session info": [
+    "新建对话或查看会话信息",
+    "新建對話或查看會話資訊"
+  ],
+  "Start a fresh main conversation (/session new)": [
+    "开始新的主会话（/session new）",
+    "開始新的主會話（/session new）"
+  ],
+  "Start a new recurring task with an optional title": [
+    "启动新的周期性任务，可指定标题",
+    "啓動新的週期性任務，可指定標題"
+  ],
+  "Start a new ucode, Codex, Claude, or Antigravity worker in this project": [
+    "在此项目中启动 ucode、Codex、Claude 或 Antigravity",
+    "在此專案中啓動 ucode、Codex、Claude 或 Antigravity"
+  ],
+  "Start the local daemon if stopped": [
+    "启动已停止的本地守护进程",
+    "啓動已停止的本地守護進程"
+  ],
+  "Stop Daemon": [
+    "停止守护进程",
+    "停止守護進程"
+  ],
+  "Stop Group": [
+    "停止代理组",
+    "停止代理組"
+  ],
+  "Stop Scheduled Task": [
+    "停止定时任务",
+    "停止定時任務"
+  ],
+  "Stop a running task by its run ID": [
+    "按运行 ID 停止任务",
+    "按運行 ID 停止任務"
+  ],
+  "Stop current turn": [
+    "停止当前回复",
+    "停止目前回復"
+  ],
+  "Stop the running local daemon": [
+    "停止正在运行的本地守护进程",
+    "停止正在運行的本地守護進程"
+  ],
+  "Stopped": [
+    "已停止",
+    "已停止"
+  ],
+  "Supervised": [
+    "受监督",
+    "受監督"
+  ],
+  "Switch & Review": [
+    "切换并查看",
+    "切換並查看"
+  ],
+  "Switch Layout": [
+    "切换布局",
+    "切換佈局"
+  ],
+  "Switch Project": [
+    "切换项目",
+    "切換專案"
+  ],
+  "Switch active model and thinking intensity for ufoo": [
+    "切换 ufoo 当前使用的模型与思考强度",
+    "切換 ufoo 目前使用的模型與思考強度"
+  ],
+  "Switch active project by index or path": [
+    "按索引或路径切换当前项目",
+    "按索引或路徑切換目前專案"
+  ],
+  "Switch conversation": [
+    "切换对话",
+    "切換對話"
+  ],
+  "Switch main agent to default Claude model": [
+    "切换主代理到 Claude 默认模型",
+    "切換主代理到 Claude 預設模型"
+  ],
+  "Switch main agent to default Codex model": [
+    "切换主代理到 Codex 默认模型",
+    "切換主代理到 Codex 預設模型"
+  ],
+  "Switch the AI provider powering the ufoo main agent": [
+    "切换 ufoo 主代理使用的 AI 服务",
+    "切換 ufoo 主代理使用的 AI 服務"
+  ],
+  "Synced": [
+    "已同步",
+    "已同步"
+  ],
+  "System": [
+    "跟随系统",
+    "跟隨系統"
+  ],
+  "Tags (comma-separated, e.g. runtime, auth)": [
+    "标签（以英文逗号分隔，例如 runtime, auth）",
+    "標籤（以英文逗號分隔，例如 runtime, auth）"
+  ],
+  "Target this worker in the composer": [
+    "在输入框中选择此代理",
+    "在輸入框中選擇此代理"
+  ],
+  "Theme": [
+    "主题",
+    "主題"
+  ],
+  "Thinking": [
+    "思考中",
+    "思考中"
+  ],
+  "Thinking Effort": [
+    "思考强度",
+    "思考強度"
+  ],
+  "Thinking…": [
+    "思考中…",
+    "思考中…"
+  ],
+  "This Conversation": [
+    "当前对话",
+    "目前對話"
+  ],
+  "This Device": [
+    "本机",
+    "本機"
+  ],
+  "This Mac": [
+    "本机 Mac",
+    "本機 Mac"
+  ],
+  "This stops the session if running and permanently removes its registration, pin, and local state. Use": [
+    "这会停止正在运行的会话，并永久移除其注册记录、置顶和本地状态。选择",
+    "這會停止正在運行的會話，並永久移除其注冊記錄、置頂和本地狀態。選擇"
+  ],
+  "Thought": [
+    "思考",
+    "思考"
+  ],
+  "Toggle Inspector": [
+    "切换检查器",
+    "切換檢查器"
+  ],
+  "Toggle Sidebar": [
+    "切换侧栏",
+    "切換側邊欄"
+  ],
+  "Toggle Sidebar (⌘B)": [
+    "切换侧栏（⌘B）",
+    "切換側邊欄（⌘B）"
+  ],
+  "Type custom instruction or reply…": [
+    "输入指令或回复…",
+    "輸入指令或回復…"
+  ],
+  "Type your reply below and press Enter": [
+    "输入回复，然后按 Enter 发送",
+    "輸入回復，然後按 Enter 發送"
+  ],
+  "UI Render Error": [
+    "界面显示异常",
+    "介面顯示異常"
+  ],
+  "Bridged": [
+    "桥接",
+    "橋接"
+  ],
+  "Fixed": [
+    "固定",
+    "固定"
+  ],
+  "Provider": [
+    "服务提供方",
+    "服務提供者"
+  ],
+  "Same as Ufoo": [
+    "跟随 Ufoo",
+    "跟隨 Ufoo"
+  ],
+  "Signed in": [
+    "已登录",
+    "已登入"
+  ],
+  "Ufoo Provider": [
+    "Ufoo 服务提供方",
+    "Ufoo 服務提供者"
+  ],
+  "Ufoo Remote": [
+    "Ufoo 远程连接",
+    "Ufoo 遠程連接"
+  ],
+  "Unattended execution without prompts.": [
+    "自动执行，无需确认。",
+    "自動執行，無需確認。"
+  ],
+  "Ungroup": [
+    "解散组",
+    "解散組"
+  ],
+  "Unmanaged": [
+    "未托管",
+    "未托管"
+  ],
+  "Unpair": [
+    "解除配对",
+    "解除配對"
+  ],
+  "Unpin": [
+    "取消置顶",
+    "取消置頂"
+  ],
+  "Unsaved changes": [
+    "有未保存的更改",
+    "有未儲存的更改"
+  ],
+  "Unstage": [
+    "取消暂存",
+    "取消暫存"
+  ],
+  "Update available": [
+    "有可用更新",
+    "有可用更新"
+  ],
+  "Update ucode Config": [
+    "更新 ucode 配置",
+    "更新 ucode 設定"
+  ],
+  "Use": [
+    "使用",
+    "使用"
+  ],
+  "Use Antigravity for the ufoo main agent": [
+    "使用 Antigravity 作为 ufoo 主代理",
+    "使用 Antigravity 作為 ufoo 主代理"
+  ],
+  "Use Claude Default": [
+    "使用 Claude 默认模型",
+    "使用 Claude 預設模型"
+  ],
+  "Use Claude for the ufoo main agent": [
+    "使用 Claude 作为 ufoo 主代理",
+    "使用 Claude 作為 ufoo 主代理"
+  ],
+  "Use Codex Default": [
+    "使用 Codex 默认模型",
+    "使用 Codex 預設模型"
+  ],
+  "Use Codex for the ufoo main agent": [
+    "使用 Codex 作为 ufoo 主代理",
+    "使用 Codex 作為 ufoo 主代理"
+  ],
+  "Use Kimi Code for the ufoo main agent": [
+    "使用 Kimi Code 作为 ufoo 主代理",
+    "使用 Kimi Code 作為 ufoo 主代理"
+  ],
+  "Use default": [
+    "使用默认值",
+    "使用預設值"
+  ],
+  "Verify shared context files and index integrity": [
+    "验证共享上下文文件和索引的完整性",
+    "驗證共享上下文檔案和索引的完整性"
+  ],
+  "View detailed state for a specific task run ID": [
+    "按运行 ID 查看任务的详细状态",
+    "按運行 ID 查看任務的詳細狀態"
+  ],
+  "View open and recorded architectural decisions": [
+    "查看待处理及已记录的架构决策",
+    "查看待處理及已記錄的架構決策"
+  ],
+  "Visual node canvas for coordinating multiple workers": [
+    "通过节点画布协调多个代理",
+    "通過節點畫布協調多個代理"
+  ],
+  "Web Client Base URL": [
+    "Web 客户端基础 URL",
+    "Web 客戶端基礎 URL"
+  ],
+  "Window Layout": [
+    "窗口布局",
+    "視窗佈局"
+  ],
+  "Worker": [
+    "工作代理",
+    "工作代理"
+  ],
+  "Worker Engines & ACP": [
+    "代理引擎与 ACP",
+    "代理引擎與 ACP"
+  ],
+  "Workflow Diagram": [
+    "工作流图",
+    "工作流圖"
+  ],
+  "Working tree clean": [
+    "工作树干净",
+    "工作樹幹淨"
+  ],
+  "Working…": [
+    "处理中…",
+    "處理中…"
+  ],
+  "Workspace": [
+    "工作区",
+    "工作區"
+  ],
+  "Workspace & Tools": [
+    "工作区与工具",
+    "工作區與工具"
+  ],
+  "Workspace Files": [
+    "工作区文件",
+    "工作區檔案"
+  ],
+  "Workspace Navigation": [
+    "工作区导航",
+    "工作區導航"
+  ],
+  "Workspace Status": [
+    "工作区状态",
+    "工作區狀態"
+  ],
+  "Selected engine is not signed in or installed yet. Sign in before launching workers with it.": [
+    "所选引擎尚未登录或未安装，使用其启动 Worker 前请先完成登录。",
+    "所選引擎尚未登入或未安裝，使用其啟動 Worker 前請先完成登入。"
+  ],
+  "Set default": [
+    "设为默认",
+    "設為預設"
+  ],
+  "Used when delegating tasks, launching group auto members, or starting workers without specifying an engine. Independent of the main agent's model provider.": [
+    "委派子任务、启动 Group auto 成员或未指定引擎拉起 Worker 时默认使用的引擎，与主 Agent 的模型提供商相互独立。",
+    "委派子任務、啟動 Group auto 成員或未指定引擎拉起 Worker 時預設使用的引擎，與主 Agent 的模型提供商相互獨立。"
+  ],
+  "ufoo Native Coding Engine (uses configured provider)": [
+    "ufoo 原生编程引擎（使用已配置的模型提供商）",
+    "ufoo 原生編程引擎（使用已設定的模型提供商）"
+  ],
+  "Zero-Knowledge E2EE pairing for mobile PWA and remote web clients.": [
+    "通过端到端加密配对移动端 PWA 或远程 Web 客户端。",
+    "通過端到端加密配對移動端 PWA 或遠程 Web 客戶端。"
+  ],
+  "Zero-Knowledge End-to-End Encrypted": [
+    "零知识端到端加密",
+    "零知識端到端加密"
+  ],
+  "Zoom in": [
+    "放大",
+    "放大"
+  ],
+  "Zoom out": [
+    "缩小",
+    "縮小"
+  ],
+  "agent msg": [
+    "条代理消息",
+    "條代理消息"
+  ],
+  "agent msgs": [
+    "条代理消息",
+    "條代理消息"
+  ],
+  "agents": [
+    "个代理",
+    "個代理"
+  ],
+  "and": [
+    "和",
+    "和"
+  ],
+  "args": [
+    "参数",
+    "參數"
+  ],
+  "binary path or command": [
+    "可执行文件路径或命令",
+    "可執行檔案路徑或命令"
+  ],
+  "command": [
+    "条命令",
+    "條命令"
+  ],
+  "commands": [
+    "条命令",
+    "條命令"
+  ],
+  "detected)": [
+    "个已检测到)",
+    "個已檢測到)"
+  ],
+  "edit": [
+    "处编辑",
+    "處編輯"
+  ],
+  "edits": [
+    "处编辑",
+    "處編輯"
+  ],
+  "file": [
+    "个文件",
+    "個檔案"
+  ],
+  "files": [
+    "个文件",
+    "個檔案"
+  ],
+  "id (e.g. mybot)": [
+    "标识符（例如 mybot）",
+    "標識符（例如 mybot）"
+  ],
+  "in the Ufoo desktop app to scan a pairing QR code or copy a one-time code.": [
+    "，在 Ufoo 桌面端扫描配对二维码或复制一次性配对码。",
+    "，在 Ufoo 桌面端掃描配對二維碼或複製一次性配對碼。"
+  ],
+  "instead if you want to keep history and restore it later.": [
+    "可以保留历史并在以后恢复。",
+    "可以保留歷史並在以後恢復。"
+  ],
+  "into": [
+    "链接到",
+    "鏈接到"
+  ],
+  "just now": [
+    "刚刚",
+    "剛剛"
+  ],
+  "launchd active": [
+    "launchd 已启用",
+    "launchd 已啓用"
+  ],
+  "more": [
+    "更多",
+    "更多"
+  ],
+  "or": [
+    "或",
+    "或"
+  ],
+  "read": [
+    "次读取",
+    "次讀取"
+  ],
+  "reads": [
+    "次读取",
+    "次讀取"
+  ],
+  "share Decisions, Memory, and Event Bus directly over MCP.": [
+    "通过 MCP 共享决策、记忆和事件总线。",
+    "通過 MCP 共享決策、記憶和事件匯流排。"
+  ],
+  "step": [
+    "步",
+    "步"
+  ],
+  "steps": [
+    "步",
+    "步"
+  ],
+  "supervised via macOS LaunchAgent (": [
+    "（服务名称：",
+    "（服務名稱："
+  ],
+  "to": [
+    "至",
+    "至"
+  ],
+  "to the bundled Node runtime.": [
+    "到内置 Node 运行时。",
+    "到內置 Node 運行時。"
+  ],
+  "tool": [
+    "次工具调用",
+    "次工具調用"
+  ],
+  "tools": [
+    "次工具调用",
+    "次工具調用"
+  ],
+  "ucode Provider Config": [
+    "ucode 服务配置",
+    "ucode 服務設定"
+  ],
+  "ufoo Browser (Optional)": [
+    "ufoo 浏览器（可选）",
+    "ufoo 瀏覽器（可選）"
+  ],
+  "ufoo Protocol": [
+    "ufoo 协议",
+    "ufoo 協議"
+  ],
+  "ufoo waiting for confirmation": [
+    "ufoo 正在等待确认",
+    "ufoo 正在等待確認"
+  ],
+  "using the bundled Node runtime.": [
+    "，使用内置 Node 运行时。",
+    "，使用內置 Node 運行時。"
+  ],
+  "· Ready": [
+    "· 就绪",
+    "· 就緒"
+  ],
+  "· Seen": [
+    "· 上次在线",
+    "· 上次在線"
+  ],
+  "· bus delivery": [
+    "· 总线投递",
+    "· 匯流排投遞"
+  ],
+  "•••••••• (configured)": [
+    "••••••••（已配置）",
+    "••••••••（已設定）"
+  ],
+  "Plugins": [
+    "插件",
+    "外掛"
+  ],
+  "Plugins & Extensions": [
+    "插件与扩展",
+    "外掛與擴充"
+  ],
+  "Manage external MCP servers, skills, and plugin bundles across global and project scopes.": [
+    "在全局与项目级范围下管理外部 MCP 服务、Skills 与插件包。",
+    "在全域與專案級範圍下管理外部 MCP 服務、Skills 與外掛包。"
+  ],
+  "Plugin Bundles": [
+    "插件包",
+    "外掛包"
+  ],
+  "Global only": [
+    "仅全局",
+    "僅全域"
+  ],
+  "All Effective": [
+    "全部生效",
+    "全部生效"
+  ],
+  "Import JSON": [
+    "导入 JSON",
+    "匯入 JSON"
+  ],
+  "Add Server": [
+    "添加服务",
+    "新增服務"
+  ],
+  "External MCP servers are shared by ufoo main agent and ucode. Project servers override global servers with the same ID.": [
+    "外部 MCP 服务由 ufoo 主代理和 ucode 共享生效；同名 ID 时项目级会覆盖全局级。",
+    "外部 MCP 服務由 ufoo 主代理與 ucode 共享生效；同名 ID 時專案級會覆寫全域級。"
+  ],
+  "Import MCP Servers JSON": [
+    "导入 MCP 服务 JSON",
+    "匯入 MCP 服務 JSON"
+  ],
+  "Target scope": [
+    "目标范围",
+    "目標範圍"
+  ],
+  "Importing…": [
+    "正在导入…",
+    "正在匯入…"
+  ],
+  "Import": [
+    "导入",
+    "匯入"
+  ],
+  "Edit MCP Server": [
+    "编辑 MCP 服务",
+    "編輯 MCP 服務"
+  ],
+  "Add External MCP Server": [
+    "添加外部 MCP 服务",
+    "新增外部 MCP 服務"
+  ],
+  "Scope": [
+    "作用域",
+    "作用域"
+  ],
+  "Server ID": [
+    "服务 ID",
+    "服務 ID"
+  ],
+  "Transport": [
+    "传输方式",
+    "傳輸方式"
+  ],
+  "Command": [
+    "命令",
+    "命令"
+  ],
+  "Arguments": [
+    "参数",
+    "參數"
+  ],
+  "Working Directory (optional)": [
+    "工作目录（可选）",
+    "工作目錄（可選）"
+  ],
+  "Defaults to workspace root": [
+    "默认为当前工作区根目录",
+    "預設為目前工作區根目錄"
+  ],
+  "Environment Variables": [
+    "环境变量",
+    "環境變數"
+  ],
+  "Add": [
+    "添加",
+    "新增"
+  ],
+  "Saved (leave blank to keep)": [
+    "已保存（留空则保持不变）",
+    "已儲存（留空則保持不變）"
+  ],
+  "Server URL": [
+    "服务地址 URL",
+    "服務位址 URL"
+  ],
+  "HTTP Headers": [
+    "HTTP 请求头",
+    "HTTP 標頭"
+  ],
+  "Description (optional)": [
+    "说明（可选）",
+    "說明（可選）"
+  ],
+  "Short hint shown to ufoo and ucode": [
+    "展示给 ufoo 与 ucode 的简短用途说明",
+    "展示給 ufoo 與 ucode 的簡短用途說明"
+  ],
+  "Timeout (ms)": [
+    "超时时间（毫秒）",
+    "逾時時間（毫秒）"
+  ],
+  "Save Server": [
+    "保存服务",
+    "儲存服務"
+  ],
+  "No external MCP servers configured": [
+    "尚未配置外部 MCP 服务",
+    "尚未設定外部 MCP 服務"
+  ],
+  "Connect stdio, Streamable HTTP, or SSE MCP servers at global or project scope. Both ufoo and ucode will discover and invoke their tools automatically.": [
+    "在全局或项目级接入 stdio、Streamable HTTP 或 SSE 类型的 MCP 服务，ufoo 与 ucode 均会自动发现并调用其工具。",
+    "在全域或專案級接入 stdio、Streamable HTTP 或 SSE 類型的 MCP 服務，ufoo 與 ucode 皆會自動發現並呼叫其工具。"
+  ],
+  "Overrides Global": [
+    "覆盖全局",
+    "覆寫全域"
+  ],
+  "Overridden by Project": [
+    "已被项目覆盖",
+    "已被專案覆寫"
+  ],
+  "Test connection & inspect tools": [
+    "测试连接并查看可用工具",
+    "測試連線並檢視可用工具"
+  ],
+  "Testing…": [
+    "测试中…",
+    "測試中…"
+  ],
+  "Test": [
+    "测试",
+    "測試"
+  ],
+  "Edit": [
+    "编辑",
+    "編輯"
+  ],
+  "disabled": [
+    "已禁用",
+    "已停用"
+  ],
+  "tool(s)": [
+    "个工具",
+    "個工具"
+  ],
+  "resource(s)": [
+    "个资源",
+    "個資源"
+  ],
+  "prompt(s)": [
+    "个提示词",
+    "個提示詞"
+  ],
+  "Enter an MCP server name": [
+    "请输入 MCP 服务名称",
+    "請輸入 MCP 服務名稱"
+  ],
+  "Enter a command for stdio MCP server": [
+    "请输入 stdio MCP 服务的启动命令",
+    "請輸入 stdio MCP 服務的啟動命令"
+  ],
+  "Enter a URL for HTTP/SSE MCP server": [
+    "请输入 HTTP/SSE MCP 服务的 URL",
+    "請輸入 HTTP/SSE MCP 服務的 URL"
+  ],
+  "Failed to save MCP server": [
+    "保存 MCP 服务失败",
+    "儲存 MCP 服務失敗"
+  ],
+  "MCP server saved": [
+    "MCP 服务已保存",
+    "MCP 服務已儲存"
+  ],
+  "Failed to update MCP server": [
+    "更新 MCP 服务失败",
+    "更新 MCP 服務失敗"
+  ],
+  "Failed to remove MCP server": [
+    "移除 MCP 服务失败",
+    "移除 MCP 服務失敗"
+  ],
+  "MCP server removed": [
+    "MCP 服务已移除",
+    "MCP 服務已移除"
+  ],
+  "Connection test failed": [
+    "连接测试失败",
+    "連線測試失敗"
+  ],
+  "Paste MCP JSON configuration first": [
+    "请先粘贴 MCP JSON 配置",
+    "請先貼上 MCP JSON 設定"
+  ],
+  "Import failed": [
+    "导入失败",
+    "匯入失敗"
+  ],
+  "Imported": [
+    "已导入",
+    "已匯入"
+  ],
+  "MCP server(s)": [
+    "个 MCP 服务",
+    "個 MCP 服務"
+  ],
+  "Failed to update skill": [
+    "更新 Skill 状态失败",
+    "更新 Skill 狀態失敗"
+  ],
+  "Failed to remove skill": [
+    "移除 Skill 失败",
+    "移除 Skill 失敗"
+  ],
+  "Skill removed": [
+    "Skill 已移除",
+    "Skill 已移除"
+  ],
+  "Filter skills by name, description, or source…": [
+    "按名称、描述或来源筛选 Skills…",
+    "依名稱、描述或來源篩選 Skills…"
+  ],
+  "Toggles here apply globally across all projects.": [
+    "此处的开关将全局应用于所有项目。",
+    "此處的開關將全域套用於所有專案。"
+  ],
+  "Toggles here apply to the active project (project overrides global defaults). Switch to Global to change global defaults.": [
+    "此处的开关仅作用于当前项目（项目级覆盖全局默认）。切换到全局可修改全局默认状态。",
+    "此處的開關僅作用於目前專案（專案級覆寫全域預設）。切換至全域可修改全域預設狀態。"
+  ],
+  "Install skills from the Skills Market or place SKILL.md files in .agents/skills (project) or ~/.agents/skills (global).": [
+    "可从 Skills 市场安装，或在项目 .agents/skills、全局 ~/.agents/skills 目录放置 SKILL.md 文件。",
+    "可從 Skills 市場安裝，或在專案 .agents/skills、全域 ~/.agents/skills 目錄放置 SKILL.md 檔案。"
+  ],
+  "Project override": [
+    "项目级覆盖",
+    "專案級覆寫"
+  ],
+  "Remove skill": [
+    "移除 Skill",
+    "移除 Skill"
+  ],
+  "Unified Plugin Packages": [
+    "统一插件包",
+    "統一外掛包"
+  ],
+  "Bundle MCP servers, skills, commands, and hooks into versioned packages.": [
+    "将 MCP 服务、Skills、命令与 Hook 打包为可版本化安装的插件包。",
+    "將 MCP 服務、Skills、命令與 Hook 打包為可版本化安裝的外掛包。"
+  ],
+  "Coming soon": [
+    "即将推出",
+    "即將推出"
+  ],
+  "Plugins will support both global (~/.ufoo) and project (.ufoo) installation scopes and apply uniformly to ufoo main agent and ucode. Today you can manage MCP servers and Skills directly from the tabs above.": [
+    "后续插件将同时支持全局 (~/.ufoo) 与项目级 (.ufoo) 安装范围，并统一作用于 ufoo 主代理与 ucode。目前可直接使用上方标签页管理 MCP 与 Skills。",
+    "後續外掛將同時支援全域 (~/.ufoo) 與專案級 (.ufoo) 安裝範圍，並統一作用於 ufoo 主代理與 ucode。目前可直接使用上方分頁管理 MCP 與 Skills。"
+  ],
+  "External MCP Servers": [
+    "外部 MCP 服务",
+    "外部 MCP 服務"
+  ],
+  "Open Plugins & MCP Settings": [
+    "打开插件与 MCP 设置",
+    "開啟外掛與 MCP 設定"
+  ],
+  "MCP call": [
+    "次 MCP 调用",
+    "次 MCP 調用"
+  ],
+  "MCP calls": [
+    "次 MCP 调用",
+    "次 MCP 調用"
+  ],
+  "Folder unavailable": [
+    "目录不可用",
+    "目錄不可用"
+  ],
+  "Offline — send a message to wake": [
+    "已休眠 — 发送消息自动唤醒",
+    "已休眠 — 傳送訊息自動喚醒"
+  ],
+  "Open in Finder": [
+    "在访达中打开",
+    "在 Finder 中開啟"
+  ],
+  "Worked for": [
+    "用时",
+    "耗時"
+  ],
+  "Waiting for reply": [
+    "等待回复",
+    "等待回覆"
+  ],
+  "Just now": [
+    "刚刚",
+    "剛剛"
+  ],
+  "Yesterday": [
+    "昨天",
+    "昨天"
+  ],
+  "Copy reply": [
+    "复制回复",
+    "複製回覆"
+  ],
+  "Switch provider": [
+    "切换服务提供方",
+    "切換服務提供者"
+  ],
+  "Wrap": [
+    "换行",
+    "換行"
+  ],
+  "Wrap long lines": [
+    "开启自动换行",
+    "開啟自動換行"
+  ],
+  "Disable line wrap": [
+    "关闭自动换行",
+    "關閉自動換行"
+  ]
 }

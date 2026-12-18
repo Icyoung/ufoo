@@ -7,6 +7,8 @@ const {
   resolveSessionFromFile,
   loadProviderSessionCache,
 } = require("../../../src/runtime/daemon/providerSessions");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("resolveClaudeSessionFromFile", () => {
   let fakeHome;
@@ -171,11 +173,10 @@ describe("resolveCodexSessionFromFile", () => {
     const dir = path.join(fakeHome, ".codex", "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "rollout-one.jsonl"), JSON.stringify({ payload: { id: "one", cwd: "/cwd" } }) + "\n");
-    fs.mkdirSync(path.join(fakeHome, ".ufoo", "agent"), { recursive: true });
-    fs.writeFileSync(path.join(fakeHome, ".ufoo", "agent", "all-agents.json"), JSON.stringify({ agents: {
+    saveAgentsData(getUfooPaths(fakeHome).agentsFile, { agents: {
       "codex:a": { agent_type: "codex", status: "active" },
       "codex:b": { agent_type: "codex", status: "active" },
-    } }));
+    } });
     expect(resolveSessionFromFile("codex", { cwd: "/cwd", projectRoot: fakeHome, subscriberId: "codex:a" })).toBeNull();
     expect(resolveSessionFromFile("codex", { cwd: "/cwd", projectRoot: fakeHome, subscriberId: "codex:b" })).toBeNull();
   });
@@ -362,11 +363,7 @@ describe("resolveSessionFromFileWithRetries", () => {
     // verify through scheduleProviderSessionResolve with triggerNow + no file.
     // Use minimal retries to avoid timeout
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ps-retry-"));
-    fs.mkdirSync(path.join(projectRoot, ".ufoo", "agent"), { recursive: true });
-    fs.writeFileSync(
-      path.join(projectRoot, ".ufoo", "agent", "all-agents.json"),
-      JSON.stringify({ agents: {} })
-    );
+    saveAgentsData(getUfooPaths(projectRoot).agentsFile, { agents: {} });
 
     const { scheduleProviderSessionResolve } = require("../../../src/runtime/daemon/providerSessions");
     const onResolved = jest.fn();
@@ -390,11 +387,7 @@ describe("resolveSessionFromFileWithRetries", () => {
 
   test("cancel during file retry prevents onResolved from firing", async () => {
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ps-cancel-"));
-    fs.mkdirSync(path.join(projectRoot, ".ufoo", "agent"), { recursive: true });
-    fs.writeFileSync(
-      path.join(projectRoot, ".ufoo", "agent", "all-agents.json"),
-      JSON.stringify({ agents: {} })
-    );
+    saveAgentsData(getUfooPaths(projectRoot).agentsFile, { agents: {} });
 
     // Create session file so file resolution would succeed
     const sessDir = path.join(os.homedir(), ".claude", "sessions");
@@ -430,8 +423,6 @@ describe("loadProviderSessionCache", () => {
 
   beforeEach(() => {
     projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ps-cache-"));
-    const ufooDir = path.join(projectRoot, ".ufoo");
-    fs.mkdirSync(path.join(ufooDir, "agent"), { recursive: true });
   });
 
   afterEach(() => {
@@ -439,26 +430,21 @@ describe("loadProviderSessionCache", () => {
   });
 
   test("returns empty map when no agents have sessions", () => {
-    const agentsFile = path.join(projectRoot, ".ufoo", "agent", "all-agents.json");
-    fs.writeFileSync(agentsFile, JSON.stringify({ agents: {} }));
+    saveAgentsData(getUfooPaths(projectRoot).agentsFile, { agents: {} });
     const cache = loadProviderSessionCache(projectRoot);
     expect(cache.size).toBe(0);
   });
 
   test("loads cached sessions", () => {
-    const agentsFile = path.join(projectRoot, ".ufoo", "agent", "all-agents.json");
-    fs.writeFileSync(
-      agentsFile,
-      JSON.stringify({
-        agents: {
-          "codex:abc": {
-            provider_session_id: "sess-123",
-            provider_session_source: "/path/to/history",
-          },
-          "codex:def": { nickname: "builder" },
+    saveAgentsData(getUfooPaths(projectRoot).agentsFile, {
+      agents: {
+        "codex:abc": {
+          provider_session_id: "sess-123",
+          provider_session_source: "/path/to/history",
         },
-      })
-    );
+        "codex:def": { nickname: "builder" },
+      },
+    });
     const cache = loadProviderSessionCache(projectRoot);
     expect(cache.size).toBe(1);
     expect(cache.get("codex:abc").sessionId).toBe("sess-123");
@@ -470,12 +456,7 @@ describe("scheduleProviderSessionResolve", () => {
 
   beforeEach(() => {
     projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ps-resolve-"));
-    const ufooDir = path.join(projectRoot, ".ufoo");
-    fs.mkdirSync(path.join(ufooDir, "agent"), { recursive: true });
-    fs.writeFileSync(
-      path.join(ufooDir, "agent", "all-agents.json"),
-      JSON.stringify({ agents: {} })
-    );
+    saveAgentsData(getUfooPaths(projectRoot).agentsFile, { agents: {} });
   });
 
   afterEach(() => {
@@ -537,10 +518,7 @@ describe("scheduleProviderSessionResolve", () => {
 
     await result.triggerNow();
 
-    const data = JSON.parse(fs.readFileSync(
-      path.join(projectRoot, ".ufoo", "agent", "all-agents.json"),
-      "utf8",
-    ));
+    const data = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     expect(onResolved).not.toHaveBeenCalled();
     expect(data.agents["codex:abc"]).toBeUndefined();
   });

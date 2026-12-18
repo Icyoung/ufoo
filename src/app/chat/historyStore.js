@@ -55,7 +55,7 @@ const OPERATIONAL_LIFECYCLE_PATTERNS = Object.freeze([
   /^settings:$/i,
   /^ucode\s+config(?::|\s+(?:updated|cleared)\b)/i,
   /^(?:ufoo-agent|assistant-engine|gate router)\s*(?:config\s+(?:updated|cleared)|:\s+\S+)/i,
-  /^thinking:\s*(?:off|low|medium|high|xhigh|max)$/i,
+  /^thinking:\s*(?:off|minimal|low|medium|high|xhigh|max|ultra|persistent)$/i,
   /^\/(?:model|settings|multi|window|close|launch|provider|daemon|project|open|resume|answer)\b/i,
   /^(?:settings saved|model set to|thinking set to|provider set to)\b/i,
   /^(?:recoverable agents:|no recoverable agents|skipped:)$/i,
@@ -93,7 +93,7 @@ function isTransientConnectionHistoryEntry(type = "", text = "", meta = {}) {
     }
   }
   const normalizedType = String(type || "").trim().toLowerCase();
-  if (normalizedType === "user" || normalizedType === "assistant" || normalizedType === "bus" || normalizedType === "tool" || normalizedType === "thinking") {
+  if (normalizedType === "user" || normalizedType === "assistant" || normalizedType === "bus" || normalizedType === "tool" || normalizedType === "thinking" || normalizedType === "turn_meta") {
     return false;
   }
   const cleaned = stripFormattingTags(text);
@@ -109,7 +109,7 @@ function isOperationalUiHistoryEntry(type = "", text = "", meta = {}) {
   if (normalizedType === "status") {
     return true;
   }
-  if (normalizedType === "tool" || normalizedType === "thinking" || normalizedType === "assistant") {
+  if (normalizedType === "tool" || normalizedType === "thinking" || normalizedType === "assistant" || normalizedType === "turn_meta") {
     return false;
   }
   const cleaned = stripFormattingTags(text);
@@ -150,28 +150,26 @@ function projectRootToId(projectRoot) {
 
 function inputHistoryFilePath(projectRoot, options = {}) {
   const { getUfooPaths } = require("../../coordination/state/paths");
+  const { getControllerDir } = require("../../storage/home");
   const { globalMode } = options || {};
   if (globalMode) {
-    const os = require("os");
-    const globalChatRoot = path.join(os.homedir(), ".ufoo", "chat");
-    const globalDir = path.join(globalChatRoot, "global-input-history");
+    const globalDir = path.join(getControllerDir(), "chat", "global-input-history");
     const projectId = projectRootToId(projectRoot);
     return path.join(globalDir, `${projectId}.jsonl`);
   }
-  return path.join(getUfooPaths(projectRoot || process.cwd()).ufooDir, "chat", "input-history.jsonl");
+  return path.join(getUfooPaths(projectRoot || process.cwd()).chatDir, "input-history.jsonl");
 }
 
 function chatHistoryFilePath(projectRoot, options = {}) {
   const { getUfooPaths } = require("../../coordination/state/paths");
+  const { getControllerDir } = require("../../storage/home");
   const { globalMode } = options || {};
   if (globalMode) {
-    const os = require("os");
-    const globalChatRoot = path.join(os.homedir(), ".ufoo", "chat");
-    const globalDir = path.join(globalChatRoot, "global-history");
+    const globalDir = path.join(getControllerDir(), "chat", "global-history");
     const projectId = projectRootToId(projectRoot);
     return path.join(globalDir, `${projectId}.jsonl`);
   }
-  return path.join(getUfooPaths(projectRoot || process.cwd()).ufooDir, "chat", "history.jsonl");
+  return path.join(getUfooPaths(projectRoot || process.cwd()).chatDir, "history.jsonl");
 }
 
 function loadChatHistory(projectRoot, cap = 200, options = {}) {
@@ -186,10 +184,11 @@ function loadChatHistory(projectRoot, cap = 200, options = {}) {
         const entry = JSON.parse(line);
         if (!entry || typeof entry !== "object") continue;
         const sourceType = String(entry.type || entry.kind || "system");
-        const text = sourceType === "spacer" ? "" : String(entry.text || "").replace(/\r\n?/g, "\n");
-        if (!text && sourceType !== "spacer") continue;
+        const isMeta = sourceType === "turn_meta";
+        const text = (sourceType === "spacer" || isMeta) ? "" : String(entry.text || "").replace(/\r\n?/g, "\n");
+        if (!text && sourceType !== "spacer" && !isMeta) continue;
         if (shouldSkipChatHistoryEntry(sourceType, text, entry.meta)) continue;
-        if (!text.trim() && (!out.length || !out[out.length - 1].text.trim())) continue;
+        if (!isMeta && !text.trim() && (!out.length || !out[out.length - 1].text.trim())) continue;
         // A transcript block is the persistence unit. Splitting it into lines
         // loses tool/thinking folds, speakers, paragraphs and fenced code.
         out.push({ ...entry, text, sourceType,
@@ -199,9 +198,9 @@ function loadChatHistory(projectRoot, cap = 200, options = {}) {
         // ignore malformed lines
       }
     }
-    while (out.length > 0 && !out[out.length - 1].text.trim()) out.pop();
+    while (out.length > 0 && out[out.length - 1].sourceType !== "turn_meta" && !out[out.length - 1].text.trim()) out.pop();
     const capped = out.slice(-cap);
-    while (capped.length > 0 && !capped[0].text.trim()) capped.shift();
+    while (capped.length > 0 && capped[0].sourceType !== "turn_meta" && !capped[0].text.trim()) capped.shift();
     return capped;
   } catch {
     return [];
@@ -244,17 +243,26 @@ function appendInputHistory(projectRoot, value, options = {}) {
 
 function appendChatHistory(projectRoot, type, text, meta = {}, options = {}) {
   const value = String(text || "");
-  if (!value && type !== "spacer") return;
+  if (!value && type !== "spacer" && type !== "turn_meta") return;
   if (shouldSkipChatHistoryEntry(type, value, meta)) return;
   const file = chatHistoryFilePath(projectRoot, options);
+  const ts = new Date().toISOString();
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify({
-      ts: new Date().toISOString(),
+      ts,
       type,
       text: value,
       meta: { ...meta, project_id: projectRootToId(projectRoot) },
     })}\n`);
+    if (projectRoot && !(options && options.globalMode)) {
+      try {
+        const { touchProjectActivity } = require("../../storage/repositories/projectRepo");
+        touchProjectActivity(projectRoot, ts);
+      } catch {
+        // best-effort sidebar recency update
+      }
+    }
   } catch {
     // best-effort
   }

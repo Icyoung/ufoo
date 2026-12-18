@@ -1,3 +1,5 @@
+import { enginePolicies } from "../permissionPolicy";
+import { clampEffortValue, effortHint, effortLabel } from "../modelEffort";
 import { MacPermissions } from "./MacPermissions";
 import { t, setAppearance, useAppearance, type Theme, type Language } from "../appearance";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -24,6 +26,7 @@ import type {
   ModelCapabilityDetail,
   OnboardingProbeState,
   PermissionMode,
+  ReviewMode,
   RemotePairedDevice,
   RemotePairTicket,
   RemoteStatusSnapshot,
@@ -32,8 +35,33 @@ import type {
   WorkerDefaultsConfig,
 } from "../types";
 import { BrandIcon } from "./BrandIcon";
+import { badgeClass, type BadgeTone } from "./Badge";
+import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 
 const MANUAL_MODEL = "<manual>";
+const IMAGE_PROVIDERS = [
+  ["auto", "Same as chat"], ["codex", "Codex (ChatGPT)"], ["agy", "Antigravity"],
+  ["gemini", "Gemini API"], ["grok", "Grok API"], ["openai", "OpenAI API"], ["off", "Disabled"],
+] as const;
+type ImageProvider = typeof IMAGE_PROVIDERS[number][0];
+const IMAGE_KEYS: Partial<Record<ImageProvider, string>> = {
+  gemini: "GEMINI_API_KEY", grok: "XAI_API_KEY", openai: "OPENAI_API_KEY",
+};
+
+function imageProviderHint(selection: ImageProvider, chatProvider: string) {
+  if (selection === "off") return t("Hide the image generation tool in ufoo and ucode across all projects.");
+  if (selection === "auto") {
+    if (chatProvider === "claude-cli" || chatProvider === "kimi-cli") {
+      return t("{name} can read images. To generate images, choose a separate service here. Your chat model stays the same.",
+        chatProvider === "claude-cli" ? "Claude" : "Kimi");
+    }
+    return t("Vision lets a model read images. ufoo and ucode only generate images if the current chat service also supports it.");
+  }
+  const hint = t("Across all projects, ufoo and ucode send image prompts and selected references to this service and use its quota.");
+  const key = IMAGE_KEYS[selection];
+  return key ? [hint, t("For a separate API connection, set {name}.", key)].join(" ") : hint;
+}
+
 const PROVIDERS = [
   { value: "codex-cli", label: "Codex (OpenAI)", shortLabel: "Codex" },
   { value: "claude-cli", label: "Claude (Anthropic)", shortLabel: "Claude" },
@@ -47,17 +75,6 @@ const WINDOW_LAYOUTS: ReadonlyArray<{ id: WindowMode; label: string }> = [
   { id: "side", label: "Side" },
   { id: "multi", label: "Multi" },
 ];
-const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-const EFFORT_LABELS: Record<string, string> = {
-  off: "Off",
-  minimal: "Min",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "XHigh",
-  max: "Max",
-  ultra: "Ultra",
-};
 const MODEL_AGENT_TABS: ReadonlyArray<{
   key: "main" | "ucode" | "codex" | "claude";
   label: string;
@@ -69,25 +86,6 @@ const MODEL_AGENT_TABS: ReadonlyArray<{
   { key: "codex", label: "Codex", brand: "codex", nativeProvider: "codex-cli" },
   { key: "claude", label: "Claude", brand: "claude", nativeProvider: "claude-cli" },
 ];
-
-function clampEffortValue(levels: string[], current: string, fallback = ""): string {
-  if (!levels.length) return "";
-  const norm = String(current || "").trim().toLowerCase();
-  if (norm && levels.includes(norm)) return norm;
-  const reqIdx = EFFORT_ORDER.indexOf(norm);
-  if (reqIdx === -1) return fallback && levels.includes(fallback) ? fallback : levels[0];
-  let best = levels[0];
-  let bestDist = Infinity;
-  for (const lvl of levels) {
-    const idx = EFFORT_ORDER.indexOf(lvl);
-    const dist = idx === -1 ? 99 : Math.abs(idx - reqIdx);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = lvl;
-    }
-  }
-  return best;
-}
 
 function normalizeWorkerDefaultsState(raw?: WorkerDefaultsConfig): WorkerDefaultsConfig {
   return {
@@ -136,13 +134,19 @@ const NAV_TABS: ReadonlyArray<{
     id: "engines",
     label: "Engines & ACP",
     title: "Worker Engines & ACP",
-    subtitle: "Authentication status, built-in SDKs, and ACP agent extensions.",
+    subtitle: "Default worker engine, authentication status, built-in SDKs, and ACP agent extensions.",
+  },
+  {
+    id: "plugins",
+    label: "Plugins",
+    title: "Plugins & Extensions",
+    subtitle: "Manage external MCP servers, skills, and plugin bundles across global and project scopes.",
   },
   {
     id: "safety",
     label: "Git & Safety",
-    title: "Worktree & Permissions",
-    subtitle: "Branch isolation policy and command confirmation tier.",
+    title: "Git & Safety",
+    subtitle: "Review settings, shared files and agent permissions.",
   },
   {
     id: "remote",
@@ -469,6 +473,9 @@ export function SettingsModal() {
     ? state.settings.acp_agents
     : [];
   const savedWorkerDefaults = normalizeWorkerDefaultsState(state.settings.worker_defaults);
+  const savedDefaultWorkerAgent = state.settings.default_worker_agent || "codex";
+  const savedReviewMode = state.settings.change_review_mode || "ask";
+  const savedImageProvider = state.settings.image_provider || "auto";
 
   const [provider, setProvider] = useState(savedProvider);
   const [model, setModel] = useState(savedModel);
@@ -484,6 +491,9 @@ export function SettingsModal() {
   const [saving, setSaving] = useState(false);
   const [windowMode, setLayout] = useState<WindowMode>(state.windowMode);
   const [permissionMode, setPermissionModeState] = useState<PermissionMode>(state.settings.permission_mode || "auto_edit");
+  const [reviewMode, setReviewMode] = useState<ReviewMode>(savedReviewMode);
+  const [imageProvider, setImageProvider] = useState<ImageProvider>(savedImageProvider);
+  const [defaultWorkerAgent, setDefaultWorkerAgent] = useState<string>(savedDefaultWorkerAgent);
   const [customAcp, setCustomAcp] = useState<CustomAcpEntry[]>(savedAcpAgents);
   const [newAcpId, setNewAcpId] = useState("");
   const [newAcpCmd, setNewAcpCmd] = useState("");
@@ -765,6 +775,9 @@ export function SettingsModal() {
     setWorkerDefaults(normalizeWorkerDefaultsState(state.settings.worker_defaults));
     setBaseUrl(savedBaseUrl);
     setPermissionModeState(state.settings.permission_mode || "auto_edit");
+    setReviewMode(savedReviewMode);
+    setImageProvider(savedImageProvider);
+    setDefaultWorkerAgent(savedDefaultWorkerAgent);
     setCustomAcp(savedAcpAgents);
     setLayout(state.windowMode);
     setApiKey("");
@@ -774,9 +787,12 @@ export function SettingsModal() {
     savedProvider,
     savedModel,
     savedBaseUrl,
+    savedDefaultWorkerAgent,
     state.settings.agent_thinking,
     state.settings.worker_defaults,
     state.settings.permission_mode,
+    savedReviewMode,
+    savedImageProvider,
     state.windowMode,
   ]);
 
@@ -880,6 +896,9 @@ export function SettingsModal() {
     model.trim() !== savedModel ||
     thinking !== (state.settings.agent_thinking || "medium") ||
     permissionMode !== (state.settings.permission_mode || "auto_edit") ||
+    reviewMode !== savedReviewMode ||
+    imageProvider !== savedImageProvider ||
+    defaultWorkerAgent !== savedDefaultWorkerAgent ||
     (state.scope === "project" && windowMode !== state.windowMode) ||
     (anyCustomActive && (baseUrl.trim() !== savedBaseUrl || Boolean(apiKey.trim()))) ||
     acpChanged ||
@@ -920,6 +939,9 @@ export function SettingsModal() {
         patch.agent_thinking = thinking;
       }
       if (permissionMode !== (state.settings.permission_mode || "auto_edit")) patch.permission_mode = permissionMode;
+      if (reviewMode !== savedReviewMode) patch.change_review_mode = reviewMode;
+      if (imageProvider !== savedImageProvider) patch.image_provider = imageProvider;
+      if (defaultWorkerAgent !== savedDefaultWorkerAgent) patch.default_worker_agent = defaultWorkerAgent;
       if (acpChanged) patch.acp_agents = customAcp;
       if (workerDefaultsChanged) patch.worker_defaults = workerDefaults;
       if (anyCustomActive) {
@@ -972,7 +994,7 @@ export function SettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[88dvh] md:h-[540px] max-h-[90dvh] md:max-h-[85vh] w-full max-w-[740px] overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-panel shadow-2xl"
+        className="flex h-[88dvh] md:h-[600px] max-h-[90dvh] md:max-h-[85vh] w-full max-w-[820px] overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-panel shadow-2xl"
       >
         {/* Clean Typography-First Left Nav */}
         <aside className="hidden md:flex w-[188px] shrink-0 flex-col border-r border-white/[0.07] bg-zinc-950/75 p-3">
@@ -1225,7 +1247,7 @@ export function SettingsModal() {
                         {t("Provider")}
                       </legend>
                       {isBridgedScope && (
-                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] text-ui-blue-300">
+                        <span className={badgeClass({ tone: "accent", size: "sm" })}>
                           {t("Bridged")}
                         </span>
                       )}
@@ -1327,20 +1349,21 @@ export function SettingsModal() {
                       <div className="flex items-center justify-between text-[11.5px]">
                         <span className="font-medium text-zinc-300">{t("Thinking Effort")}</span>
                         <span className="font-mono text-[11px] text-zinc-400">
-                          {resolvedSupportsEffort ? (EFFORT_LABELS[displayedScopeThinking] || displayedScopeThinking) : t("Fixed")}
+                          {resolvedSupportsEffort ? effortLabel(displayedScopeThinking) : t("Fixed")}
                         </span>
                       </div>
                       {resolvedSupportsEffort && resolvedEffortLevels.length > 0 ? (
-                        <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-zinc-900 p-1">
+                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.08] bg-zinc-900 p-1">
                           {resolvedEffortLevels.map((lvl) => (
                             <button
                               key={lvl}
                               type="button"
                               aria-pressed={displayedScopeThinking === lvl}
+                              title={effortHint(lvl)}
                               onClick={() => handleEffortPick(lvl)}
                               className="flex-1 rounded-lg py-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-200 aria-pressed:bg-white/[0.13] aria-pressed:text-white transition-colors cursor-pointer"
                             >
-                              {t(EFFORT_LABELS[lvl] || lvl)}
+                              {effortLabel(lvl)}
                             </button>
                           ))}
                         </div>
@@ -1351,6 +1374,25 @@ export function SettingsModal() {
                       )}
                     </div>
                   </div>
+
+                  {!isRemoteClient && (modelAgentTab === "main" || modelAgentTab === "ucode") && (
+                    <div className="space-y-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+                      <label className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-zinc-200">
+                        {t("Image generation")}
+                        <span className="relative">
+                          <select aria-describedby="image-provider-hint" value={imageProvider}
+                            onChange={event => setImageProvider(event.target.value as ImageProvider)}
+                            className="cursor-pointer appearance-none rounded-lg border border-white/[0.09] bg-zinc-900 py-1.5 pl-3 pr-8 text-[12px] text-zinc-200 focus-visible:outline focus-visible:outline-blue-500/50">
+                            {IMAGE_PROVIDERS.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+                          </select>
+                          <CaretDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400" size={12} />
+                        </span>
+                      </label>
+                      <p id="image-provider-hint" className="text-[11.5px] leading-relaxed text-zinc-500">
+                        {imageProviderHint(imageProvider, effectiveProv)}
+                      </p>
+                    </div>
+                  )}
 
                   {effectiveProv === "custom" && (
                     <div className="space-y-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
@@ -1384,7 +1426,66 @@ export function SettingsModal() {
               );
             })()}
 
-            {activeTab === "engines" && (
+            {activeTab === "engines" && (() => {
+              const builtinWorkerOptions: Array<{ id: string; label: string; badge?: string; ready: boolean }> = [
+                {
+                  id: "codex",
+                  label: "Codex",
+                  ready: (state.onboardingProbe?.primary_engines.find((e) => e.workerId === "codex" || e.id === "codex-cli")?.status ?? "ready") === "ready",
+                },
+                {
+                  id: "claude",
+                  label: "Claude Code",
+                  ready: (state.onboardingProbe?.primary_engines.find((e) => e.workerId === "claude" || e.id === "claude-cli")?.status ?? "ready") === "ready",
+                },
+                {
+                  id: "ucode",
+                  label: "ucode",
+                  ready: true,
+                },
+                {
+                  id: "agy",
+                  label: "Antigravity",
+                  ready: (state.onboardingProbe?.primary_engines.find((e) => e.workerId === "agy" || e.id === "agy-cli")?.status ?? "ready") === "ready",
+                },
+              ];
+              const seenIds = new Set(builtinWorkerOptions.map((item) => item.id));
+              const acpWorkerOptions: Array<{ id: string; label: string; badge?: string; ready: boolean }> = [];
+              for (const eng of state.engineCatalog) {
+                if (eng.kind !== "acp") continue;
+                if (!eng.available && defaultWorkerAgent !== eng.agentType) continue;
+                if (seenIds.has(eng.agentType)) continue;
+                seenIds.add(eng.agentType);
+                acpWorkerOptions.push({
+                  id: eng.agentType,
+                  label: eng.label.replace(/\s*\(ACP\)$/i, ""),
+                  badge: "ACP",
+                  ready: Boolean(eng.available),
+                });
+              }
+              for (const item of customAcp) {
+                const agentType = `acp:${item.id}`;
+                if (seenIds.has(agentType)) continue;
+                seenIds.add(agentType);
+                acpWorkerOptions.push({
+                  id: agentType,
+                  label: (item.label || item.id).replace(/\s*\(ACP\)$/i, ""),
+                  badge: "ACP",
+                  ready: true,
+                });
+              }
+              if (defaultWorkerAgent && !seenIds.has(defaultWorkerAgent)) {
+                acpWorkerOptions.push({
+                  id: defaultWorkerAgent,
+                  label: defaultWorkerAgent,
+                  badge: defaultWorkerAgent.startsWith("acp:") ? "ACP" : undefined,
+                  ready: false,
+                });
+              }
+              const workerEngineChoices = [...builtinWorkerOptions, ...acpWorkerOptions];
+              const selectedChoice = workerEngineChoices.find((item) => item.id === defaultWorkerAgent);
+
+              return (
               <>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -1401,16 +1502,47 @@ export function SettingsModal() {
                   </div>
                   <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
                     {(state.onboardingProbe?.primary_engines || []).length > 0
-                      ? state.onboardingProbe!.primary_engines.map((eng) => (
+                      ? [
+                          ...state.onboardingProbe!.primary_engines,
+                          {
+                            id: "ucode",
+                            workerId: "ucode",
+                            label: "ucode",
+                            kind: "native" as const,
+                            installed: true,
+                            authenticated: true,
+                            status: "ready" as const,
+                            detail: t("ufoo Native Coding Engine (uses configured provider)"),
+                          },
+                        ].map((eng) => {
+                          const workerKey = eng.workerId || eng.id;
+                          const isDefaultWorker = defaultWorkerAgent === workerKey;
+                          return (
                           <div key={eng.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-[12px]">
                             <div className="flex items-center gap-2.5 min-w-0">
                               <BrandIcon brand={eng.id} size={16} />
                               <div className="min-w-0">
-                                <div className="font-medium text-zinc-100">{eng.label}</div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-medium text-zinc-100">{eng.label}</span>
+                                  {isDefaultWorker && (
+                                    <span className={badgeClass({ tone: "accent", size: "sm" })}>
+                                      {t("Default")}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[11px] text-zinc-500 truncate">{eng.detail}</div>
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              {!isDefaultWorker && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDefaultWorkerAgent(workerKey)}
+                                  className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                                >
+                                  {t("Set default")}
+                                </button>
+                              )}
                               {eng.status === "needs_auth" && eng.loginCommand && (
                                 <button
                                   type="button"
@@ -1423,35 +1555,106 @@ export function SettingsModal() {
                                 </button>
                               )}
                               <span
-                                className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10.5px] ${
-                                  eng.status === "ready"
-                                    ? "bg-emerald-500/15 text-ui-emerald-300"
-                                    : eng.status === "needs_auth"
-                                    ? "bg-amber-500/15 text-ui-amber-300"
-                                    : "bg-white/[0.04] text-zinc-500"
-                                }`}
+                                className={badgeClass({
+                                  tone:
+                                    eng.status === "ready"
+                                      ? "success"
+                                      : eng.status === "needs_auth"
+                                      ? "warning"
+                                      : "muted",
+                                  size: "md",
+                                })}
                               >
                                 {eng.status === "ready" ? t("Ready") : eng.status === "needs_auth" ? t("Needs Login") : t("Missing")}
                               </span>
                             </div>
                           </div>
-                        ))
+                        );
+                        })
                       : state.engineCatalog
                           .filter((e) => e.kind !== "acp")
-                          .map((eng) => (
+                          .map((eng) => {
+                            const isDefaultWorker = defaultWorkerAgent === eng.agentType;
+                            return (
                             <div key={eng.id} className="flex items-center justify-between px-3.5 py-2.5 text-[12px]">
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <BrandIcon brand={eng.id} size={16} />
                                 <div className="min-w-0">
-                                  <div className="font-medium text-zinc-100">{eng.label}</div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-medium text-zinc-100">{eng.label}</span>
+                                    {isDefaultWorker && (
+                                      <span className={badgeClass({ tone: "accent", size: "sm" })}>
+                                        {t("Default")}
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="text-[11px] text-zinc-500">{eng.description}</div>
                                 </div>
                               </div>
-                              <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] text-ui-emerald-300">
-                                {eng.kind.toUpperCase()} {t("· Ready")} </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {!isDefaultWorker && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDefaultWorkerAgent(eng.agentType)}
+                                    className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    {t("Set default")}
+                                  </button>
+                                )}
+                                <span className={badgeClass({ tone: "success", size: "md" })}>
+                                  {eng.kind.toUpperCase()} {t("· Ready")} </span>
+                              </div>
                             </div>
-                          ))}
+                          );
+                          })}
                   </div>
+                </div>
+
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[12px] font-medium text-zinc-100">{t("Default Worker Engine")}</div>
+                      <p className="mt-0.5 text-[11px] text-zinc-500">
+                        {t("Used when delegating tasks, launching group auto members, or starting workers without specifying an engine. Independent of the main agent's model provider.")}
+                      </p>
+                    </div>
+                    <span className={badgeClass({ tone: "neutral", size: "md", mono: true })}>
+                      {defaultWorkerAgent}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
+                    {workerEngineChoices.map((choice) => {
+                      const selected = defaultWorkerAgent === choice.id;
+                      return (
+                        <button
+                          key={choice.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setDefaultWorkerAgent(choice.id)}
+                          className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-[11.5px] transition-colors cursor-pointer ${
+                            selected
+                              ? "border-blue-500/50 bg-blue-500/15 text-white"
+                              : "border-white/[0.07] bg-zinc-900/70 text-zinc-300 hover:border-white/[0.15] hover:bg-white/[0.05] hover:text-zinc-100"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <BrandIcon brand={choice.id} size={14} />
+                            <span className="truncate font-medium">{choice.label}</span>
+                          </span>
+                          {choice.badge && (
+                            <span className={badgeClass({ tone: "muted", size: "xs", mono: true })}>
+                              {choice.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedChoice && !selectedChoice.ready && (
+                    <p className="text-[11px] text-ui-amber-300">
+                      {t("Selected engine is not signed in or installed yet. Sign in before launching workers with it.")}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -1459,28 +1662,48 @@ export function SettingsModal() {
                   <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
                     {state.engineCatalog
                       .filter((e) => e.kind === "acp")
-                      .map((eng) => (
+                      .map((eng) => {
+                        const isDefaultWorker = defaultWorkerAgent === eng.agentType;
+                        return (
                         <div key={eng.id} className="flex items-center justify-between px-3.5 py-2 text-[12px]">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <BrandIcon brand={eng.id} size={16} />
                             <div className="min-w-0">
-                              <div className="font-medium text-zinc-200 truncate">{eng.label}</div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-medium text-zinc-200 truncate">{eng.label}</span>
+                                {isDefaultWorker && (
+                                  <span className={badgeClass({ tone: "accent", size: "sm" })}>
+                                    {t("Default")}
+                                  </span>
+                                )}
+                              </div>
                               <div className="font-mono text-[10.5px] text-zinc-500 truncate">
                                 {eng.command || eng.agentType}
                               </div>
                             </div>
                           </div>
-                          <span
-                            className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10.5px] ${
-                              eng.available
-                                ? "bg-emerald-500/15 text-ui-emerald-300"
-                                : "bg-white/[0.04] text-zinc-500"
-                            }`}
-                          >
-                            {eng.available ? t("Ready") : t("Not installed")}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {eng.available && !isDefaultWorker && (
+                              <button
+                                type="button"
+                                onClick={() => setDefaultWorkerAgent(eng.agentType)}
+                                className="shrink-0 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                              >
+                                {t("Set default")}
+                              </button>
+                            )}
+                            <span
+                              className={badgeClass({
+                                tone: eng.available ? "success" : "muted",
+                                size: "md",
+                              })}
+                            >
+                              {eng.available ? t("Ready") : t("Not installed")}
+                            </span>
+                          </div>
                         </div>
-                      ))}
+                      );
+                      })}
                   </div>
                 </div>
 
@@ -1488,25 +1711,48 @@ export function SettingsModal() {
                   <div className="text-[12px] font-medium text-zinc-200">{t("Custom ACP Agents")}</div>
                   {customAcp.length > 0 && (
                     <div className="space-y-1.5">
-                      {customAcp.map((item) => (
+                      {customAcp.map((item) => {
+                        const acpKey = `acp:${item.id}`;
+                        const isDefaultWorker = defaultWorkerAgent === acpKey;
+                        return (
                         <div
                           key={item.id}
-                          className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-zinc-900/70 px-2.5 py-1.5 text-[11.5px]"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-zinc-900/70 px-2.5 py-1.5 text-[11.5px]"
                         >
-                          <div className="font-mono text-zinc-200 truncate">
-                            <span className="text-ui-blue-300">acp:{item.id}</span> → {item.command}{" "}
+                          <div className="flex items-center gap-1.5 min-w-0 font-mono text-zinc-200 truncate">
+                            <span className="text-ui-blue-300">{acpKey}</span> → {item.command}{" "}
                             {(item.args || []).join(" ")}
+                            {isDefaultWorker && (
+                              <span className={badgeClass({ tone: "accent", size: "sm" })}>
+                                {t("Default")}
+                              </span>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setCustomAcp((prev) => prev.filter((x) => x.id !== item.id))}
-                            title={t("Remove custom ACP agent")}
-                            className="text-zinc-500 hover:text-ui-rose-300 cursor-pointer"
-                          >
-                            <Trash size={13} />
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {!isDefaultWorker && (
+                              <button
+                                type="button"
+                                onClick={() => setDefaultWorkerAgent(acpKey)}
+                                className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100 cursor-pointer"
+                              >
+                                {t("Set default")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomAcp((prev) => prev.filter((x) => x.id !== item.id));
+                                if (defaultWorkerAgent === acpKey) setDefaultWorkerAgent("codex");
+                              }}
+                              title={t("Remove custom ACP agent")}
+                              className="text-zinc-500 hover:text-ui-rose-300 cursor-pointer"
+                            >
+                              <Trash size={13} />
+                            </button>
+                          </div>
                         </div>
-                      ))}
+                      );
+                      })}
                     </div>
                   )}
                   <div className="grid grid-cols-12 gap-2 pt-1">
@@ -1542,39 +1788,51 @@ export function SettingsModal() {
                   </div>
                 </div>
               </>
-            )}
+              );
+            })()}
+
+            {activeTab === "plugins" && <PluginsSettingsPanel key={`${state.scope}:${state.activeRoot}`} />}
 
             {activeTab === "safety" && (
               <>
+                {!isRemoteClient && (
+                  <SegmentedSetting<ReviewMode>
+                    label={t("Change reviews")}
+                    value={reviewMode}
+                    options={[
+                      { id: "automatic", label: "Fully automatic" },
+                      { id: "ask", label: "Ask when needed" },
+                      { id: "manual", label: "Manual" },
+                    ]}
+                    description={t(reviewMode === "automatic" ? "Review, repair and commit matched changes. Skip uncertain or sensitive changes."
+                      : reviewMode === "manual" ? "Choose the scope and confirm the reviewed changes before committing."
+                        : "Ask only which tasks to include. Block sensitive and inseparable changes automatically.")}
+                    onChange={setReviewMode}
+                  />
+                )}
                 <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-1 text-[11.5px] text-zinc-400">
-                  <div className="font-medium text-zinc-200">{t("Shared Workspace & Model-Managed Worktrees")}</div>
+                  <div className="font-medium text-zinc-200">{t("Shared workspace")}</div>
                   <p className="leading-relaxed">
-                    {t("All agents and groups share the live project repository directly without framework-level worktree isolation or agent binding. Models may freely create, inspect, and collaborate across any linked git worktrees of this repository on demand.")}
+                    {t("Agents and groups share the project files by default. A separate Git worktree must be created explicitly. Agents with sufficient permissions can access other linked worktrees.")}
                   </p>
                 </div>
 
                 <SegmentedSetting
                   label={t("Default Permission Policy")}
-                  description={t("Applied to Claude SDK, Codex SDK, ACP agents, and native workers. Toggle per-session anytime from the header.")}
+                  description={t("Applies to the main agent and new workers. Existing workers have separate settings. SDK options can override these defaults.")}
                   value={permissionMode}
                   options={PERMISSION_MODES}
                   onChange={setPermissionModeState}
                 />
 
-                <div className="grid grid-cols-3 gap-2 text-[11px]">
-                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-ui-amber-300">{t("Supervised")}</div>
-                    <div className="mt-0.5 text-zinc-400">{t("Ask approval before edits & shell commands.")}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-ui-emerald-300">{t("Auto-Edit")}</div>
-                    <div className="mt-0.5 text-zinc-400">{t("Allow file edits; prompt on risky commands.")}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
-                    <div className="font-medium text-ui-rose-300">{t("Full Access")}</div>
-                    <div className="mt-0.5 text-zinc-400">{t("Unattended execution without prompts.")}</div>
-                  </div>
-                </div>
+                <dl className="divide-y divide-white/[0.06] text-[12px]">
+                  {Object.entries(enginePolicies).map(([engine, modes]) => (
+                    <div key={engine} className="flex gap-3 py-2">
+                      <dt className="w-24 shrink-0 font-medium text-zinc-200">{engine}</dt>
+                      <dd className="leading-relaxed text-zinc-400">{t(modes[permissionMode])}</dd>
+                    </div>
+                  ))}
+                </dl>
               </>
             )}
 
@@ -1587,7 +1845,7 @@ export function SettingsModal() {
                     <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 space-y-3.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 text-ui-emerald-300">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-zinc-200">
                             <ShieldCheck size={18} weight="duotone" />
                           </div>
                           <div className="min-w-0">
@@ -1596,11 +1854,11 @@ export function SettingsModal() {
                                 {state.remoteDeviceName || sessionInfo?.deviceName || "Paired Host"}
                               </span>
                               <span
-                                className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                                  isP2p
-                                    ? "bg-emerald-500/15 text-ui-emerald-300 border border-emerald-400/25"
-                                    : "bg-sky-500/15 text-ui-sky-300 border border-sky-400/25"
-                                }`}
+                                className={badgeClass({
+                                  tone: isP2p ? "success" : "accent",
+                                  size: "sm",
+                                  mono: true,
+                                })}
                               >
                                 {isP2p ? "P2P E2EE" : t("Relay E2EE")}
                               </span>
@@ -1685,18 +1943,18 @@ export function SettingsModal() {
                 );
               }
 
-              const statusBadge = (() => {
+              const statusBadge: { label: string; tone: BadgeTone } = (() => {
                 const st = remoteStatus?.state || "disabled";
                 if (st === "connected") {
-                  return { label: "Connected", cls: "bg-emerald-500/15 text-ui-emerald-300 border-emerald-400/25" };
+                  return { label: "Connected", tone: "success" };
                 }
                 if (st === "connecting" || st === "reconnecting") {
-                  return { label: st === "connecting" ? t("Connecting…") : t("Reconnecting…"), cls: "bg-amber-500/15 text-ui-amber-300 border-amber-400/25" };
+                  return { label: st === "connecting" ? t("Connecting…") : t("Reconnecting…"), tone: "warning" };
                 }
                 if (st === "error") {
-                  return { label: "Error", cls: "bg-rose-500/15 text-ui-rose-300 border-rose-400/25" };
+                  return { label: "Error", tone: "danger" };
                 }
-                return { label: "Disabled", cls: "bg-white/[0.06] text-zinc-400 border-white/[0.08]" };
+                return { label: "Disabled", tone: "muted" };
               })();
 
               const ticketExpiryMs = pairTicket ? Math.max(0, Date.parse(pairTicket.expires_at) - nowTick) : 0;
@@ -1719,7 +1977,7 @@ export function SettingsModal() {
                             {remoteStatus?.device_name || t("This Mac")}
                           </span>
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusBadge.cls}`}
+                            className={badgeClass({ tone: statusBadge.tone, size: "md", className: "gap-1.5" })}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
@@ -1939,11 +2197,11 @@ export function SettingsModal() {
                               {t("One-Time Pairing Code")}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] ${
-                                ticketExpired
-                                  ? "bg-rose-500/15 text-ui-rose-300"
-                                  : "bg-amber-500/15 text-ui-amber-300"
-                              }`}
+                              className={badgeClass({
+                                tone: ticketExpired ? "danger" : "warning",
+                                size: "md",
+                                mono: true,
+                              })}
                             >
                               {ticketExpired ? t("Expired") : `Expires in ${formatCountdown(ticketExpiryMs)}`}
                             </span>
@@ -2003,7 +2261,7 @@ export function SettingsModal() {
                       <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-200">
                         <DeviceMobile size={14} className="text-zinc-400" />
                         <span>{t("Paired Devices")}</span>
-                        <span className="rounded-full bg-white/[0.07] px-1.5 py-0.2 font-mono text-[10px] text-zinc-400">
+                        <span className={badgeClass({ tone: "neutral", size: "sm", shape: "pill", mono: true })}>
                           {remoteDevices.length}
                         </span>
                       </div>
@@ -2025,16 +2283,16 @@ export function SettingsModal() {
                                 <span className="truncate font-medium text-zinc-100">{dev.label}</span>
                                 {dev.connected ? (
                                   <span
-                                    className={`shrink-0 rounded-full px-2 py-0.2 font-mono text-[10px] ${
-                                      dev.transport === "p2p"
-                                        ? "bg-emerald-500/15 text-ui-emerald-300"
-                                        : "bg-sky-500/15 text-ui-sky-300"
-                                    }`}
+                                    className={badgeClass({
+                                      tone: dev.transport === "p2p" ? "success" : "accent",
+                                      size: "sm",
+                                      mono: true,
+                                    })}
                                   >
                                     {t("Online ·")} {dev.transport === "p2p" ? "P2P" : t("Relay")}
                                   </span>
                                 ) : (
-                                  <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.2 font-mono text-[10px] text-zinc-500">
+                                  <span className={badgeClass({ tone: "muted", size: "sm", mono: true })}>
                                     {t("Offline")}
                                   </span>
                                 )}
@@ -2076,11 +2334,10 @@ export function SettingsModal() {
                         <span>{t("GlobalDaemon Supervisor")}</span>
                         {daemonStatus && (
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                              daemonStatus.launchd.loaded
-                                ? "bg-emerald-500/15 text-ui-emerald-300"
-                                : "bg-white/[0.07] text-zinc-400"
-                            }`}
+                            className={badgeClass({
+                              tone: daemonStatus.launchd.loaded ? "success" : "muted",
+                              size: "md",
+                            })}
                           >
                             {daemonStatus.launchd.loaded ? t("launchd active") : t("Unmanaged")}
                           </span>

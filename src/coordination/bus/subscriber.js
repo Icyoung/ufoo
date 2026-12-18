@@ -233,10 +233,12 @@ class SubscriberManager {
    */
   async join(sessionId, agentType, nickname = null, options = {}) {
     if (normalizeAgentTypeAlias(agentType) === "ucode") agentType = "ucode";
-    // Special case: ufoo-agent uses fixed ID without suffix
+    // Special case: ufoo-agent uses fixed ID without suffix; honor explicit
+    // stable subscriberId when resuming an existing session (e.g. acp:gemini:id).
+    const explicitSubscriberId = typeof options.subscriberId === "string" ? options.subscriberId.trim() : "";
     const subscriber = (sessionId === "ufoo-agent")
       ? "ufoo-agent"
-      : `${agentType}:${sessionId}`;
+      : (explicitSubscriberId || `${agentType}:${sessionId}`);
 
     if (!this.busData.agents) {
       this.busData.agents = {};
@@ -338,6 +340,7 @@ class SubscriberManager {
       project_id: this.projectId,
       subscriber_id: subscriber,
       status: "active",
+      runtime_status: "running",
       activity_state: "starting",
       activity_since: getTimestamp(),
       joined_at: existingMeta?.joined_at || getTimestamp(),

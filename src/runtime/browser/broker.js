@@ -209,6 +209,14 @@ class BrowserBroker {
   }
 
   _handleIpcSocket(socket) {
+    // A probe can disconnect while a reply is in flight. Node can emit
+    // EPIPE asynchronously even after a successful writable check.
+    socket.on("error", () => socket.destroy());
+    const reply = value => {
+      if (socket.destroyed || socket.writableEnded || !socket.writable) return;
+      try { socket.write(`${JSON.stringify(value)}\n`); }
+      catch { socket.destroy(); }
+    };
     let buffer = "";
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
@@ -220,23 +228,12 @@ class BrowserBroker {
         try {
           req = JSON.parse(line);
         } catch {
-          socket.write(`${JSON.stringify({ ok: false, code: "invalid_json", error: "Malformed IPC JSON" })}\n`);
+          reply({ ok: false, code: "invalid_json", error: "Malformed IPC JSON" });
           continue;
         }
-        Promise.resolve(this.handleRpc(req.op, req.params || {})).then(
-          (res) => {
-            if (!socket.destroyed) socket.write(`${JSON.stringify(res)}\n`);
-          },
-          (err) => {
-            if (!socket.destroyed) {
-              socket.write(`${JSON.stringify({
-                ok: false,
-                code: err?.code || "broker_error",
-                error: err?.message || String(err),
-              })}\n`);
-            }
-          }
-        );
+        this.handleRpc(req?.op, req?.params || {}).then(reply, err => reply({
+          ok: false, code: err?.code || "broker_error", error: err?.message || String(err),
+        }));
       }
     });
   }

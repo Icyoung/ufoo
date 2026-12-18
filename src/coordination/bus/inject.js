@@ -2,6 +2,7 @@ const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
+const { loadAgentsData } = require("../state/agentsStore");
 const { subscriberToSafeName, isValidTty } = require("./utils");
 const { createTerminalAdapterRouter } = require("../../runtime/terminal/adapterRouter");
 
@@ -94,10 +95,10 @@ class Injector {
    */
   getAgentMeta(subscriber) {
     const agentsFile = this.agentsFile;
-    if (!agentsFile || !fs.existsSync(agentsFile)) return null;
+    if (!agentsFile) return null;
 
     try {
-      const busData = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+      const busData = loadAgentsData(agentsFile);
       return busData.agents?.[subscriber] || null;
     } catch {
       return null;
@@ -106,10 +107,10 @@ class Injector {
 
   getTmuxPane(subscriber) {
     const agentsFile = this.agentsFile;
-    if (!agentsFile || !fs.existsSync(agentsFile)) return null;
+    if (!agentsFile) return null;
 
     try {
-      const busData = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+      const busData = loadAgentsData(agentsFile);
       return busData.agents?.[subscriber]?.tmux_pane || null;
     } catch {
       return null;

@@ -2,6 +2,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { runCtxCommand, createUnknownCtxError } = require("../../../src/app/cli/ctxCoreCommands");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("ctxCoreCommands", () => {
   let cwd;
@@ -10,11 +11,11 @@ describe("ctxCoreCommands", () => {
 
   beforeEach(() => {
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-ctxcli-"));
-    // Create .ufoo context structure
-    const ctxDir = path.join(cwd, ".ufoo", "context", "decisions");
-    fs.mkdirSync(ctxDir, { recursive: true });
+    // Create user-scoped workspace context structure
+    const paths = getUfooPaths(cwd);
+    fs.mkdirSync(paths.decisionsDir, { recursive: true });
     fs.writeFileSync(
-      path.join(cwd, ".ufoo", "context", "decisions.jsonl"),
+      path.join(paths.contextDir, "decisions.jsonl"),
       ""
     );
     consoleLogSpy = jest.spyOn(console, "log").mockImplementation(() => {});
@@ -41,7 +42,7 @@ describe("ctxCoreCommands", () => {
     });
 
     test("runs in project mode with --project", async () => {
-      const ctxPath = path.join(cwd, ".ufoo", "context");
+      const ctxPath = getUfooPaths(cwd).contextDir;
       await runCtxCommand("doctor", ["--project", ctxPath], { cwd });
     });
   });
@@ -52,7 +53,7 @@ describe("ctxCoreCommands", () => {
     });
 
     test("runs project lint with --project", async () => {
-      const ctxPath = path.join(cwd, ".ufoo", "context");
+      const ctxPath = getUfooPaths(cwd).contextDir;
       await runCtxCommand("lint", ["--project", ctxPath], { cwd });
     });
   });
@@ -61,7 +62,7 @@ describe("ctxCoreCommands", () => {
     test("lists decisions with -l flag", async () => {
       // Create a decision
       fs.writeFileSync(
-        path.join(cwd, ".ufoo", "context", "decisions", "0001-test.md"),
+        path.join(getUfooPaths(cwd).decisionsDir, "0001-test.md"),
         "---\nstatus: open\n---\n# Test Decision"
       );
 
@@ -71,7 +72,7 @@ describe("ctxCoreCommands", () => {
 
     test("shows decisions with -n flag", async () => {
       fs.writeFileSync(
-        path.join(cwd, ".ufoo", "context", "decisions", "0001-test.md"),
+        path.join(getUfooPaths(cwd).decisionsDir, "0001-test.md"),
         "---\nstatus: open\n---\n# Test"
       );
 
@@ -88,9 +89,7 @@ describe("ctxCoreCommands", () => {
 
     test("creates new decision", async () => {
       await runCtxCommand("decisions", ["new", "My New Decision"], { cwd });
-      const files = fs.readdirSync(
-        path.join(cwd, ".ufoo", "context", "decisions")
-      );
+      const files = fs.readdirSync(getUfooPaths(cwd).decisionsDir);
       expect(files.some((f) => f.includes("my-new-decision"))).toBe(true);
     });
 
@@ -100,9 +99,7 @@ describe("ctxCoreCommands", () => {
         ["new", "Test", "--author", "bot", "--nickname", "builder"],
         { cwd }
       );
-      const files = fs.readdirSync(
-        path.join(cwd, ".ufoo", "context", "decisions")
-      );
+      const files = fs.readdirSync(getUfooPaths(cwd).decisionsDir);
       const file = files.find((f) => f.includes("builder"));
       expect(file).toBeTruthy();
     });

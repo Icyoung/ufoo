@@ -194,10 +194,10 @@ class CodexSdkThread {
         changed = true;
       }
     }
-    if (thinkingLevel !== undefined) {
-      const { clampEffortForModel } = require("./modelCapabilities");
-      const raw = String(thinkingLevel || "").trim().toLowerCase();
-      const clamped = raw === "off" || raw === "none"
+    if (thinkingLevel !== undefined || ((model !== undefined || modelProvider !== undefined) && this.threadOptions.modelReasoningEffort)) {
+      const { clampEffortForModel, isAstra63 } = require("./modelCapabilities");
+      const raw = String(thinkingLevel ?? this.threadOptions.modelReasoningEffort ?? "").trim().toLowerCase();
+      const clamped = !isAstra63(this.model) && (raw === "off" || raw === "none")
         ? "minimal"
         : clampEffortForModel({ provider: this.modelProvider || "codex-cli", model: this.model, effort: raw });
       const nextOpts = { ...this.threadOptions };

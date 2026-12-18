@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
-const { writeFileAtomic } = require("../coordination/bus/utils");
+const { getUiState, setUiState } = require("../storage/repositories/uiStateRepo");
 const { loadConfig } = require("../config");
 const {
   inspectCodexDirectAuth,
@@ -44,14 +44,9 @@ const ALLOWLISTED_LOGIN_COMMANDS = Object.freeze({
   "acp:workbuddy": "codebuddy",
 });
 
-function onboardingFilePath(controllerRoot) {
-  return path.join(controllerRoot, ".ufoo", "ui", "onboarding.json");
-}
-
-function readOnboardingState(controllerRoot) {
-  const file = onboardingFilePath(controllerRoot);
+function readOnboardingState(_controllerRoot) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = getUiState("onboarding", null);
     return {
       completed: Boolean(parsed && parsed.completed),
       skipped: Boolean(parsed && parsed.skipped),
@@ -62,17 +57,15 @@ function readOnboardingState(controllerRoot) {
   }
 }
 
-function saveOnboardingState(controllerRoot, patch = {}) {
-  const file = onboardingFilePath(controllerRoot);
-  const current = readOnboardingState(controllerRoot);
+function saveOnboardingState(_controllerRoot, patch = {}) {
+  const current = readOnboardingState(_controllerRoot);
   const next = {
     ...current,
     ...patch,
     completed: patch.completed !== undefined ? Boolean(patch.completed) : true,
     completedAt: new Date().toISOString(),
   };
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  setUiState("onboarding", next);
   return next;
 }
 
@@ -226,7 +219,8 @@ async function probeOnboardingState({
     // ignore
   }
 
-  const recommendedProvider = primaryEngines.find((p) => p.status === "ready")?.id
+  const recommendedProvider = primaryEngines.find((p) => p.id === config.agentProvider && p.status === "ready")?.id
+    || primaryEngines.find((p) => p.status === "ready")?.id
     || config.agentProvider
     || "claude-cli";
 
@@ -307,7 +301,6 @@ function configureExternalHostMcp(host = "codex", options = {}) {
 
 module.exports = {
   ALLOWLISTED_LOGIN_COMMANDS,
-  onboardingFilePath,
   readOnboardingState,
   saveOnboardingState,
   probeOnboardingState,

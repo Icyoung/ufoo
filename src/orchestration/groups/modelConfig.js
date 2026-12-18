@@ -2,7 +2,8 @@
 
 const { normalizeProvider } = require("../../agents/providers/providerId");
 
-const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const { THINKING_LEVEL_ORDER } = require("../../agents/providers/thinkingLevels");
+const EFFORTS = new Set(["none", ...THINKING_LEVEL_ORDER.filter(id => id !== "off")]);
 const text = value => typeof value === "string" ? value.trim() : "";
 const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -25,6 +26,9 @@ function validateModelConfig(config, basePath) {
     if (setting.reasoning_effort !== undefined && (typeof setting.reasoning_effort !== "string"
         || (text(setting.reasoning_effort) && !EFFORTS.has(text(setting.reasoning_effort))))) {
       error(`${prefix}.reasoning_effort`, "invalid reasoning_effort");
+    }
+    if (["claude", "agy"].includes(key) && ["ultra", "persistent"].includes(text(setting.reasoning_effort))) {
+      error(`${prefix}.reasoning_effort`, "Codex-only effort is not supported by this worker");
     }
     if (key === "override" && text(setting.reasoning_effort) && !text(setting.model)) {
       error(`${prefix}.model`, "override model is required when overriding reasoning_effort");
@@ -52,7 +56,7 @@ function buildGroupModelArgs(type, setting = {}) {
   if (text(setting.model)) args.push("--model", text(setting.model));
   if (text(setting.reasoning_effort) && !native) {
     if (type === "codex") args.push("-c", `model_reasoning_effort=${JSON.stringify(text(setting.reasoning_effort))}`);
-    else args.push("--effort", text(setting.reasoning_effort));
+    else if (!["ultra", "persistent"].includes(text(setting.reasoning_effort))) args.push("--effort", text(setting.reasoning_effort));
   }
   return args;
 }

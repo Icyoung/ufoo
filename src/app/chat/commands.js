@@ -31,11 +31,29 @@ const COMMAND_TREE = {
   },
   "/doctor": { desc: "Health check diagnostics" },
   "/cron": {
-    desc: "Cron scheduler operations",
+    desc: "Cron schedules & heartbeats",
     children: {
-      start: { desc: "Create cron task (optional title)" },
-      list: { desc: "List cron tasks" },
+      start: { desc: "Create schedule or heartbeat" },
+      list: { desc: "List schedules & heartbeats" },
+      pause: { desc: "Pause task by id or all" },
+      resume: { desc: "Resume task by id or all" },
+      "pause-all": { desc: "Pause all project automations" },
+      "resume-all": { desc: "Resume all project automations" },
       stop: { desc: "Stop cron task by id or all" },
+    },
+  },
+  "/mission": {
+    desc: "Durable project missions",
+    children: {
+      list: { desc: "List project missions" },
+      show: { desc: "Inspect mission steps & blockers" },
+      pause: { desc: "Pause a mission" },
+      resume: { desc: "Resume a paused mission" },
+      approve: { desc: "Approve mission gate / unblock step" },
+      retry: { desc: "Retry blocked mission step" },
+      skip: { desc: "Skip blocked mission step" },
+      note: { desc: "Add a note without resolving the blocker" },
+      cancel: { desc: "Cancel a mission" },
     },
   },
   "/provider": {
@@ -72,20 +90,24 @@ const COMMAND_TREE = {
     },
   },
   "/mcp": {
-    desc: "MCP bridge diagnostics",
+    desc: "MCP servers and bridge diagnostics",
     children: {
-      status: { desc: "Show global MCP bridge status", order: 1 },
-      tools: { desc: "List exposed MCP tools", order: 2 },
-      help: { desc: "Show MCP setup hints", order: 3 },
+      list: { desc: "List configured external MCP servers (project + global)", order: 1 },
+      test: { desc: "Test connection to an external MCP server", order: 2, hasArguments: true },
+      status: { desc: "Show global MCP bridge status", order: 3 },
+      tools: { desc: "List exposed ufoo MCP tools", order: 4 },
+      help: { desc: "Show MCP setup hints", order: 5 },
     },
   },
   "/open": { desc: "Open project path in global mode", globalOnly: true },
   "/launch": {
-    desc: "Launch new agent",
+    desc: "Launch new worker agent (defaults to configured default worker engine)",
+    optionalArguments: true,
     children: {
-      claude: { desc: "Launch Claude agent", order: 1 },
-      codex: { desc: "Launch Codex agent", order: 2 },
-      ucode: { desc: "Launch ucode core agent", order: 5 },
+      codex: { desc: "Launch Codex worker", order: 1 },
+      claude: { desc: "Launch Claude Code worker", order: 2 },
+      agy: { desc: "Launch Antigravity worker", order: 3 },
+      ucode: { desc: "Launch ucode core worker", order: 4 },
     },
   },
   "/project": {
@@ -134,6 +156,18 @@ const COMMAND_TREE = {
           custom: { desc: "Configure custom API URL and key", order: 6 },
           model: { desc: "Select a model for the current provider", hasArguments: true, order: 7 },
           thinking: { desc: "Select thinking intensity", hasArguments: true, order: 8 },
+        },
+      },
+      worker: {
+        desc: "Manage default worker engine",
+        order: 3,
+        children: {
+          show: { desc: "Show default worker engine", order: 1 },
+          codex: { desc: "Use Codex as default worker engine", order: 2 },
+          claude: { desc: "Use Claude Code as default worker engine", order: 3 },
+          ucode: { desc: "Use ucode as default worker engine", order: 4 },
+          agy: { desc: "Use Antigravity as default worker engine", order: 5 },
+          set: { desc: "Set default worker engine (codex|claude|ucode|agy|acp:<id>)", hasArguments: true, order: 6 },
         },
       },
       ucode: {
@@ -346,6 +380,8 @@ function describeCommandForChat(text) {
   }
 
   if (command === "mcp") {
+    if (sub === "list") return "Listing external MCP servers";
+    if (sub === "test") return "Testing external MCP server";
     if (!sub || sub === "status") return "Checking MCP bridge status";
     if (sub === "tools") return "Listing MCP tools";
     if (sub === "help") return "Showing MCP setup help";

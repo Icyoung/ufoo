@@ -1,5 +1,6 @@
 const { loadConfig, sameModelProvider } = require("../../config");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const fs = require("fs");
 
 function isReadableFile(filePath = "") {
@@ -120,7 +121,7 @@ function resolveUcodeLaunch({
   const bootstrapFile = String(
     env.UFOO_UCODE_BOOTSTRAP_FILE
       || config.ucodeBootstrapFile
-      || path.join(cwd || process.cwd(), ".ufoo", "agent", "ucode", "bootstrap.md")
+      || path.join(getWorkspacePaths(cwd || process.cwd()).agentDir, "ucode", "bootstrap.md")
   ).trim();
   const appendSystemPrompt = String(
     env.UFOO_UCODE_APPEND_SYSTEM_PROMPT

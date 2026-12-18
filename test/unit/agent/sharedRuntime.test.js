@@ -11,6 +11,7 @@ const path = require("path");
 const { createAgentRuntime, composeCapabilities, createToolRegistry, createSessionJournal, createSessionStore } = require("../../../src/agents/runtime");
 const { createOpenAiChatTransport } = require("../../../src/agents/providers/transports");
 const { getNativeTransport } = require("../../../src/agents/providers/nativeTransport");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 function transportFor(runTurn) {
   return createOpenAiChatTransport({
@@ -199,7 +200,7 @@ describe("shared session journal namespaces", () => {
     main.appendTurnMessages(root, "same-session", "turn-1", [{ role: "user", content: "coordinate" }]);
     expect(main.loadTranscriptProjection(root, "same-session").events.map((event) => event.content)).toEqual(["coordinate"]);
     expect(coding.loadTranscriptProjection(root, "same-session").events.map((event) => event.content)).toEqual(["code"]);
-    expect(coding.getJournalPath(root, "same-session")).toBe(path.join(root, ".ufoo/agent/ucode/journal/same-session.jsonl"));
+    expect(coding.getJournalPath(root, "same-session")).toBe(path.join(getUfooPaths(root).agentDir, "ucode", "journal", "same-session.jsonl"));
   });
 
   test("rejects namespaces/session IDs that escape the bound directory", () => {
@@ -208,6 +209,7 @@ describe("shared session journal namespaces", () => {
     expect(journal.appendTurnMessages(root, "../../outside", "turn-1", [{ role: "user", content: "bad" }]).ok).toBe(false);
     expect(journal.getJournalPath(root, "../../outside")).toBe("");
     expect(fs.existsSync(path.join(root, ".ufoo"))).toBe(false);
+    expect(fs.existsSync(getUfooPaths(root).ufooDir)).toBe(false);
   });
 
   test("stores independent snapshots through host codecs without assuming coding state", () => {

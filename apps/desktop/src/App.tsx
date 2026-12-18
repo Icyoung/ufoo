@@ -5,6 +5,7 @@ import {
   List,
 } from "@phosphor-icons/react";
 import { WorkspaceProvider, useWorkspace } from "./store/workspaceStore";
+import { ChangeReviewProvider } from "./reviews/ChangeReview";
 import { isTauriEnvironment } from "./bridge/ufooClient";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { CenterStage } from "./components/CenterStage";
@@ -55,6 +56,7 @@ function WorkbenchShell() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
       if (e.key === "Escape" && state.approvalInboxOpen) {
         e.preventDefault();
         dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: false });
@@ -315,7 +317,7 @@ export function App() {
   return (
     <AppErrorBoundary>
       <WorkspaceProvider>
-        <WorkbenchShell />
+        <ChangeReviewProvider><WorkbenchShell /></ChangeReviewProvider>
       </WorkspaceProvider>
     </AppErrorBoundary>
   );

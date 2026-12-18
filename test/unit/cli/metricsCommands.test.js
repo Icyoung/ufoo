@@ -2,6 +2,7 @@
 
 const fs = require("fs"), os = require("os"), path = require("path");
 const { runMetricsCommand, comparePerformance } = require("../../../src/app/cli/metricsCommands");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const { summarizeAgentPerformance } = require("../../../src/coordination/history/agentPerformance");
 const metricsTool = require("../../../src/tools/tier0/readAgentMetrics");
 
@@ -9,6 +10,15 @@ describe("offline performance queries", () => {
   let root;
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-metrics-test-")); jest.spyOn(console, "log").mockImplementation(() => {}); });
   afterEach(() => { jest.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
+  test("the review pilot export has no identifiers and keeps unavailable usage unknown", () => {
+    const totals = runMetricsCommand("", { project: root, json: true, reviews: true });
+    expect(totals).toMatchObject({ startedTasks: 0, usage: { knownInput: null, knownOutput: null } });
+    expect(JSON.stringify(totals)).not.toContain(root);
+    expect(fs.existsSync(path.join(root, ".ufoo"))).toBe(false);
+    expect(() => runMetricsCommand("", { project: root, reviews: true, since: "invalid" })).toThrow();
+    expect(() => runMetricsCommand("a-task", { project: root, reviews: true })).toThrow();
+  });
+
   test("CLI and MCP share read-only metrics without initializing a missing project", () => {
     const report = runMetricsCommand("", { project: root, json: true });
     expect(JSON.parse(console.log.mock.calls[0][0])).toMatchObject({ summary: { runs: 0 } });
@@ -30,7 +40,7 @@ describe("offline performance queries", () => {
     expect(runMetricsCommand("", { project: root, baseline, json: true }).comparison.baselineRuns).toBe(0);
   });
   test("shows cache hits in CLI and compares only complete paired usage", () => {
-    const journal = path.join(root, ".ufoo/agent/main/runtimes/main/events.jsonl");
+    const journal = path.join(getUfooPaths(root).agentDir, "main", "runtimes", "main", "events.jsonl");
     fs.mkdirSync(path.dirname(journal), { recursive: true });
     const events = [{ type: "task.started", taskRunId: "run", time: "2026-10-11T00:00:00Z" },
       { type: "model.started", taskRunId: "run", time: "2026-10-11T00:00:00Z" },

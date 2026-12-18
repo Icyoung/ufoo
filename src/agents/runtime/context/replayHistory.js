@@ -1,5 +1,8 @@
 "use strict";
 
+const TERMINAL_TASK_EVENTS = Object.freeze(["task.completed", "task.failed", "task.cancelled", "task.interrupted"]);
+const CONVERSATION_EVENTS = Object.freeze(["request.accepted", ...TERMINAL_TASK_EVENTS]);
+
 function replayTurnMessages(request, event) {
   const messages = [];
   const result = event.result;
@@ -20,7 +23,7 @@ function replayHistory(events = [], excludeTask = "") {
   const terminal = new Map();
   for (const event of events) {
     if (event.type === "request.accepted") requests.set(event.taskRunId, event.request);
-    if (["task.completed", "task.failed", "task.cancelled", "task.interrupted"].includes(event.type)) terminal.set(event.taskRunId, event);
+    if (TERMINAL_TASK_EVENTS.includes(event.type)) terminal.set(event.taskRunId, event);
   }
   const history = [];
   for (const [id, request] of requests) {
@@ -66,4 +69,4 @@ function sanitizeHistoryForTransport(history = [], targetTransport = "") {
   return history.map((msg) => stripProviderSpecificFields(msg, { stripResponsesContinuation, stripThinkingBlocks }));
 }
 
-module.exports = { replayHistory, replayTurnMessages, sanitizeHistoryForTransport };
+module.exports = { CONVERSATION_EVENTS, TERMINAL_TASK_EVENTS, replayHistory, replayTurnMessages, sanitizeHistoryForTransport };

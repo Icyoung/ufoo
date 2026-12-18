@@ -1,0 +1,74 @@
+{
+  "plan": {
+    "operation": "create",
+    "command_id": "ticket-tsv",
+    "title": "工单 TSV 导出",
+    "goal": "当前项目完成前后端导出及筛选切换测试，保留原测试，不提交",
+    "worktree_note": "当前目录共享，保留原测试，不提交",
+    "steps": [
+      {
+        "id": "api",
+        "execution": "worker",
+        "title": "后端筛选导出",
+        "objective": "仅改 api.cjs，保留 exportRows(rows,state)，按 state 精确筛选，空筛选全部，保持顺序，数字 id 和 hours。不要提交。",
+        "write_scope": [
+          "api.cjs"
+        ],
+        "acceptance_criteria": [
+          "paid 示例为 ticket_id\\thours\\n1\\t12，TSV 用 LF 无尾换行，无命中仅表头"
+        ],
+        "verify_commands": [
+          "node check.cjs api"
+        ]
+      },
+      {
+        "id": "ui",
+        "execution": "worker",
+        "title": "前端点击导出",
+        "objective": "仅改 ui.cjs，保留 mount 签名，每次 click 调用 save(exportRows(rows,filter.value))，不要提交。",
+        "write_scope": [
+          "ui.cjs"
+        ],
+        "acceptance_criteria": [
+          "挂载后从 open 切换 paid 点击传 paid，空串原样传递"
+        ],
+        "verify_commands": [
+          "node check.cjs ui"
+        ]
+      },
+      {
+        "id": "test",
+        "execution": "integrate",
+        "title": "筛选切换联测",
+        "depends_on": [
+          "api",
+          "ui"
+        ],
+        "objective": "保留原测试追加联测并运行 node check.cjs",
+        "acceptance_criteria": [
+          "连续切换及清空筛选导出正确，顺序和 TSV 格式一致"
+        ],
+        "verify_commands": [
+          "node check.cjs"
+        ]
+      }
+    ]
+  },
+  "edits": [
+    {
+      "path": "check.cjs",
+      "find": "console.log(\"ok\");",
+      "replace": "if (!process.argv[2]) {\n  const tickets = [{ id: 9, state: \"open\", hours: 0 }, ...rows];\n  const exportButton = { addEventListener(name, fn) { this[name] = fn; } };\n  const state = { value: \"open\" };\n  const exports = [];\n  mount(exportButton, state, tickets, api, text => exports.push(text));\n  for (const value of [\"open\", \"paid\", \"\", \"closed\"]) {\n    state.value = value;\n    exportButton.click();\n  }\n  assert.deepEqual(exports, [\n    \"ticket_id\\thours\\n9\\t0\\n2\\t6\",\n    \"ticket_id\\thours\\n1\\t12\",\n    \"ticket_id\\thours\\n9\\t0\\n1\\t12\\n2\\t6\",\n    \"ticket_id\\thours\"\n  ]);\n}\nconsole.log(\"ok\");"
+    },
+    {
+      "path": "api.cjs",
+      "find": "module.exports = function exportRows(rows, state) { return \"\"; };",
+      "replace": "module.exports = function exportRows(rows, state) {\n  const lines = [\"ticket_id\\thours\"];\n  for (const row of rows) {\n    if (state == null || state === \"\" || row.state === state) {\n      lines.push(`${row.id}\\t${row.hours}`);\n    }\n  }\n  return lines.join(\"\\n\");\n};"
+    },
+    {
+      "path": "ui.cjs",
+      "find": "  // button and filter are DOM elements. Call save(text) on each click.",
+      "replace": "  button.addEventListener('click', () => save(exportRows(rows, filter.value)));"
+    }
+  ]
+}

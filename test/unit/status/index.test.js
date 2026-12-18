@@ -1,11 +1,15 @@
 const StatusDisplay = require('../../../src/coordination/status');
+const { getUfooPaths } = require('../../../src/coordination/state/paths');
+const { saveAgentsData } = require('../../../src/coordination/state/agentsStore');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
 
 describe('StatusDisplay', () => {
-  const testProjectRoot = '/tmp/ufoo-status-test';
-  const ufooDir = path.join(testProjectRoot, '.ufoo');
+  let testProjectRoot;
+  let paths;
+  let ufooDir;
   let statusDisplay;
   let consoleErrorSpy;
   let consoleLogSpy;
@@ -15,10 +19,9 @@ describe('StatusDisplay', () => {
   let formatCodexDirectAuthStatus;
 
   beforeEach(() => {
-    if (fs.existsSync(testProjectRoot)) {
-      fs.rmSync(testProjectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(testProjectRoot, { recursive: true });
+    testProjectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ufoo-status-test-'));
+    paths = getUfooPaths(testProjectRoot);
+    ufooDir = paths.ufooDir;
     fs.mkdirSync(ufooDir, { recursive: true });
 
     inspectCodexDirectAuth = jest.fn().mockResolvedValue({
@@ -101,19 +104,14 @@ describe('StatusDisplay', () => {
     });
 
     it('should find subscriber by tty if available', () => {
-      const agentDir = path.join(ufooDir, 'agent');
-      fs.mkdirSync(agentDir, { recursive: true });
-
-      const busFile = path.join(agentDir, 'all-agents.json');
-      const busData = {
+      saveAgentsData(paths.agentsFile, {
         agents: {
           'claude-code:abc123': {
             tty: '/dev/ttys001',
             status: 'active',
           },
         },
-      };
-      fs.writeFileSync(busFile, JSON.stringify(busData), 'utf8');
+      });
 
       spawnSyncSpy = jest.spyOn(childProcess, 'spawnSync').mockReturnValue({
         status: 0,
@@ -177,17 +175,13 @@ describe('StatusDisplay', () => {
     });
 
     it('should use all-agents.json for subscriber names if available', () => {
-      const agentDir = path.join(ufooDir, 'agent');
-      fs.mkdirSync(agentDir, { recursive: true });
-
-      const busFile = path.join(agentDir, 'all-agents.json');
-      fs.writeFileSync(busFile, JSON.stringify({
+      saveAgentsData(paths.agentsFile, {
         agents: {
           'claude-code:abc123': { nickname: 'architect' },
         },
-      }), 'utf8');
+      });
 
-      const queuesDir = path.join(ufooDir, 'bus', 'queues');
+      const queuesDir = paths.busQueuesDir;
       const queue1 = path.join(queuesDir, 'claude-code_abc123');
       fs.mkdirSync(queue1, { recursive: true });
       fs.writeFileSync(path.join(queue1, 'pending.jsonl'), '{"seq":1}\n', 'utf8');

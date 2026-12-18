@@ -136,12 +136,15 @@ async function handleAckBus(ctx, args) {
   };
 }
 
-async function handleLaunchAgent(ctx, args) {
+async function handleLaunchAgent(ctx, args = {}) {
   if (typeof ctx.handleOps !== "function") {
     throw buildStructuredError("tool_unavailable", "launch_agent hook is unavailable");
   }
 
-  const agent = normalizeInternalAgentType(args.agent);
+  const { resolveDefaultWorkerAgent } = require("../../config");
+  const rawAgent = String(args.agent || "").trim();
+  const effectiveAgent = rawAgent || resolveDefaultWorkerAgent(ctx.projectRoot || null);
+  const agent = normalizeInternalAgentType(effectiveAgent);
   if (!agent) {
     throw buildStructuredError("invalid_arguments", "launch_agent requires internal codex, claude, ucode, agy or acp:<id>");
   }

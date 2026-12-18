@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { isPathInsideWorkspaceDataDir } = require("../../storage/paths");
 
 const WORKTREE_CACHE_TTL_MS = 2000;
 const worktreeCache = new Map(); // realRoot -> { ts, roots: string[] }
@@ -116,6 +117,16 @@ function resolveWorkspacePath(workspaceRoot = "", targetPath = "", cwd = process
         };
       }
     }
+  }
+
+  // Allow access to this workspace's user-scoped data directory (~/.ufoo/workspaces/<key>/{attachments,bg,browser,mac,sessions,agent,reports})
+  // so tools like read / read_image can inspect staged attachments, screenshots, and background logs.
+  if (isPathInsideWorkspaceDataDir(root, resolved)) {
+    return {
+      workspaceRoot: root,
+      requested,
+      resolved,
+    };
   }
 
   throw new Error("path escapes workspace root");

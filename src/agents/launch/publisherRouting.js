@@ -1,5 +1,5 @@
-const fs = require("fs");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 
 function normalizePublisher(publisher) {
   if (typeof publisher === "string") return publisher.trim();
@@ -11,7 +11,7 @@ function normalizePublisher(publisher) {
 
 function readAgents(projectRoot) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8"));
+    const parsed = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     return parsed && typeof parsed === "object" && parsed.agents && typeof parsed.agents === "object"
       ? parsed.agents
       : {};

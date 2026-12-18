@@ -17,6 +17,8 @@ const { buildProjectId } = require("../../runtime/projects/projectId");
 const { QUEUE_TYPES, normalizeQueueEnvelope } = require("./deliveryQueue");
 const { isInternalAgentMeta } = require("../../runtime/contracts/agentMode");
 const { isWakeMeta } = require("./wakeEndpoint");
+const { touchSessionActivity } = require("../../storage/repositories/sessionRepo");
+const { touchProjectActivity } = require("../../storage/repositories/projectRepo");
 
 const SEQ_LOCK_TIMEOUT_MS = 5000;
 const SEQ_LOCK_POLL_MS = 25;
@@ -452,6 +454,37 @@ class MessageManager {
           })
           : queueEvent;
         await this.queueManager.appendPending(targetSubscriber, { ...queued, subscriber_id: targetSubscriber });
+      }
+    }
+
+    if (this.projectRoot) {
+      try {
+        const isWorkerId = (id) => {
+          const clean = String(id || "").trim();
+          return Boolean(clean)
+            && clean !== "ufoo-agent"
+            && !clean.endsWith(":ufoo-agent")
+            && clean !== "controller"
+            && clean !== "user"
+            && clean !== "unknown"
+            && Boolean(this.busData.agents?.[clean]);
+        };
+        let touchedAny = false;
+        for (const targetSubscriber of targets) {
+          if (isWorkerId(targetSubscriber)) {
+            touchSessionActivity(this.projectRoot, targetSubscriber, timestamp);
+            touchedAny = true;
+          }
+        }
+        if (isWorkerId(publisher)) {
+          touchSessionActivity(this.projectRoot, publisher, timestamp);
+          touchedAny = true;
+        }
+        if (!touchedAny) {
+          touchProjectActivity(this.projectRoot, timestamp);
+        }
+      } catch {
+        // Best-effort recency tracking; never block bus delivery.
       }
     }
 

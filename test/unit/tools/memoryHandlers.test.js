@@ -10,6 +10,7 @@ const {
   editMemoryHandler,
   forgetMemoryHandler,
 } = require("../../../src/tools/handlers/memory");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("memory tool handlers", () => {
   let projectRoot;
@@ -57,7 +58,7 @@ describe("memory tool handlers", () => {
       count: 1,
       entries: [expect.objectContaining({ id: "mem-0001" })],
     }));
-    expect(fs.readFileSync(path.join(projectRoot, ".ufoo", "memory", "audit.jsonl"), "utf8")).toContain("session-1");
+    expect(fs.readFileSync(path.join(getUfooPaths(projectRoot).memoryDir, "audit.jsonl"), "utf8")).toContain("session-1");
   });
 
   test("search_memory finds matching active entries", () => {
@@ -114,7 +115,7 @@ describe("memory tool handlers", () => {
         role: "user",
       }));
       expect(result.snippets[0].text).toContain("Bearer [REDACTED]");
-      expect(fs.readFileSync(path.join(projectRoot, ".ufoo", "memory", "audit.jsonl"), "utf8")).toContain("search_history");
+      expect(fs.readFileSync(path.join(getUfooPaths(projectRoot).memoryDir, "audit.jsonl"), "utf8")).toContain("search_history");
     } finally {
       fs.rmSync(homeDir, { recursive: true, force: true });
     }

@@ -7,12 +7,22 @@ Current behavior is documented in the root [README](../README.md) and
 
 - [Project guide and source ownership](PROJECT.md)
 - [Agent observability, metrics and tracing](OBSERVABILITY.md)
+- [Native task completion and history reads](OBSERVABILITY.md#ufoo-和-ucode-任务监控)
+- [Coordinated Missions and recovery](PROJECT.md#coordinated-missions)
+- [GPT-6.3 Astra and reasoning effort](PROJECT.md#astra-and-reasoning-effort)
+- [Agent coordination and autonomous execution (Chinese)](product-optimization-plan.md)
+- [Live coordination benchmark and offline replays (Chinese)](coordination-evaluation.md)
+- [Reproducible change review pilot and scoring guide (Chinese)](../test/fixtures/change-review/README.md)
 - [Delivery queue developer guide](delivery-queue-developer-guide.md)
 - [External MCP client examples](mcp-client-examples.md)
 - [MCP bridge implementation and remaining backlog](daemon-mcp-integration-plan.md)
 - [Provider-specific prompt caching for native agents (proposal)](provider-prompt-caching-plan.md)
 - [Skills discovery, slash menu and skills.sh marketplace (proposal, Chinese)](skills-system-plan.md)
 - [Contributor and agent instructions](../AGENTS.md)
+
+## Previous product proposals
+
+- [First proposal, review pilot and initial implementation status (Chinese)](archive/product-optimization-v1.md)
 
 ## Archived implementation records
 

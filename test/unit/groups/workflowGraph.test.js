@@ -14,6 +14,7 @@ const {
   readNodePositions,
 } = require("../../../src/orchestration/groups/workflowGraph");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function setupProject(agents = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-wf-"));
@@ -21,7 +22,7 @@ function setupProject(agents = {}) {
   fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
   fs.mkdirSync(paths.busDir, { recursive: true });
   fs.mkdirSync(paths.groupsDir, { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents }, null, 2), "utf8");
+  saveAgentsData(paths.agentsFile, { agents });
   return tmp;
 }
 
@@ -51,8 +52,8 @@ describe("Multi workflow graph & ad-hoc temporary group engine", () => {
         member_ids: ["codex:a", "claude:b"],
       });
 
-      // agents.json updated with group_id + template_alias "adhoc"
-      const agentsAfterFirst = JSON.parse(fs.readFileSync(getUfooPaths(root).agentsFile, "utf8")).agents;
+      // Agent registry updated with group_id + template_alias "adhoc"
+      const agentsAfterFirst = loadAgentsData(getUfooPaths(root).agentsFile).agents;
       expect(agentsAfterFirst["codex:a"].group_id).toBe(first.group_id);
       expect(agentsAfterFirst["claude:b"].group_id).toBe(first.group_id);
       expect(agentsAfterFirst["ucode:c"].group_id).toBeUndefined();
@@ -96,14 +97,14 @@ describe("Multi workflow graph & ad-hoc temporary group engine", () => {
       saveNodePositions(root, { "codex:a": { x: 100.4, y: 200.6 } });
       expect(readNodePositions(root)).toEqual({ "codex:a": { x: 100, y: 201 } });
 
-      // Disband removes all temporary edges and clears agents.json group_id
+      // Disband removes all temporary edges and clears agent group_id
       const disbanded = disbandAdhocGroup(root);
       expect(disbanded.ok).toBe(true);
       expect(disbanded.snapshot.groups).toEqual([]);
       expect(disbanded.snapshot.edges).toEqual([]);
-      const agentsAfterDisband = JSON.parse(fs.readFileSync(getUfooPaths(root).agentsFile, "utf8")).agents;
-      expect(agentsAfterDisband["codex:a"].group_id).toBe("");
-      expect(agentsAfterDisband["claude:b"].group_id).toBe("");
+      const agentsAfterDisband = loadAgentsData(getUfooPaths(root).agentsFile).agents;
+      expect(agentsAfterDisband["codex:a"].group_id).toBeUndefined();
+      expect(agentsAfterDisband["claude:b"].group_id).toBeUndefined();
 
       // Re-connect one edge, then disconnect -> auto-dissolves when 0 edges remain
       const re = connectWorkflowEdge(root, { from: "codex:a", to: "claude:b" });

@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("fs");
-const { readJSON } = require("../../coordination/bus/utils");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 
 const DEFAULT_GRACE_MS = 5000;
 const BUSY_DISK_STATES = new Set(["working", "waiting_input", "blocked"]);
@@ -22,9 +22,9 @@ function resolveGraceMs(detector, options = {}) {
 }
 
 function readDiskMeta(agentsFile, subscriber) {
-  if (!agentsFile || !subscriber || !fs.existsSync(agentsFile)) return null;
+  if (!agentsFile || !subscriber) return null;
   try {
-    const data = readJSON(agentsFile, null);
+    const data = loadAgentsData(agentsFile);
     const meta = data && data.agents && data.agents[subscriber];
     return meta && typeof meta === "object" ? meta : null;
   } catch {

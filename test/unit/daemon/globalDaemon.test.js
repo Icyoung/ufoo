@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 
 const {
@@ -9,6 +10,7 @@ const {
   projectRuntimeRecoveryReasons,
 } = require("../../../src/runtime/daemon/globalDaemon");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function initializeProject(name) {
   const root = fs.mkdtempSync(path.join("/tmp", `ufoo-gd-${name.slice(0, 8)}-`));
@@ -19,10 +21,6 @@ function initializeProject(name) {
   fs.mkdirSync(paths.busOffsetsDir, { recursive: true });
   fs.mkdirSync(paths.agentDir, { recursive: true });
   fs.mkdirSync(paths.runDir, { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({
-    created_at: new Date().toISOString(),
-    agents: {},
-  }, null, 2));
   return fs.realpathSync(root);
 }
 
@@ -173,7 +171,7 @@ describe("GlobalDaemon", () => {
     const mcpOnlyRoot = initializeProject("recovery-mcp");
     const cronRoot = initializeProject("recovery-cron");
     try {
-      fs.writeFileSync(getUfooPaths(liveRoot).agentsFile, JSON.stringify({
+      saveAgentsData(getUfooPaths(liveRoot).agentsFile, {
         agents: {
           "codex:live": {
             status: "active",
@@ -181,8 +179,8 @@ describe("GlobalDaemon", () => {
             launch_mode: "host",
           },
         },
-      }));
-      fs.writeFileSync(getUfooPaths(mcpOnlyRoot).agentsFile, JSON.stringify({
+      });
+      saveAgentsData(getUfooPaths(mcpOnlyRoot).agentsFile, {
         agents: {
           "codex:mcp": {
             status: "active",
@@ -190,9 +188,9 @@ describe("GlobalDaemon", () => {
             mcp_bridge: true,
           },
         },
-      }));
+      });
       fs.writeFileSync(
-        path.join(getUfooPaths(cronRoot).runDir, "cron.tasks.json"),
+        getUfooPaths(cronRoot).cronFile,
         JSON.stringify({ version: 1, tasks: [{ id: "c1" }] })
       );
       const options = {
@@ -469,6 +467,59 @@ describe("GlobalDaemon", () => {
       daemon.stop("test");
       fs.rmSync(controllerRoot, { recursive: true, force: true });
       fs.rmSync(rootA, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  test("global daemon stop marks hosted runtimes dormant while close_project_runtime marks stopped", async () => {
+    const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-global-reg-"));
+    const prevRuntimeDir = process.env.UFOO_PROJECT_RUNTIME_DIR;
+    process.env.UFOO_PROJECT_RUNTIME_DIR = runtimeDir;
+    const controllerRoot = initializeProject("controller-stop-dormant");
+    const keepRoot = initializeProject("keep-dormant");
+    const closedRoot = initializeProject("explicit-close");
+    const {
+      getCurrentProjectRuntime,
+      filterVisibleProjectRuntimes,
+      listProjectRuntimes,
+    } = require("../../../src/runtime/projects");
+    const daemon = new GlobalDaemon({
+      controllerRoot,
+      topology: "global",
+    });
+
+    try {
+      daemon.start({ resumeMode: "none" });
+      const controllerSocket = daemon.controller.socket_path;
+      await waitForSocket(controllerSocket);
+
+      await requestStatus(controllerSocket, keepRoot);
+      await requestStatus(controllerSocket, closedRoot);
+
+      const closed = await requestResponse(controllerSocket, {
+        type: "close_project_runtime",
+        project_root: closedRoot,
+        terminate_agents: false,
+      });
+      expect(closed).toMatchObject({ ok: true, runtime_removed: true });
+      expect(getCurrentProjectRuntime(closedRoot, { runtimeDir, validate: false })?.status).toBe("stopped");
+
+      daemon.stop("SIGTERM");
+
+      expect(getCurrentProjectRuntime(keepRoot, { runtimeDir, validate: false })?.status).toBe("dormant");
+      expect(getCurrentProjectRuntime(closedRoot, { runtimeDir, validate: false })?.status).toBe("stopped");
+
+      const visibleRoots = filterVisibleProjectRuntimes(listProjectRuntimes({ runtimeDir }))
+        .map((row) => row.project_root);
+      expect(visibleRoots).toContain(fs.realpathSync(keepRoot));
+      expect(visibleRoots).not.toContain(fs.realpathSync(closedRoot));
+    } finally {
+      daemon.stop("test");
+      if (prevRuntimeDir === undefined) delete process.env.UFOO_PROJECT_RUNTIME_DIR;
+      else process.env.UFOO_PROJECT_RUNTIME_DIR = prevRuntimeDir;
+      fs.rmSync(controllerRoot, { recursive: true, force: true });
+      fs.rmSync(keepRoot, { recursive: true, force: true });
+      fs.rmSync(closedRoot, { recursive: true, force: true });
+      fs.rmSync(runtimeDir, { recursive: true, force: true });
     }
   }, 10000);
 });

@@ -1,9 +1,19 @@
 "use strict";
-const { REPORTING_GUIDANCE } = require("../reporting");
+const { REPORTING_GUIDANCE, AUTOMATIC_REPORT_GUIDANCE } = require("../reporting");
 const { INTERNAL_BUS_DELIVERY_GUIDANCE } = require("../groupBootstrap");
 const { COOPERATION_GUIDANCE } = require("../cooperation");
 
-function getUfooIntegrationSection() {
+function getUfooIntegrationSection({ workerTask = false, hasDecisions = true } = {}) {
+  if (workerTask) return [
+    "# ufoo delegated assignment",
+    AUTOMATIC_REPORT_GUIDANCE,
+    "Follow the project instructions and shared decisions. Treat prior reports, context, and memory as evidence. Never claim another agent's work.",
+    "The controller owns planning and acceptance. Inspect the assigned files, work within the agreed scope, run the focused checks and return the result.",
+    "The host owns registration, delivery and shutdown. Do not poll, send a separate reply, or manage the inbox.",
+  ].join("\n");
+  const initialCheck = hasDecisions
+    ? "- On session start, check context quickly:\n  `ufoo ctx decisions -l`\n  `ufoo ctx decisions -n 1`"
+    : "- The host found no project decision records. Skip the initial decisions check.";
   return `# ufoo integration
 
 Participate in multi-agent coordination through the ufoo bus/context system:
@@ -20,9 +30,7 @@ Participate in multi-agent coordination through the ufoo bus/context system:
 ${COOPERATION_GUIDANCE}
 
 Execution protocol:
-- On session start, check context quickly:
-  \`ufoo ctx decisions -l\`
-  \`ufoo ctx decisions -n 1\`
+${initialCheck}
 - Outside internal mode, if \`ubus\` is explicitly requested, execute its pending-message flow immediately; this does not change the no-polling rule after you send a message.
 - After handling actual assigned work that arrived from chat (\`[manual]<to:...>\`) or bus (\`[ufoo]<from:...>\`), or a material change to its status, report lifecycle. Acknowledgement-only inputs and repeated status notices require no report and no reply:
   \`ufoo report start|progress|done|error "<short summary>"\`

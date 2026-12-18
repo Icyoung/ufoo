@@ -38,6 +38,7 @@ const {
   runUcodeCoreAgent,
   runSingleCommand,
   runNaturalLanguageTask,
+  dismissWorkerQuestion,
   formatNlResult,
   normalizeToolLogEvent,
   isProjectAnalysisTask,
@@ -72,6 +73,37 @@ const {
 describe("ucode core agent nl path", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  test("retiring an assigned question persists a cancellation tool result without a model turn", () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-dismiss-worker-"));
+    try {
+      const state = { workspaceRoot, sessionId: "worker-question", provider: "openai", model: "gpt-test",
+        executionState: { pendingUserInteraction: { id: "question", workerAssignment: { executionId: "run" },
+          resume: { transport: "openai-chat", call: { source: { id: "ask-1" } } } } } };
+      expect(dismissWorkerQuestion(state, "another")).toBe(false);
+      expect(dismissWorkerQuestion(state, "run")).toBe(true);
+      expect(dismissWorkerQuestion(state, "run")).toBe(false);
+      expect(state.executionState.pendingUserInteraction).toBeNull();
+      expect(state.nlMessages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "ask-1" });
+      expect(JSON.parse(state.nlMessages.at(-1).content).cancelled).toBe(true);
+      expect(runNativeAgentTask).not.toHaveBeenCalled();
+    } finally { fs.rmSync(workspaceRoot, { recursive: true, force: true }); }
+  });
+
+  test("delegation protocol bullets never create a second diagnosis and repair cycle", async () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-direct-worker-"));
+    runNativeAgentTask.mockResolvedValueOnce({ ok: true, output: "完成", turnItems: [{ role: "assistant", content: "完成" }] });
+    try {
+      const state = { workspaceRoot, provider: "openai", model: "gpt-test" };
+      await runNaturalLanguageTask("Fix a price label.\n- Work on this file\n- Report the check", state,
+        { runtimeContext: { requestKind: "worker-task", taskId: "fix" } });
+      expect(state.lastRouteDecision).toMatchObject({ upgrade: false, reason: "forced_direct" });
+      expect(runNativeAgentTask).toHaveBeenCalledTimes(1);
+      const { systemPrompt } = runNativeAgentTask.mock.calls[0][0];
+      expect(systemPrompt).toContain("The internal runner sends start");
+      expect(systemPrompt).not.toContain("ufoo report start|progress|done|error");
+    } finally { fs.rmSync(workspaceRoot, { recursive: true, force: true }); }
   });
 
   test.each([
@@ -204,7 +236,7 @@ describe("ucode core agent nl path", () => {
     });
     expect(runSingleCommand("/model too many tokens here", process.cwd())).toEqual({
       kind: "error",
-      output: "usage: /model [model-id] [off|low|medium|high|xhigh|max]",
+      output: "usage: /model [model-id] [off|minimal|low|medium|high|xhigh|max|ultra|persistent]",
     });
   });
 

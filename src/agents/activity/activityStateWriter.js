@@ -17,7 +17,7 @@ function writeActivityState(agentsFilePath, subscriber, state, options = {}) {
   const { since, force = false } = options;
   const detail = typeof options.detail === "string" ? options.detail : "";
   try {
-    if (!agentsFilePath || !fs.existsSync(agentsFilePath)) return false;
+    if (!agentsFilePath) return false;
     return updateAgentsData(agentsFilePath, (data) => {
       if (!data.agents || !data.agents[subscriber]) {
         appendAgentRegistryDiagnostic(agentsFilePath, "activity_state_subscriber_missing", {

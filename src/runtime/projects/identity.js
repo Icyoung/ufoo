@@ -1,6 +1,13 @@
-const os = require("os");
+"use strict";
+
 const path = require("path");
 const { canonicalProjectRoot, trimTrailingSlashes } = require("./projectId");
+const {
+  canonicalPath,
+  getControllerDir,
+  resolveControllerRoot,
+  isControllerRoot,
+} = require("../../storage/home");
 
 function normalizeProjectRoot(projectRoot) {
   const input = String(projectRoot || "").trim();
@@ -13,17 +20,15 @@ function normalizeProjectRoot(projectRoot) {
 }
 
 function resolveGlobalControllerProjectRoot() {
-  const root = trimTrailingSlashes(path.resolve(os.homedir()));
-  try { return canonicalProjectRoot(root); } catch { return root; }
+  return resolveControllerRoot();
 }
 
 function resolveGlobalControllerUfooDir() {
-  return path.join(resolveGlobalControllerProjectRoot(), ".ufoo");
+  return canonicalPath(getControllerDir());
 }
 
 function isGlobalControllerProjectRoot(projectRoot) {
-  const normalized = normalizeProjectRoot(projectRoot);
-  return Boolean(normalized) && normalized === resolveGlobalControllerProjectRoot();
+  return isControllerRoot(projectRoot);
 }
 
 module.exports = {

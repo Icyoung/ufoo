@@ -11,8 +11,7 @@ const EventBus = require("../../../src/coordination/bus");
 const { prepareUcodeBootstrap } = require("../../../src/code/launcher/ucodeBootstrap");
 const { createGroupOrchestrator } = require("../../../src/runtime/daemon/groupOrchestrator");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
-
-const TEST_ROOT = path.join(os.tmpdir(), "ufoo-group-orchestrator-test");
+const { loadAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function writeJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -20,20 +19,18 @@ function writeJson(filePath, data) {
 }
 
 function writeProjectConfig(projectRoot, data) {
-  writeJson(path.join(projectRoot, ".ufoo", "config.json"), data);
+  writeJson(getUfooPaths(projectRoot).configFile, data);
 }
 
 function upsertAgentMeta(projectRoot, subscriberId, patch) {
   const filePath = getUfooPaths(projectRoot).agentsFile;
-  const current = fs.existsSync(filePath)
-    ? JSON.parse(fs.readFileSync(filePath, "utf8"))
-    : { schema_version: 1, created_at: new Date().toISOString(), agents: {} };
-  current.agents = current.agents || {};
-  current.agents[subscriberId] = {
-    ...(current.agents[subscriberId] || {}),
-    ...patch,
-  };
-  writeJson(filePath, current);
+  updateAgentsData(filePath, (current) => {
+    current.agents = current.agents || {};
+    current.agents[subscriberId] = {
+      ...(current.agents[subscriberId] || {}),
+      ...patch,
+    };
+  });
 }
 
 function buildTemplate(alias = "dev-basic") {
@@ -123,10 +120,11 @@ function buildAgyTemplate(alias = "agy-group") {
 }
 
 describe("daemon groupOrchestrator", () => {
-  const projectRoot = path.join(TEST_ROOT, "project");
-  const builtinDir = path.join(TEST_ROOT, "builtin");
-  const globalDir = path.join(TEST_ROOT, "global");
-  const projectDir = path.join(projectRoot, ".ufoo", "templates", "groups");
+  let testRoot;
+  let projectRoot;
+  let builtinDir;
+  let globalDir;
+  let projectDir;
   let injectMock;
 
 function createTestOrchestrator(handleOps) {
@@ -142,15 +140,14 @@ function createTestOrchestrator(handleOps) {
   }
 
   beforeEach(() => {
-    fs.rmSync(TEST_ROOT, { recursive: true, force: true });
+    testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-group-orchestrator-"));
+    projectRoot = path.join(testRoot, "project");
+    builtinDir = path.join(testRoot, "builtin");
+    globalDir = path.join(testRoot, "global");
+    projectDir = path.join(projectRoot, ".ufoo", "templates", "groups");
     fs.mkdirSync(projectRoot, { recursive: true });
     writeJson(path.join(builtinDir, "dev-basic.json"), buildTemplate("dev-basic"));
     writeJson(path.join(builtinDir, "ucode-group.json"), buildUcodeTemplate("ucode-group"));
-    writeJson(getUfooPaths(projectRoot).agentsFile, {
-      schema_version: 1,
-      created_at: new Date().toISOString(),
-      agents: {},
-    });
 
     injectMock = jest.fn().mockResolvedValue(undefined);
     EventBus.mockReset();
@@ -163,7 +160,7 @@ function createTestOrchestrator(handleOps) {
   });
 
   afterEach(() => {
-    fs.rmSync(TEST_ROOT, { recursive: true, force: true });
+    fs.rmSync(testRoot, { recursive: true, force: true });
   });
 
   test("runGroup supports dry-run and exposes resolved bootstrap metadata", async () => {
@@ -195,10 +192,14 @@ function createTestOrchestrator(handleOps) {
     expect(handleOps).not.toHaveBeenCalled();
   });
 
-  test.each(["codex-cli", "claude-cli", "agy-cli"])("built-in group model defaults reach preview, launch and persisted state with %s", async provider => {
+  test.each([
+    ["codex", "claude-cli"],
+    ["claude", "codex-cli"],
+    ["agy", "codex-cli"],
+  ])("built-in group auto members follow defaultWorkerAgent=%s independently of agentProvider=%s", async (type, provider) => {
     const template = require("../../../templates/groups/build-lane.json");
     writeJson(path.join(builtinDir, "build-lane.json"), template);
-    writeProjectConfig(projectRoot, { agentProvider: provider, agentModel: "project-wide-model", ucodeProvider: "openai", ucodeModel: "unrelated-coding-model" });
+    writeProjectConfig(projectRoot, { defaultWorkerAgent: type, agentProvider: provider, agentModel: "project-wide-model", ucodeProvider: "openai", ucodeModel: "unrelated-coding-model" });
     let n = 0;
     const handleOps = jest.fn(async (_root, [op]) => {
       const id = `${op.agent === "claude" ? "claude-code" : op.agent}:model-${++n}`;
@@ -207,7 +208,6 @@ function createTestOrchestrator(handleOps) {
     });
     const orchestrator = createTestOrchestrator(handleOps);
     const preview = await orchestrator.runGroup({ alias: "build-lane", internal_only: true, dry_run: true });
-    const type = provider === "codex-cli" ? "codex" : provider === "agy-cli" ? "agy" : "claude";
     expect(preview.ok).toBe(true);
     expect(preview.members.map(member => member.model)).toEqual(template.agents.map(member => member.model_config[type].model));
     const result = await orchestrator.runGroup({ alias: "build-lane", internal_only: true });
@@ -222,7 +222,7 @@ function createTestOrchestrator(handleOps) {
         const { resolveInternalBootstrap, resolveInternalModel, resolveInternalCodexEffort } = require("../../../src/agents/internal/internalRunner");
         const bootstrap = resolveInternalBootstrap({ projectRoot, agentType: "codex", extraArgs: op.extra_args, env: {} });
         expect(bootstrap.promptText).toContain("UFOO");
-        expect(resolveInternalModel({ projectRoot, provider, extraArgs: bootstrap.extraArgs, env: {} })).toBe(setting.model);
+        expect(resolveInternalModel({ projectRoot, provider: "codex-cli", extraArgs: bootstrap.extraArgs, env: {} })).toBe(setting.model);
         expect(resolveInternalCodexEffort(bootstrap.extraArgs)).toBe(setting.reasoning_effort);
       } else if (type === "agy") {
         expect(op.agent).toBe("agy");
@@ -304,12 +304,11 @@ function createTestOrchestrator(handleOps) {
     for (const member of result.members) expect(member).toMatchObject({ model: "manual-model", reasoning_effort: "", model_source: "override" });
   });
 
-  test.each(["codex-cli", "claude-cli", "agy-cli"])("every built-in group resolves every member's model for %s", async provider => {
+  test.each(["codex", "claude", "agy"])("every built-in group resolves every member's model for defaultWorkerAgent=%s", async type => {
     const dir = path.join(__dirname, "../../../templates/groups");
-    writeProjectConfig(projectRoot, { agentProvider: provider });
+    writeProjectConfig(projectRoot, { defaultWorkerAgent: type, agentProvider: "codex-cli" });
     const handleOps = jest.fn();
     const orchestrator = createTestOrchestrator(handleOps);
-    const type = provider === "codex-cli" ? "codex" : provider === "agy-cli" ? "agy" : "claude";
     let count = 0;
     for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".json"))) {
       const template = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
@@ -382,7 +381,7 @@ function createTestOrchestrator(handleOps) {
         upstream: ["pm"],
       })
     );
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8")).agents;
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents;
     expect(agents["codex:pm1"]).toMatchObject({ group_id: "grp-dev", group_member_id: "pm", group_template_alias: "dev-basic" });
     expect(agents["claude-code:arch1"]).toMatchObject({ group_id: "grp-dev", group_member_id: "architect" });
   });
@@ -612,7 +611,7 @@ function createTestOrchestrator(handleOps) {
     expect(injectMock).not.toHaveBeenCalled();
   });
 
-  test("runGroup resolves auto agent types from the current ufoo provider", async () => {
+  test("runGroup resolves auto agent types from configured defaultWorkerAgent", async () => {
     writeJson(path.join(builtinDir, "auto-group.json"), {
       schema_version: 1,
       template: {
@@ -635,7 +634,7 @@ function createTestOrchestrator(handleOps) {
       ],
       edges: [],
     });
-    writeProjectConfig(projectRoot, { agentProvider: "claude-cli" });
+    writeProjectConfig(projectRoot, { agentProvider: "codex-cli", defaultWorkerAgent: "claude" });
 
     const handleOps = jest.fn(async (_root, ops) => {
       const op = ops[0];
@@ -956,7 +955,7 @@ function createTestOrchestrator(handleOps) {
     expect(injectMock).not.toHaveBeenCalled();
   });
 
-  test("runGroup resolves auto agent type to agy when provider is agy-cli", async () => {
+  test("runGroup resolves auto agent type from global defaultWorkerAgent independently of agentProvider", async () => {
     writeJson(path.join(builtinDir, "auto-agy-group.json"), {
       schema_version: 1,
       template: {
@@ -979,41 +978,49 @@ function createTestOrchestrator(handleOps) {
       ],
       edges: [],
     });
-    writeProjectConfig(projectRoot, { agentProvider: "agy-cli" });
+    const prevGlobal = process.env.UFOO_GLOBAL_CONFIG_PATH;
+    process.env.UFOO_GLOBAL_CONFIG_PATH = path.join(testRoot, "global-config.json");
+    writeJson(process.env.UFOO_GLOBAL_CONFIG_PATH, { defaultWorkerAgent: "agy" });
+    writeProjectConfig(projectRoot, { agentProvider: "codex-cli" });
 
-    const handleOps = jest.fn(async (_root, ops) => {
-      const op = ops[0];
-      if (op.action === "launch") {
-        upsertAgentMeta(projectRoot, "agy:auto1", {
+    try {
+      const handleOps = jest.fn(async (_root, ops) => {
+        const op = ops[0];
+        if (op.action === "launch") {
+          upsertAgentMeta(projectRoot, "agy:auto1", {
+            nickname: "lead",
+            status: "active",
+            activity_state: "ready",
+          });
+          return [{ action: "launch", ok: true, subscriber_ids: ["agy:auto1"], mode: "internal" }];
+        }
+        throw new Error(`unexpected op: ${JSON.stringify(op)}`);
+      });
+
+      const orchestrator = createTestOrchestrator(handleOps);
+      const result = await orchestrator.runGroup({ alias: "auto-agy-group", instance: "grp-auto-agy" });
+
+      expect(result.ok).toBe(true);
+      expect(handleOps).toHaveBeenCalledWith(
+        projectRoot,
+        [expect.objectContaining({
+          action: "launch",
+          agent: "agy",
           nickname: "lead",
-          status: "active",
-          activity_state: "ready",
-        });
-        return [{ action: "launch", ok: true, subscriber_ids: ["agy:auto1"], mode: "internal" }];
-      }
-      throw new Error(`unexpected op: ${JSON.stringify(op)}`);
-    });
-
-    const orchestrator = createTestOrchestrator(handleOps);
-    const result = await orchestrator.runGroup({ alias: "auto-agy-group", instance: "grp-auto-agy" });
-
-    expect(result.ok).toBe(true);
-    expect(handleOps).toHaveBeenCalledWith(
-      projectRoot,
-      [expect.objectContaining({
-        action: "launch",
-        agent: "agy",
-        nickname: "lead",
-      })],
-      null,
-    );
-    expect(result.group.members[0]).toEqual(
-      expect.objectContaining({
-        requested_type: "auto",
-        type: "agy",
-        subscriber_id: "agy:auto1",
-      }),
-    );
+        })],
+        null,
+      );
+      expect(result.group.members[0]).toEqual(
+        expect.objectContaining({
+          requested_type: "auto",
+          type: "agy",
+          subscriber_id: "agy:auto1",
+        }),
+      );
+    } finally {
+      if (prevGlobal === undefined) delete process.env.UFOO_GLOBAL_CONFIG_PATH;
+      else process.env.UFOO_GLOBAL_CONFIG_PATH = prevGlobal;
+    }
   });
   test("internal groups validate every member before starting any worker", async () => {
     const template = buildTemplate("dev-basic");
@@ -1027,11 +1034,11 @@ function createTestOrchestrator(handleOps) {
     expect(handleOps).not.toHaveBeenCalled();
     expect(orchestrator.getStatus().groups).toHaveLength(0);
   });
-  test("internal auto workers use ucode for API providers instead of inventing Kimi workers", async () => {
+  test("internal auto workers follow defaultWorkerAgent while agentProvider only supplies provider credentials", async () => {
     const template = buildTemplate("dev-basic");
     template.agents.forEach((member) => { member.type = "auto"; });
     writeJson(path.join(builtinDir, "dev-basic.json"), template);
-    writeProjectConfig(projectRoot, { agentProvider: "kimi-cli" });
+    writeProjectConfig(projectRoot, { agentProvider: "kimi-cli", defaultWorkerAgent: "ucode" });
     const orchestrator = createTestOrchestrator(jest.fn());
     const result = await orchestrator.runGroup({ alias: "dev-basic", internal_only: true, dry_run: true });
     expect(result.ok).toBe(true);

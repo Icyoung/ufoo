@@ -215,7 +215,7 @@ function resolveAgentId(projectRoot, agentId) {
   if (agentId.includes(":")) return agentId;
   const busPath = getUfooPaths(projectRoot).agentsFile;
   try {
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     const entries = Object.entries(bus.agents || {});
     const match = entries.find(([, meta]) =>
       meta?.nickname === agentId
@@ -253,7 +253,7 @@ function markAgentInactive(projectRoot, agentId) {
 function listSubscribers(projectRoot, agentType) {
   const busPath = getUfooPaths(projectRoot).agentsFile;
   try {
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     return Object.entries(bus.agents || {})
       .filter(([, meta]) => meta && meta.agent_type === agentType && meta.status === "active")
       .map(([id]) => id);
@@ -687,7 +687,8 @@ async function spawnInternalAgent(
 ) {
   if (!normalizeInternalAgentType(agent)) throw new Error(`unsupported internal agent type: ${agent}; use codex, claude, ucode, agy, or acp:<id>`);
   const runner = resolveUfooRunnerPath();
-  const logDir = getUfooPaths(projectRoot).runDir;
+  const workspacePaths = getUfooPaths(projectRoot);
+  const logDir = workspacePaths.logsDir || workspacePaths.runDir;
   fs.mkdirSync(logDir, { recursive: true });
 
   const crypto = require("crypto");
@@ -705,35 +706,36 @@ async function spawnInternalAgent(
     const logFile = path.join(logDir, `agent-${agent}-${Date.now()}-${i}.log`);
     const errLog = fs.openSync(logFile, "a");
 
-    // 预生成 session ID
-    const sessionId = crypto.randomBytes(4).toString("hex");
     const normalizedAgent = normalizeLaunchAgent(agent);
     const agentType = toBusAgentType(normalizedAgent);
     if (!agentType) {
       throw new Error(`unsupported agent type: ${agent}`);
     }
-    const subscriberId = `${agentType}:${sessionId}`;
+
+    // Resume / wake reuses the EXACT SAME stable session/subscriber ID so pins,
+    // custom titles, sort order, bus queues, and per-session transcripts never break.
+    bus.loadBusData();
+    const reuseAgentId = i === 0 && typeof (options.reuseSessionId || options.replaceAgentId) === "string"
+      ? String(options.reuseSessionId || options.replaceAgentId).trim()
+      : "";
+    const hasStableReuse = Boolean(reuseAgentId && reuseAgentId.includes(":"));
+    const sessionId = hasStableReuse
+      ? reuseAgentId.slice(reuseAgentId.indexOf(":") + 1)
+      : crypto.randomBytes(4).toString("hex");
+    const subscriberId = hasStableReuse ? reuseAgentId : `${agentType}:${sessionId}`;
     subscriberIds.push(subscriberId);
 
-    // Daemon 预先在 bus 中注册
-    bus.loadBusData();
-    const replaceAgentId = typeof options.replaceAgentId === "string" ? options.replaceAgentId.trim() : "";
-    const replacedMeta = replaceAgentId && bus.busData.agents && bus.busData.agents[replaceAgentId]
-      ? bus.busData.agents[replaceAgentId]
+    const existingMeta = bus.busData.agents && bus.busData.agents[subscriberId]
+      ? bus.busData.agents[subscriberId]
       : null;
     const previousSubscriberIds = Array.from(new Set([
-      ...(Array.isArray(replacedMeta?.previous_subscriber_ids) ? replacedMeta.previous_subscriber_ids : []),
-      ...(replacedMeta?.previous_subscriber_id ? [replacedMeta.previous_subscriber_id] : []),
-      ...(replaceAgentId && replaceAgentId !== subscriberId ? [replaceAgentId] : []),
+      ...(Array.isArray(existingMeta?.previous_subscriber_ids) ? existingMeta.previous_subscriber_ids : []),
+      ...(existingMeta?.previous_subscriber_id ? [existingMeta.previous_subscriber_id] : []),
     ].map((id) => String(id || "").trim()).filter(Boolean)));
-    if (replaceAgentId && bus.busData.agents && bus.busData.agents[replaceAgentId]) {
-      delete bus.busData.agents[replaceAgentId];
-      bus.saveBusData();
-    }
 
     const requestedNickname = nickname
       ? (count > 1 ? `${nickname}-${i + 1}` : nickname)
-      : "";
+      : (existingMeta?.nickname || "");
     const providerSessionId = typeof options.providerSessionId === "string" ? options.providerSessionId.trim() : "";
     const launchMode = "internal";
 
@@ -743,6 +745,7 @@ async function spawnInternalAgent(
       launchMode,
       parentPid: originalPid,
       providerSessionId,
+      ...(hasStableReuse ? { reuseSession: { sessionId, subscriberId, providerSessionId } } : {}),
     }, { validateParentPid: true, notifyDaemon: false });
     const finalNickname = joinResult.nickname || requestedNickname || "";
 
@@ -810,9 +813,6 @@ async function spawnInternalAgent(
         }
         if (defaultWorkerThinking) {
           bus.busData.agents[subscriberId].thinking_level = defaultWorkerThinking;
-        }
-        if (replaceAgentId && replaceAgentId !== subscriberId) {
-          bus.busData.agents[subscriberId].previous_subscriber_id = replaceAgentId;
         }
         if (previousSubscriberIds.length > 0) {
           bus.busData.agents[subscriberId].previous_subscriber_ids = previousSubscriberIds;
@@ -1259,7 +1259,7 @@ function collectRecoverableAgents(projectRoot, target = "", options = {}) {
       if (target) skipped.push({ id, reason: "non-internal agent" });
       continue;
     }
-    if (!meta || !meta.provider_session_id) {
+    if (!meta || (!meta.provider_session_id && !(target && isInternalAgentMeta(meta)))) {
       skipped.push({ id, reason: "no provider session" });
       continue;
     }
@@ -1409,7 +1409,7 @@ async function closeAgent(projectRoot, agentId) {
   let meta = null;
   let found = false;
   try {
-    const bus = JSON.parse(fs.readFileSync(busPath, "utf8"));
+    const bus = loadAgentsData(busPath);
     const entry = bus.agents?.[resolvedId];
     if (entry) {
       found = true;

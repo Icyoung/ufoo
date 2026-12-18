@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 
@@ -23,6 +24,7 @@ jest.mock("../../../src/runtime/terminal/adapters/hostAdapter", () => ({
 
 const { launchAgent, getRecoverableAgents, closeAgent, __private } = require("../../../src/runtime/daemon/ops");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { loadAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
 const hostAdapter = require("../../../src/runtime/terminal/adapters/hostAdapter");
 
 describe("daemon ops auto launch mode resolution", () => {
@@ -103,33 +105,27 @@ function createMockProcess({ stdout = "", stderr = "", code = 0 } = {}) {
 }
 
 describe("daemon ops recoverable agents", () => {
-  const projectRoot = "/tmp/ufoo-daemon-ops-test";
+  let projectRoot;
 
   function writeAgents(agents) {
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
-      created_at: new Date().toISOString(),
-      agents,
-      schema_version: 1,
-    }, null, 2));
+    updateAgentsData(paths.agentsFile, (data) => {
+      data.agents = agents;
+    }, { allowDelete: true });
   }
 
   function writeConfig(config) {
-    const configPath = path.join(projectRoot, ".ufoo", "config.json");
+    const configPath = getUfooPaths(projectRoot).configFile;
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   }
 
   beforeEach(() => {
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-ops-")));
   });
 
   afterEach(() => {
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
   });
@@ -208,24 +204,21 @@ describe("daemon ops recoverable agents", () => {
 });
 
 describe("daemon ops internal launch", () => {
-  const projectRoot = "/tmp/ufoo-daemon-internal-launch-test";
+  let projectRoot;
 
   function writeConfig(config) {
-    const configPath = path.join(projectRoot, ".ufoo", "config.json");
+    const configPath = getUfooPaths(projectRoot).configFile;
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   }
 
   beforeEach(() => {
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-internal-launch-")));
     spawn.mockClear();
   });
 
   afterEach(() => {
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
   });
@@ -234,7 +227,7 @@ describe("daemon ops internal launch", () => {
     writeConfig({ launchMode: "internal" });
 
     const result = await launchAgent(projectRoot, "codex", 1, "");
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8")).agents;
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents;
     const subscriberId = result.subscriberIds[0];
 
     expect(result.mode).toBe("internal");
@@ -255,7 +248,7 @@ describe("daemon ops internal launch", () => {
       scopedNickname: "project-a/worker",
     });
     const subscriberId = result.subscriberIds[0];
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8")).agents;
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents;
     const childEnv = spawn.mock.calls[0][2].env;
 
     expect(process.env.UFOO_PARENT_PID).toBe(originalParentPid);
@@ -268,7 +261,7 @@ describe("daemon ops internal launch", () => {
     writeConfig({ launchMode: "internal" });
 
     const result = await launchAgent(projectRoot, "codex", 1, "");
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8")).agents;
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents;
     const subscriberId = result.subscriberIds[0];
 
     expect(agents[subscriberId].nickname).toBe("codex-1");
@@ -296,7 +289,7 @@ describe("daemon ops internal launch", () => {
     writeConfig({ launchMode: "internal" });
 
     const result = await launchAgent(projectRoot, "claude", 1, "");
-    const agents = JSON.parse(fs.readFileSync(getUfooPaths(projectRoot).agentsFile, "utf8")).agents;
+    const agents = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents;
     const subscriberId = result.subscriberIds[0];
 
     expect(agents[subscriberId].nickname).toBe("claude-1");
@@ -314,31 +307,28 @@ describe("daemon ops internal launch", () => {
   test.each(["grok", "kimi"])("internal %s launch fails before registering or spawning a worker", async (agent) => {
     writeConfig({ launchMode: "auto" });
     const agentsFile = getUfooPaths(projectRoot).agentsFile;
-    const before = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, "utf8") : null;
+    const before = loadAgentsData(agentsFile).agents;
     await expect(launchAgent(projectRoot, agent, 1, "invalid-worker", null, { internalOnly: true }))
       .rejects.toThrow("unsupported internal agent type");
     expect(spawn).not.toHaveBeenCalled();
-    expect(fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, "utf8") : null).toBe(before);
+    expect(loadAgentsData(agentsFile).agents).toEqual(before);
   });
 });
 
 describe("daemon ops launch scope (tmux)", () => {
-  const projectRoot = "/tmp/ufoo-daemon-launchscope-test";
+  let projectRoot;
   let tmuxPaneOriginal;
   let tmuxSessionOriginal;
   let tmuxTargetOriginal;
 
   function writeConfig(config) {
-    const configPath = path.join(projectRoot, ".ufoo", "config.json");
+    const configPath = getUfooPaths(projectRoot).configFile;
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   }
 
   beforeEach(() => {
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-launchscope-")));
     tmuxPaneOriginal = process.env.TMUX_PANE;
     tmuxSessionOriginal = process.env.UFOO_TMUX_SESSION;
     tmuxTargetOriginal = process.env.UFOO_TMUX_TARGET;
@@ -347,7 +337,7 @@ describe("daemon ops launch scope (tmux)", () => {
   });
 
   afterEach(() => {
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
     if (tmuxPaneOriginal === undefined) {
@@ -458,23 +448,20 @@ describe("daemon ops launch scope (tmux)", () => {
 });
 
 describe("daemon ops host launch", () => {
-  const projectRoot = "/tmp/ufoo-daemon-hostlaunch-test";
+  let projectRoot;
   const originalEnv = { ...process.env };
 
   function writeConfig(config) {
-    const configPath = path.join(projectRoot, ".ufoo", "config.json");
+    const configPath = getUfooPaths(projectRoot).configFile;
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
   }
 
   function writeAgents(agents) {
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
-      created_at: new Date().toISOString(),
-      agents,
-      schema_version: 1,
-    }, null, 2));
+    updateAgentsData(paths.agentsFile, (data) => {
+      data.agents = agents;
+    }, { allowDelete: true });
   }
 
   beforeEach(() => {
@@ -486,10 +473,7 @@ describe("daemon ops host launch", () => {
     delete process.env.ITERM_SESSION_ID;
     delete process.env.TMUX_PANE;
 
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-hostlaunch-")));
     hostAdapter.createSession.mockReset();
     hostAdapter.closeSession.mockReset();
     hostAdapter.sendToSocket.mockReset();
@@ -501,7 +485,7 @@ describe("daemon ops host launch", () => {
     }
     Object.assign(process.env, originalEnv);
 
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
   });
@@ -681,30 +665,24 @@ describe("daemon ops host launch", () => {
 });
 
 describe("daemon ops closeAgent window close gate", () => {
-  const projectRoot = "/tmp/ufoo-daemon-closeagent-test";
+  let projectRoot;
   let platformDescriptor;
   let killSpy;
 
   function writeAgents(agents) {
     const paths = getUfooPaths(projectRoot);
-    fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-    fs.writeFileSync(paths.agentsFile, JSON.stringify({
-      created_at: new Date().toISOString(),
-      agents,
-      schema_version: 1,
-    }, null, 2));
+    updateAgentsData(paths.agentsFile, (data) => {
+      data.agents = agents;
+    }, { allowDelete: true });
   }
 
   function readAgents() {
     const paths = getUfooPaths(projectRoot);
-    return JSON.parse(fs.readFileSync(paths.agentsFile, "utf8"));
+    return loadAgentsData(paths.agentsFile);
   }
 
   beforeEach(() => {
-    if (fs.existsSync(projectRoot)) {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
-    fs.mkdirSync(projectRoot, { recursive: true });
+    projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-daemon-closeagent-")));
     platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
     Object.defineProperty(process, "platform", { value: "darwin" });
     killSpy = jest.spyOn(process, "kill").mockImplementation(() => true);
@@ -713,7 +691,7 @@ describe("daemon ops closeAgent window close gate", () => {
   });
 
   afterEach(() => {
-    if (fs.existsSync(projectRoot)) {
+    if (projectRoot && fs.existsSync(projectRoot)) {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
     if (platformDescriptor) {

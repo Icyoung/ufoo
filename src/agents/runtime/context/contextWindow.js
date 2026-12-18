@@ -61,7 +61,7 @@ function resolveModelContextLimit(model = "", options = {}) {
 
 function resolveModelInputLimits(model, { url = "", transport = "" } = {}) {
   if (transport !== "openai-responses" || !/^https:\/\/api\.openai\.com\/v1\/responses(?:$|[?#])/.test(url)) return null;
-  if (/^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model)) return { contextWindow: 1_050_000, maxInputTokens: 922_000 };
+  if (/^gpt-6\.(?:2-(?:sol|astra)|3-astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model)) return { contextWindow: 1_050_000, maxInputTokens: 922_000 };
   return null;
 }
 

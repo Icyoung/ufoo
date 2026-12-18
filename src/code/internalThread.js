@@ -22,6 +22,7 @@ function sanitizeMessagesForProviderSwitch(messages = []) {
 
 function createInternalCodingThread(options = {}) {
   const workspaceRoot = options.workspaceRoot || process.cwd();
+  const reviewWorker = Boolean(process.env.UFOO_REVIEW_DIRECTORY);
   const { normalizeThinkingLevel, applyThinkingLevelToEnv } = require("./thinkingLevels");
   const { clampEffortForModel } = require("../agents/providers/modelCapabilities");
   const explicitProvider = String(options.modelProvider || options.provider || "").trim();
@@ -45,7 +46,7 @@ function createInternalCodingThread(options = {}) {
     context: agent.buildNlContext({ workspaceRoot, ...resolved }),
     nlMessages: [], sessionId: options.sessionId || `ucode-${randomUUID()}`,
   };
-  if (options.sessionId && options.resume !== false) {
+  if (!reviewWorker && options.sessionId && options.resume !== false) {
     const restored = agent.resumeSessionState(state, options.sessionId, workspaceRoot);
     if (restored?.ok === false) throw new Error(restored.error || `Could not resume session: ${options.sessionId}`);
   }
@@ -74,7 +75,10 @@ function createInternalCodingThread(options = {}) {
     const publishPlan = () => push({ type: "plan", ...buildPlanSetPayload(state.executionState) });
     const callbacks = {
       signal: controller.signal,
-      runtimeContext: runOptions.runtimeContext || {},
+      stepInput: runOptions.stepInput,
+      runtimeContext: runOptions.workerAssignment?.binding?.missionId && runOptions.workerAssignment.binding.stepId
+        ? { ...runOptions.runtimeContext, managedStep: true }
+        : runOptions.runtimeContext || {},
       ...(Array.isArray(runOptions.attachments) && runOptions.attachments.length > 0
         ? { attachments: runOptions.attachments }
         : {}),
@@ -98,7 +102,9 @@ function createInternalCodingThread(options = {}) {
         }
       },
     };
-    const runTask = options.runTask || agent.runNaturalLanguageTask;
+    const runTask = reviewWorker
+      ? require("./reviewWorker").runReviewWorker
+      : options.runTask || agent.runNaturalLanguageTask;
     const work = Promise.resolve().then(async () => {
       push({ type: "turn_started" });
       const { hasPendingUserInteraction, formatInteractionPromptLines } = require("./context/userInteraction");
@@ -108,7 +114,10 @@ function createInternalCodingThread(options = {}) {
         push({ type: "phase", phase: { type: "applying_reply" } });
         result = await agent.resumeAfterUserInteraction(runOptions.userInput ?? input, state, callbacks);
       } else result = await runTask(input, state, callbacks);
-      if (result?.ok === false) {
+      if (result?.ok === false && result.waitingUserInteraction && hasPendingUserInteraction(state.executionState)) {
+        // Invalid choices leave the same question open. They are not a failed worker run.
+        push({ type: "text_delta", delta: String(result.error || "Please answer the pending question.") });
+      } else if (result?.ok === false) {
         const error = new Error(result.error || "native coding task failed");
         if (result.cancelled || controller.signal.aborted) error.code = "cancelled";
         throw error;
@@ -117,6 +126,9 @@ function createInternalCodingThread(options = {}) {
       if (hasPendingUserInteraction(state.executionState)) {
         const { getPendingUserInteraction } = require("./context/userInteraction");
         const pendingInteraction = getPendingUserInteraction(state.executionState);
+        // Preserve the current assignment with the native question. A literal
+        // user reply resumes that execution and must not claim it a second time.
+        if (pendingInteraction && runOptions.workerAssignment) pendingInteraction.workerAssignment = runOptions.workerAssignment;
         push({
           type: "interaction",
           interaction: pendingInteraction
@@ -137,7 +149,7 @@ function createInternalCodingThread(options = {}) {
           lines: formatInteractionPromptLines(pendingInteraction, { cols: 80 }),
         });
       }
-      if (!options.runTask) agent.persistSessionState(state);
+      if (!options.runTask && !reviewWorker) agent.persistSessionState(state);
       publishPlan();
       if (result?.contextMeter || state.contextMeter) push({ type: "context_usage", meter: result?.contextMeter || state.contextMeter });
       const finalText = result?.finalText ?? result?.summary;
@@ -240,11 +252,15 @@ function createInternalCodingThread(options = {}) {
   }
 
   return {
+    privateReportsOnly: reviewWorker,
     get id() { return state.sessionId; },
     get modelProvider() { return state.provider; },
     get model() { return state.model; },
     get thinkingLevel() { return state.thinking; },
     get permissionMode() { return state.permissionMode; },
+    get pendingAssignment() { return state.executionState?.pendingUserInteraction?.workerAssignment || null; },
+    get pendingQuestionAt() { return state.executionState?.pendingUserInteraction?.createdAt || ""; },
+    dismissWorkerQuestion(executionId) { return !abort && agent.dismissWorkerQuestion(state, executionId); },
     configure,
     clear,
     runStreamed,

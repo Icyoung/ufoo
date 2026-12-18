@@ -135,7 +135,10 @@ async function requestDaemon(projectRoot, payload, options = {}) {
       clearTimeout(timer);
       client.removeAllListeners();
       try {
-        client.end();
+        // A stalled peer can hold a half-closed socket open long after the
+        // request timed out. Abandon only this connection, never retry work.
+        if (err) client.destroy();
+        else client.end();
       } catch {
         // ignore
       }
@@ -146,8 +149,9 @@ async function requestDaemon(projectRoot, payload, options = {}) {
       finish(new Error("Daemon request timeout"));
     }, Number(options.timeoutMs) || 10000);
     if (typeof timer.unref === "function") timer.unref();
+    client.setEncoding?.("utf8");
     client.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+      buffer += chunk;
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || "";
       for (const line of lines) {
@@ -164,7 +168,10 @@ async function requestDaemon(projectRoot, payload, options = {}) {
           finish(err);
           return;
         }
-        if (response.type === "response") {
+        const matches = payload.type === "agent_runtime"
+          ? response.type === "runtime_result" && (!payload.request_id || response.request_id === payload.request_id)
+          : response.type === "response";
+        if (matches) {
           finish(null, options.fullResponse ? response : (response.data || {}));
           return;
         }

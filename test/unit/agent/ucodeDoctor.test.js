@@ -171,7 +171,7 @@ describe("ucode doctor", () => {
       });
 
       expect(result.bootstrapPrepared.ok).toBe(false);
-      expect(result.bootstrapPrepared.error).toContain("inside the project root");
+      expect(result.bootstrapPrepared.error).toContain("inside the project or workspace data root");
       expect(fs.existsSync(outsideTarget)).toBe(false);
     } finally {
       fs.rmSync(projectRoot, { recursive: true, force: true });

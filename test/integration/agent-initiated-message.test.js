@@ -10,6 +10,7 @@ const os = require("os");
 const path = require("path");
 const EventBus = require("../../src/coordination/bus");
 const { DeliveryQueue } = require("../../src/coordination/bus/deliveryQueue");
+const { getUfooPaths } = require("../../src/coordination/state/paths");
 const { dispatchMessageHandler } = require("../../src/tools/handlers/dispatchMessage");
 const { startBusBridge } = require("../../src/runtime/daemon/busBridge");
 const { createAgentHost } = require("../../src/runtime/daemon/agentHost");
@@ -44,7 +45,7 @@ test.each(["internal", "terminal"])("%s worker can initiate a message and wake m
       target: "ufoo-agent", message: "发现新的测试阻塞，请调整验证计划。",
     });
     expect(receipt).toMatchObject({ ok: true, delivery_status: "queued", targets: ["ufoo-agent"] });
-    const queue = DeliveryQueue.forSubscriber(path.join(root, ".ufoo/bus"), "ufoo-agent");
+    const queue = DeliveryQueue.forSubscriber(getUfooPaths(root).busDir, "ufoo-agent");
     expect(queue.readPending()).toHaveLength(1);
     await bridge.refresh();
     expect(accept).toHaveBeenCalledTimes(1);

@@ -2,7 +2,7 @@ const fs = require("fs");
 const { randomUUID } = require("crypto");
 const { createAgentSurfacePublisher } = require("../../coordination/history/agentSurface");
 const { contextMeterForUsage } = require("../../ui/agentPresentation");
-const { updateAgentsData } = require("../../coordination/state/agentsStore");
+const { loadAgentsData, updateAgentsData } = require("../../coordination/state/agentsStore");
 const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
 const { spawnSync } = require("child_process");
@@ -14,6 +14,8 @@ const { readJSON } = require("../../coordination/bus/utils");
 const { createActivityStatePublisher } = require("../activity/activityStatePublisher");
 const { createActivityTracker } = require("../activity/activityTracker");
 const { normalizeTraceContext } = require("../runtime/protocol/traceContext");
+const { AUTOMATIC_REPORT_GUIDANCE } = require("../prompts/reporting");
+const { claimExecution, executionState } = require("../../coordination/missions/execution");
 const { buildRunObservation, observationFingerprint } = require("../runtime/protocol/runObservation");
 const { getTaskIdFromEvent } = require("../../coordination/bus/messageMeta");
 const { enqueueAgentReport } = require("../../runtime/daemon/reportControlBus");
@@ -49,7 +51,7 @@ const { REPORTING_GUIDANCE } = require("../prompts/reporting");
 const { RESPONSE_LANGUAGE_GUIDANCE } = require("../runtime/prompts/responseLanguage");
 const { COOPERATION_GUIDANCE } = require("../prompts/cooperation");
 const { buildPromptInjectionText } = require("../../coordination/bus/promptEnvelope");
-const { normalizeAttachmentList, loadAttachmentModelContext } = require("../../runtime/attachments");
+const { normalizeAttachmentList, loadAttachmentModelContext, buildStepInputContent } = require("../../runtime/attachments");
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -223,7 +225,7 @@ function buildMemoryPrefix(projectRoot, limit = 50) {
 
 function readAgentsMap(projectRoot) {
   try {
-    const data = readJSON(getUfooPaths(projectRoot).agentsFile, null);
+    const data = loadAgentsData(getUfooPaths(projectRoot).agentsFile);
     return data && data.agents && typeof data.agents === "object" ? data.agents : {};
   } catch {
     return {};
@@ -286,15 +288,74 @@ function shouldStreamReplyToPublisher(projectRoot, publisher, evt = {}) {
   return shouldForwardStreamToPublisher(projectRoot, publisher);
 }
 
-function claimQueuedEvents(queueFile) {
+// A peer update, automation or the next assignment must never answer a
+// worker's pending user question. Keep unrelated events in the durable queue.
+function isWorkerUserInput(evt) {
+  return evt?.publisher === "ufoo-agent" && isChatUiSource(evt.data?.source)
+    && evt.data.source !== "ufoo-desktop-handoff" && !evt.data.dispatch_id && !evt.data.task_id && !evt.__runtimeWake;
+}
+
+function isWorkerAnswer(evt, thread) {
+  if (thread?.pendingQuestionAt && !(Date.parse(evt?.timestamp) >= Date.parse(thread.pendingQuestionAt))) return false;
+  return isWorkerUserInput(evt) && !evt.data.steer_task_run_id;
+}
+
+// Reuse the worker's durable inbox. Only the addressed native turn may claim
+// an insertion early. Other messages stay available to the serial consumer.
+function createWorkerStepInput(projectRoot, subscriber, taskRunId, emitSurface) {
+  const queue = DeliveryQueue.forSubscriber(getUfooPaths(projectRoot).busDir, subscriber);
+  const claims = [];
+  const matches = evt => isWorkerUserInput(evt) && ["ufoo-desktop-worker", "chat-direct"].includes(evt.data.source)
+    && [taskRunId, "current"].includes(evt.data.steer_task_run_id)
+    && (evt.data.message || evt.data.attachments?.length);
+  return {
+    hasPending: () => fs.existsSync(queue.pendingFile) && queue.readPendingRaw().some(matches),
+    take() {
+      for (let claim; (claim = queue.claimNext(matches));) claims.push(claim);
+      return claims.map(({ event }) => ({
+        id: `bus-${event.seq}`,
+        content: buildStepInputContent(event.data.message, event.data.attachments, projectRoot),
+      }));
+    },
+    acknowledge() {
+      for (const claim of claims.splice(0)) {
+        queue.completeClaim(claim);
+        const { data, seq } = claim.event;
+        emitSurface({ type: "input_applied", queueSequence: seq, message: data.message, source: data.source });
+      }
+    },
+    restore() {
+      for (const claim of claims.splice(0)) queue.restoreClaim(claim);
+    },
+  };
+}
+
+function claimQueuedEvents(queueFile, thread) {
   const queue = new DeliveryQueue(queueFile);
   const claims = [];
+  const predicate = thread?.pendingAssignment || thread?.pendingQuestionAt ? evt => isWorkerAnswer(evt, thread) : null;
   while (true) {
-    const claim = queue.claimNext();
+    const claim = queue.claimNext(predicate);
     if (!claim) break;
     claims.push({ ...claim, queue });
+    if (predicate) break;
   }
   return claims;
+}
+
+async function retireWorkerQuestion(projectRoot, thread, subscriber, busSender) {
+  const assignment = thread?.pendingAssignment;
+  if (!assignment?.binding?.missionId) return false;
+  const { binding, taskId, executionId, workerId, trace } = assignment;
+  if (workerId === subscriber && executionState(projectRoot, binding, taskId, executionId) !== "retired") return false;
+  if (!thread.dismissWorkerQuestion?.(executionId)) return false;
+  const error = "The assignment changed while waiting for your reply. No answer was applied. Review earlier changes before retrying.";
+  busSender.surface?.({ ...trace, type: "task_cancelled", agentId: subscriber, task_id: taskId, error, durationMs: 0, endedAt: new Date().toISOString() });
+  if (workerId === subscriber) {
+    await busSender.report?.({ task_id: taskId, phase: "error", scope: "private", controller_id: "ufoo-agent", error,
+      meta: { ...trace, ...binding, cancelled: true, auto: true } });
+  }
+  return true;
 }
 
 function parseInternalRawInput(message) {
@@ -386,28 +447,40 @@ async function handleEvent(
     : { promptAppendix: "" };
   const memoryPrefix = buildMemoryPrefix(projectRoot);
   const promptMessage = buildInternalPromptMessage(projectRoot, subscriber, evt);
+  const pending = provider === "ucode" && threadRuntime?.thread?.pendingAssignment;
+  if ((pending || threadRuntime?.thread?.pendingQuestionAt) && !isWorkerAnswer(evt, threadRuntime.thread)) return { ok: false, code: "waiting_input" };
+  const delegated = Boolean(pending || (evt.publisher === "ufoo-agent" && getTaskIdFromEvent(evt)));
+  const autoReport = delegated && !promptMessage.includes(AUTOMATIC_REPORT_GUIDANCE) ? AUTOMATIC_REPORT_GUIDANCE : "";
   const inlineBootstrap = threadRuntime?.thread?.managesSystemPrompt ? "" : bootstrapText;
-  const prompt = [inlineBootstrap, memoryPrefix, promptMessage, attachmentCtx.promptAppendix]
+  const prompt = [inlineBootstrap, memoryPrefix, promptMessage, attachmentCtx.promptAppendix, autoReport]
     .map((item) => String(item || "").trim())
     .filter(Boolean)
     .join("\n\n");
   const publisher = evt.publisher || "unknown";
   const dispatchId = publisher === "ufoo-agent" && evt.data.source === "ufoo-agent" && evt.data.dispatch_id;
-  const streamToPublisher = !dispatchId && shouldStreamReplyToPublisher(projectRoot, publisher, evt);
-  const inherited = normalizeTraceContext(evt.data.runtime_context);
-  const taskId = getTaskIdFromEvent(evt) || inherited.taskId || `worker-${randomUUID()}`;
-  const delegated = publisher === "ufoo-agent" && Boolean(getTaskIdFromEvent(evt));
+  // Dedicated workers already return a private lifecycle report. Mirroring
+  // tool results into chat would also copy patches into its input timeline.
+  const privateReportsOnly = threadRuntime?.thread?.privateReportsOnly === true;
+  const streamToPublisher = !privateReportsOnly && !dispatchId && shouldStreamReplyToPublisher(projectRoot, publisher, evt);
+  const binding = pending?.binding || evt.data.runtime_context;
+  const inherited = normalizeTraceContext(pending?.trace || binding);
+  const taskId = pending?.taskId || getTaskIdFromEvent(evt) || inherited.taskId || `worker-${randomUUID()}`;
   const replyData = {};
   if (dispatchId) replyData.reply_to_dispatch = dispatchId;
   if (delegated && taskId) replyData.task_id = taskId;
   if (inherited.parentSessionId) replyData.parent_session_id = inherited.parentSessionId;
   const hasReplyData = Object.keys(replyData).length > 0;
-  const sendReply = (text) => hasReplyData
+  const sendReply = privateReportsOnly ? () => {} : (text) => hasReplyData
     ? busSender.enqueue(publisher, text, { data: replyData })
     : busSender.enqueue(publisher, text);
   const runtimeContext = { ...inherited, taskId, traceId: inherited.traceId || taskId,
     taskRunId: `worker-run-${randomUUID()}`, requestId: `bus-${evt.seq || randomUUID()}`, attemptId: `attempt-${randomUUID()}`,
-    requestKind: evt.__runtimeWake ? "system_wake" : publisher === "ufoo-agent" && getTaskIdFromEvent(evt) ? "worker-task" : "bus-message" };
+    requestKind: evt.__runtimeWake ? "system_wake" : delegated ? "worker-task" : "bus-message" };
+  const assignment = pending || (delegated && provider === "ucode" ? {
+    taskId, workerId: subscriber, executionId: runtimeContext.taskRunId, trace: normalizeTraceContext(runtimeContext),
+    binding: binding?.missionId ? { missionId: binding.missionId, stepId: binding.stepId,
+      missionGeneration: binding.missionGeneration || 0, missionAttempt: binding.missionAttempt || 0 } : {},
+  } : null);
   const emitSurface = event => busSender.surface?.({ ...runtimeContext, task_id: taskId, agentId: subscriber,
     provider, model, sessionId: threadRuntime?.thread?.id || "", ...event });
   const reportLifecycle = async (phase, error = "", meta = {}) => {
@@ -415,8 +488,35 @@ async function handleEvent(
     const { summary = "", ...restMeta } = meta && typeof meta === "object" ? meta : {};
     await busSender.report({ task_id: taskId, phase, scope: "private", controller_id: "ufoo-agent", error,
       ...(summary ? { summary } : {}),
-      meta: { ...runtimeContext, ...restMeta } });
+      meta: { ...runtimeContext, ...(binding?.missionId && {
+        missionId: binding.missionId, missionGeneration: binding.missionGeneration || 0, missionAttempt: binding.missionAttempt || 0,
+      }), ...restMeta } });
   };
+  const cancelStale = async (code = "stale_mission") => {
+    if (code !== "duplicate_execution") {
+      await reportLifecycle("error", code === "stale_input"
+        ? "Assigned files or accepted inputs changed after dispatch. Check the workspace and replan before retrying. No work was executed."
+        : "Mission changed while this task was queued. No work was executed.");
+    }
+    emitSurface({ type: "task_cancelled", reason: code, durationMs: 0, endedAt: new Date().toISOString() });
+    return { ok: false, code };
+  };
+  const current = () => !binding?.missionId
+    || executionState(projectRoot, binding, taskId, assignment?.executionId || runtimeContext.taskRunId) === "current";
+  if (pending && (pending.workerId !== subscriber || !current())) {
+    // Do not consume an answer as authorization after a pause, replan or transfer.
+    if (!await retireWorkerQuestion(projectRoot, threadRuntime.thread, subscriber, busSender)) {
+      tracker?.requestUserInput?.("reply");
+      emitSurface({ type: "task_paused", reason: "stale_mission", durationMs: 0, endedAt: new Date().toISOString() });
+    }
+    return { ok: false, code: "stale_mission" };
+  }
+  if (!pending && binding?.missionId && binding.stepId) {
+    if (!delegated) return cancelStale();
+    const claim = claimExecution(projectRoot, binding, { workerId: subscriber, taskId, executionId: runtimeContext.taskRunId });
+    if (!claim.ok) return cancelStale(claim.code);
+  }
+  const taskStartedAt = Date.now();
   emitSurface({
     type: "task_started",
     message: evt.data.message,
@@ -430,7 +530,9 @@ async function handleEvent(
     engineFingerprint: observationFingerprint(handleThreadedEvent.toString()),
     tools: threadRuntime?.toolRuntime?.tools || [],
     thinkingLevel: String(threadRuntime?.thread?.threadOptions?.modelReasoningEffort || threadRuntime?.thread?.agentOptions?.effort || threadRuntime?.thread?.thinkingLevel || "") }) });
-  await reportLifecycle("start");
+  if (pending) await reportLifecycle("progress", "", { auto: true, waitingForUser: false });
+  else await reportLifecycle("start");
+  if (!current()) return cancelStale();
 
   const emitStreamDelta = (delta) => {
     const text = String(delta || "");
@@ -440,7 +542,10 @@ async function handleEvent(
   };
 
   if (threadRuntime && threadRuntime.enabled && threadRuntime.thread) {
+    const stepInput = provider === "ucode" && !privateReportsOnly
+      ? createWorkerStepInput(projectRoot, subscriber, runtimeContext.taskRunId, emitSurface) : null;
     return handleThreadedEvent({
+      stepInput,
       projectRoot,
       subscriber,
       agentType,
@@ -465,13 +570,17 @@ async function handleEvent(
       tracker,
       emitSurface,
       runtimeContext,
+      workerAssignment: assignment,
       reportLifecycle,
       signal,
-    });
+    }).finally(() => stepInput?.restore());
   }
 
   const errorText = `[internal:${agentType}] error: ${threadRuntime?.error?.message || `agent runtime not initialized for provider ${provider}`}`;
-  emitSurface({ type: "task_failed", error: errorText });
+  const failedAtMs = Date.now();
+  const failedDurationMs = Math.max(0, failedAtMs - taskStartedAt);
+  const failedAtIso = new Date(failedAtMs).toISOString();
+  emitSurface({ type: "task_failed", error: errorText, durationMs: failedDurationMs, endedAt: failedAtIso });
   await reportLifecycle("error", errorText);
   // eslint-disable-next-line no-console
   console.error(errorText);
@@ -553,9 +662,12 @@ async function handleThreadedEvent({
   tracker = null,
   emitSurface = () => {},
   runtimeContext = {},
+  workerAssignment = null,
+  stepInput = null,
   reportLifecycle = async () => {},
   signal = null,
 }) {
+  const started = Date.now();
   try {
     const plainReplyParts = [];
     let finalReply;
@@ -565,12 +677,13 @@ async function handleThreadedEvent({
     if (tracker && typeof tracker.notifyTurnStart === "function") {
       tracker.notifyTurnStart();
     }
-    const started = Date.now();
     for await (const event of threadRuntime.thread.runStreamed(prompt, {
       ...(signal ? { signal } : {}),
       runtimeContext,
       ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
       ...(provider === "ucode" ? { userInput: userMessage } : {}),
+      ...(stepInput && { stepInput }),
+      ...(workerAssignment && { workerAssignment }),
     })) {
       if (!event || typeof event !== "object") continue;
       emitSurface(event.type === "tool_call" && event.args !== undefined
@@ -616,10 +729,15 @@ async function handleThreadedEvent({
       threadRuntime.syncProviderSessionId();
     }
     const reply = (finalReply === undefined ? plainReplyParts.join("") : finalReply).trim();
-    emitSurface({ type: waitingForUser ? "task_paused" : "task_completed", usage: turnUsage, durationMs: Date.now() - started,
+    const endedMs = Date.now();
+    const durationMs = Math.max(0, endedMs - started);
+    const endedAt = new Date(endedMs).toISOString();
+    emitSurface({ type: waitingForUser ? "task_paused" : "task_completed", usage: turnUsage, durationMs, endedAt,
       finalTextCharacters: [...reply].length, finalText: reply.slice(0, 8000) });
     if (waitingForUser && tracker?.requestUserInput) tracker.requestUserInput("reply");
-    if (!waitingForUser) {
+    if (waitingForUser && workerAssignment) {
+      await reportLifecycle("progress", "", { auto: true, waitingForUser: true });
+    } else if (!waitingForUser) {
       await reportLifecycle("done", "", { summary: reply.slice(0, 600), auto: true });
     }
 
@@ -636,7 +754,8 @@ async function handleThreadedEvent({
       if (reply && runtimeContext.requestKind !== "system_wake") sendReply(reply);
     }
 
-    if (!waitingForUser && reply && runtimeContext.requestKind !== "system_wake" && projectRoot && subscriber) {
+    if (!threadRuntime.thread.privateReportsOnly && !waitingForUser && reply
+      && runtimeContext.requestKind !== "system_wake" && projectRoot && subscriber) {
       try {
         const { resolveWorkflowForwardTargets } = require("../../orchestration/groups/workflowGraph");
         const forwardTargets = resolveWorkflowForwardTargets(projectRoot, subscriber, incomingWorkflowMeta);
@@ -673,8 +792,11 @@ async function handleThreadedEvent({
     }
     const errorText = `[internal:${agentType}] error: ${err && err.message ? err.message : "unknown error"}`;
     const cancelled = signal?.aborted || err?.code === "cancelled" || err?.name === "AbortError";
+    const endedMs = Date.now();
+    const durationMs = Math.max(0, endedMs - started);
+    const endedAt = new Date(endedMs).toISOString();
     emitSurface(cancelled
-      ? { type: "task_cancelled" } : { type: "task_failed", error: errorText });
+      ? { type: "task_cancelled", durationMs, endedAt } : { type: "task_failed", error: errorText, durationMs, endedAt });
     await reportLifecycle("error", errorText, { cancelled });
     if (!cancelled && threadRuntime && typeof threadRuntime.rebuildThread === "function") {
       try { await threadRuntime.rebuildThread(); }
@@ -804,7 +926,6 @@ function persistProviderSessionId(projectRoot, subscriber, providerSessionId) {
   if (!projectRoot || !subscriber || !id) return false;
   try {
     const agentsFile = getUfooPaths(projectRoot).agentsFile;
-    if (!fs.existsSync(agentsFile)) return false;
     return updateAgentsData(agentsFile, (parsed) => {
       if (!parsed.agents || typeof parsed.agents !== "object") return false;
       if (!parsed.agents[subscriber] || typeof parsed.agents[subscriber] !== "object") {
@@ -830,7 +951,6 @@ function clearProviderSessionId(projectRoot, subscriber) {
   if (!projectRoot || !id) return false;
   try {
     const agentsFile = getUfooPaths(projectRoot).agentsFile;
-    if (!fs.existsSync(agentsFile)) return false;
     return updateAgentsData(agentsFile, (parsed) => {
       if (!parsed.agents || !parsed.agents[id]) return false;
       if (!parsed.agents[id].provider_session_id) return false;
@@ -847,7 +967,6 @@ function persistAgentRuntimeMeta(projectRoot, subscriber, fields = {}) {
   const id = String(subscriber || "").trim();
   if (!id || !fields || typeof fields !== "object") return false;
   const agentsFile = getUfooPaths(projectRoot).agentsFile;
-  if (!fs.existsSync(agentsFile)) return false;
   try {
     return updateAgentsData(agentsFile, (parsed) => {
       if (!parsed.agents || !parsed.agents[id]) return false;
@@ -940,7 +1059,7 @@ function resolveInternalModel({ projectRoot, provider, modelProvider = "", extra
 function resolveInternalCodexEffortArg(extraArgs = []) {
   for (let index = 0; index < extraArgs.length; index++) {
     if (!["-c", "--config"].includes(extraArgs[index])) continue;
-    const match = String(extraArgs[index + 1] || "").match(/^model_reasoning_effort\s*=\s*["']?(none|minimal|low|medium|high|xhigh|max|ultra)["']?$/);
+    const match = String(extraArgs[index + 1] || "").match(/^model_reasoning_effort\s*=\s*["']?(none|minimal|low|medium|high|xhigh|max|ultra|persistent)["']?$/);
     if (match) return match[1];
   }
   return "";
@@ -1494,7 +1613,7 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
   if (typeof threadRuntime.getRuntimeState === "function") {
     const initialRuntime = threadRuntime.getRuntimeState();
     if (initialRuntime.model) currentModel = initialRuntime.model;
-    persistAgentRuntimeMeta(projectRoot, subscriber, initialRuntime);
+    persistAgentRuntimeMeta(projectRoot, subscriber, { ...initialRuntime, mission_claim_version: "1" });
   }
 
   let running = true;
@@ -1603,12 +1722,22 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
     if (!processing) {
       processing = true;
       try {
-        const claims = claimQueuedEvents(queueFile);
+        const claims = claimQueuedEvents(queueFile, threadRuntime.thread);
+        if (!claims.length && threadRuntime.thread?.pendingAssignment
+            && await retireWorkerQuestion(projectRoot, threadRuntime.thread, subscriber, busSender)) {
+          activityTracker.markIdle();
+        }
         if (claims.length > 0) {
           let handledAny = false;
 
           for (const claim of claims) {
             const evt = claim.event;
+            if ((threadRuntime.thread?.pendingAssignment || threadRuntime.thread?.pendingQuestionAt)
+              && !isWorkerAnswer(evt, threadRuntime.thread)) {
+              // A question may have opened while handling an earlier claim.
+              claim.queue.restoreClaim(claim);
+              continue;
+            }
             const runnableEvents = [];
             const rawInput = parseInternalRawInput(evt && evt.data ? evt.data.message : "");
             if (rawInput === null) {
@@ -1702,6 +1831,8 @@ async function runInternalRunner({ projectRoot, agentType = "codex", extraArgs =
 module.exports = {
   runInternalRunner,
   createBusSender,
+  claimQueuedEvents,
+  retireWorkerQuestion,
   handleEvent,
   handleThreadedEvent,
   createThreadRuntime,

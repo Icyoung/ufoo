@@ -25,6 +25,7 @@ import type { ArchivedSessionItem, ProjectTreeNode } from "../types";
 import { WorkerLaunchMenu } from "./WorkerLaunchMenu";
 import { computeMenuPosition, type MenuAnchor } from "./menuPosition";
 import { BrandIcon, buildProjectUcodeColorMap } from "./BrandIcon";
+import { badgeClass } from "./Badge";
 import { DotGridLoader } from "./DotGridLoader";
 import { LeftSidebarIcon, NavBackIcon, NavForwardIcon } from "./WindowChromeIcons";
 
@@ -33,6 +34,26 @@ const menuItemClassName =
 
 const dangerMenuItemClassName =
   "flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-ui-rose-400 hover:bg-rose-500/15 hover:text-ui-rose-300 focus-visible:bg-rose-500/15 focus-visible:outline-none transition-colors cursor-pointer";
+
+/**
+ * Formats an ISO timestamp into compact Antigravity-style relative time:
+ * `<1m`, `10m`, `3h`, `2d`, `2M`, `1y`.
+ */
+function formatCompactRelativeTime(iso?: string, nowMs: number = Date.now()): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return "<1m";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d`;
+  if (diffDay < 365) return `${Math.min(11, Math.floor(diffDay / 30))}M`;
+  return `${Math.floor(diffDay / 365)}y`;
+}
 
 interface SessionMenuState {
   sessionId: string;
@@ -52,13 +73,14 @@ interface DeleteConfirmState {
   worktreeBranch: string;
 }
 
-function ProjectGroup({ project }: { project: ProjectTreeNode }) {
+function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: number }) {
   const { state, selectProjectMain, selectWorkerView, notifyToast } = useWorkspace();
   const [expanded, setExpanded] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
 
   // Project actions
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [projectMenuAnchor, setProjectMenuAnchor] = useState<MenuAnchor | null>(null);
   const [projectMenuStyle, setProjectMenuStyle] = useState<React.CSSProperties>({ visibility: "hidden" });
   const menuId = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -78,10 +100,11 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
 
   useLayoutEffect(() => {
     if (!projectMenuOpen) return;
+    const anchor: MenuAnchor = projectMenuAnchor || { kind: "element", el: menuTrigger.current };
     setProjectMenuStyle(
-      computeMenuPosition({ kind: "element", el: menuTrigger.current }, menu.current, 220)
+      computeMenuPosition(anchor, menu.current, 220)
     );
-  }, [projectMenuOpen]);
+  }, [projectMenuOpen, projectMenuAnchor]);
 
   useLayoutEffect(() => {
     if (!sessionMenu) return;
@@ -179,6 +202,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
       label: string;
       type: string;
       worktree_branch: string;
+      last_active_at: string;
       source: "archived" | "recoverable";
     }> = [];
     const seen = new Set<string>();
@@ -191,6 +215,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         label: item.label || item.id,
         type: item.type || item.id,
         worktree_branch: item.worktree_branch || "",
+        last_active_at: item.last_active_at || item.archived_at || item.created_at || "",
         source: "archived",
       });
     }
@@ -202,6 +227,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         label: rec.label || rec.id,
         type: rec.type || rec.id,
         worktree_branch: "",
+        last_active_at: "",
         source: "recoverable",
       });
     }
@@ -220,9 +246,19 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
       setProjectMenuOpen(false);
       return;
     }
-    setProjectMenuStyle(
-      computeMenuPosition({ kind: "element", el: event.currentTarget }, null, 220)
-    );
+    const anchor: MenuAnchor = { kind: "element", el: event.currentTarget };
+    setProjectMenuAnchor(anchor);
+    setProjectMenuStyle(computeMenuPosition(anchor, null, 220));
+    setProjectMenuOpen(true);
+  };
+
+  const openProjectContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setSessionMenu(null);
+    const anchor: MenuAnchor = { kind: "point", x: event.clientX, y: event.clientY };
+    setProjectMenuAnchor(anchor);
+    setProjectMenuStyle(computeMenuPosition(anchor, null, 220));
     setProjectMenuOpen(true);
   };
 
@@ -251,6 +287,15 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
     }
     await ufooBridge.sendCommand("worker.resume", { id: targetId });
     notifyToast(`Resuming ${targetId}…`);
+  };
+
+  const handleOpenInFinder = async () => {
+    setProjectMenuOpen(false);
+    try {
+      await ufooBridge.openProjectInFinder(project.root);
+    } catch (error) {
+      notifyToast(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const handleProjectAction = async (action: "pin" | "archive") => {
@@ -368,6 +413,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
       {/* Level 1: Project Root Node === ufoo agent */}
       <div
         onClick={() => void selectProjectMain(project.root)}
+        onContextMenu={openProjectContextMenu}
         className={`group relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-xl px-2 py-1.5 text-[13px] transition-colors cursor-pointer ${
           isMainSelected
             ? "bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
@@ -393,7 +439,16 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
         </button>
 
         <div className="flex min-w-0 items-center gap-1.5 leading-5">
-          <span className="truncate font-medium">{project.label}</span>
+          <span
+            title={
+              project.available === false
+                ? `${project.root} (${t("Folder unavailable")})`
+                : project.root
+            }
+            className={`truncate font-medium ${project.available === false ? "opacity-55" : ""}`}
+          >
+            {project.label}
+          </span>
           {project.pinned && <PushPin size={11} weight="fill" aria-label={t("Pinned")} className="shrink-0 text-zinc-400" />}
           {project.waitingUser && (
             <span
@@ -429,12 +484,21 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
               onClick={(e) => e.stopPropagation()}
               className="fixed z-50 w-48 overflow-y-auto rounded-xl border border-white/[0.1] bg-zinc-900 p-1 shadow-xl"
             >
+              <button
+                type="button"
+                disabled={project.available === false}
+                className={`${menuItemClassName} disabled:opacity-45 disabled:cursor-not-allowed`}
+                onClick={() => void handleOpenInFinder()}
+              >
+                <FolderOpen size={14} /> {t("Open in Finder")}
+              </button>
               <button type="button" className={menuItemClassName} onClick={() => void handleProjectAction("pin")}>
                 {project.pinned ? <PushPinSlash size={14} /> : <PushPin size={14} />}
                 {project.pinned ? t("Unpin") : t("Pin")}
               </button>
               <button type="button" className={menuItemClassName} onClick={() => void handleProjectAction("archive")}>
                 <Archive size={14} /> {t("Archive")} </button>
+              <div role="separator" className="my-1 border-t border-white/10" />
               <button type="button" className={dangerMenuItemClassName} onClick={() => {
                 setProjectMenuOpen(false);
                 setDeleteTarget({ project: true, sessionId: "", label: project.label, worktreeBranch: "" });
@@ -453,6 +517,8 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
             const isSelected = selectedWorkerId === worker.id;
             const isMenuOpen = sessionMenu?.sessionId === worker.id;
             const isRenaming = renamingId === worker.id;
+            const isOffline = worker.online === false || worker.runtime_status === "offline";
+            const relTime = formatCompactRelativeTime(worker.last_active_at || worker.created_at, nowMs);
             return (
               <div
                 key={worker.id}
@@ -480,7 +546,9 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                     : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200 border border-transparent"
                 }`}
               >
-                <BrandIcon brand={worker.type} color={ucodeColorMap[worker.id]} size={14} />
+                <span className={`shrink-0 transition-opacity ${isOffline && !isSelected ? "opacity-50" : "opacity-100"}`}>
+                  <BrandIcon brand={worker.type} color={ucodeColorMap[worker.id]} size={14} />
+                </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     {isRenaming ? (
@@ -507,11 +575,21 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                     ) : (
                       <span
                         title={
-                          worker.worktree_branch
-                            ? `${worker.label} · ${worker.worktree_branch}`
-                            : worker.label
+                          [
+                            worker.label,
+                            worker.worktree_branch || "",
+                            isOffline ? t("Offline — send a message to wake") : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
                         }
-                        className={`min-w-0 truncate font-medium ${isSelected ? "text-white" : "text-zinc-200"}`}
+                        className={`min-w-0 truncate font-medium ${
+                          isSelected
+                            ? "text-white"
+                            : isOffline
+                            ? "text-zinc-400"
+                            : "text-zinc-200"
+                        }`}
                       >
                         {worker.label}
                       </span>
@@ -525,7 +603,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                       />
                     )}
                     {!isRenaming && worker.external ? (
-                      <span className="shrink-0 whitespace-nowrap rounded bg-teal-500/15 px-1 py-0.5 font-mono text-[9.5px] leading-none text-ui-mcp">
+                      <span className={badgeClass({ tone: "muted", size: "xs", mono: true })}>
                         MCP
                       </span>
                     ) : !isRenaming && worker.group_template_alias ? (
@@ -535,45 +613,59 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                             ? `Group: ${worker.group_template_alias} · Worktree: ${worker.worktree_branch}`
                             : `Group: ${worker.group_template_alias}`
                         }
-                        className="shrink-0 whitespace-nowrap rounded bg-white/[0.07] px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-zinc-400 truncate max-w-[78px]"
+                        className={badgeClass({ tone: "muted", size: "xs", mono: true, className: "max-w-[78px]" })}
                       >
-                        {worker.group_template_alias}
+                        <span className="truncate">{worker.group_template_alias}</span>
                       </span>
                     ) : !isRenaming && worker.worktree_branch ? (
                       <span
                         title={`Worktree: ${worker.worktree_branch}`}
-                        className="shrink-0 whitespace-nowrap rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] leading-none text-zinc-400 truncate max-w-[76px]"
+                        className={badgeClass({ tone: "muted", size: "xs", mono: true, className: "max-w-[76px]" })}
                       >
-                        {worker.worktree_branch.replace(/^ufoo\//, "")}
+                        <span className="truncate">{worker.worktree_branch.replace(/^ufoo\//, "")}</span>
                       </span>
                     ) : null}
                   </div>
                 </div>
 
                 {!isRenaming && (
-                  <button
-                    type="button"
-                    aria-expanded={isMenuOpen}
-                    aria-label={`Session options for ${worker.label}`}
-                    title={t("Session options")}
-                    onClick={(e) =>
-                      openSessionMenu(e, {
-                        sessionId: worker.id,
-                        label: worker.label,
-                        section: "active",
-                        pinned: Boolean(worker.pinned),
-                        recoverable: false,
-                        worktreeBranch: worker.worktree_branch || "",
-                      })
-                    }
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white transition-opacity cursor-pointer ${
-                      isMenuOpen
-                        ? "opacity-100 bg-white/[0.1] text-white"
-                        : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                    }`}
-                  >
-                    <DotsThree size={15} weight="bold" />
-                  </button>
+                  <div className="relative flex h-5 min-w-[20px] shrink-0 items-center justify-end">
+                    {relTime && (
+                      <span
+                        aria-hidden={isMenuOpen}
+                        className={`pointer-events-none select-none font-mono text-[10.5px] tabular-nums text-zinc-500 ${
+                          isMenuOpen
+                            ? "invisible"
+                            : "visible group-hover:invisible group-focus-within:invisible"
+                        }`}
+                      >
+                        {relTime}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={isMenuOpen}
+                      aria-label={`Session options for ${worker.label}`}
+                      title={t("Session options")}
+                      onClick={(e) =>
+                        openSessionMenu(e, {
+                          sessionId: worker.id,
+                          label: worker.label,
+                          section: "active",
+                          pinned: Boolean(worker.pinned),
+                          recoverable: false,
+                          worktreeBranch: worker.worktree_branch || "",
+                        })
+                      }
+                      className={`absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white transition-opacity cursor-pointer ${
+                        isMenuOpen
+                          ? "opacity-100 bg-white/[0.1] text-white pointer-events-auto"
+                          : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto"
+                      }`}
+                    >
+                      <DotsThree size={15} weight="bold" />
+                    </button>
+                  </div>
                 )}
               </div>
             );
@@ -594,6 +686,7 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                   {resumableArchived.map((item) => {
                     const isMenuOpen = sessionMenu?.sessionId === item.id;
                     const isRenaming = renamingId === item.id;
+                    const archivedRelTime = formatCompactRelativeTime(item.last_active_at, nowMs);
                     const resumeAction = () => {
                       if (item.source === "archived") void handleSessionUnarchive(item.id);
                       else void handleResume(item.id);
@@ -645,50 +738,72 @@ function ProjectGroup({ project }: { project: ProjectTreeNode }) {
                             type="button"
                             onClick={resumeAction}
                             title={`Resume ${item.label}`}
-                            className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1 text-left text-[11.5px] cursor-pointer"
+                            className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-[11.5px] cursor-pointer"
                           >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {!item.id.startsWith("group:") && (
-                                <span className="opacity-75 shrink-0">
-                                  <BrandIcon
-                                    brand={item.type}
-                                    color={ucodeColorMap[item.id]}
-                                    size={13}
-                                  />
-                                </span>
-                              )}
-                              <span className="truncate font-mono">{item.label}</span>
-                            </span>
-                            <span className="shrink-0 text-[10px] text-ui-blue-400 opacity-0 group-hover:opacity-100 transition-opacity">
-                              {t("Resume")}
-                            </span>
+                            {!item.id.startsWith("group:") && (
+                              <span className="opacity-75 shrink-0">
+                                <BrandIcon
+                                  brand={item.type}
+                                  color={ucodeColorMap[item.id]}
+                                  size={13}
+                                />
+                              </span>
+                            )}
+                            <span className="truncate font-mono">{item.label}</span>
                           </button>
                         )}
                         {!isRenaming && (
-                          <button
-                            type="button"
-                            aria-expanded={isMenuOpen}
-                            aria-label={`Archived session options for ${item.label}`}
-                            title={t("Session options")}
-                            onClick={(e) =>
-                              openSessionMenu(e, {
-                                sessionId: item.id,
-                                label: item.label,
-                                section: "archived",
-                                archiveSource: item.source,
-                                pinned: false,
-                                recoverable: true,
-                                worktreeBranch: item.worktree_branch,
-                              })
-                            }
-                            className={`mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white cursor-pointer ${
-                              isMenuOpen
-                                ? "opacity-100 bg-white/[0.1] text-white"
-                                : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                            }`}
-                          >
-                            <DotsThree size={15} weight="bold" />
-                          </button>
+                          <div className="flex shrink-0 items-center pr-1">
+                            {archivedRelTime && (
+                              <span
+                                aria-hidden={isMenuOpen}
+                                className={`pointer-events-none select-none pr-1 font-mono text-[10px] tabular-nums text-zinc-500 ${
+                                  isMenuOpen
+                                    ? "hidden"
+                                    : "inline group-hover:hidden group-focus-within:hidden"
+                                }`}
+                              >
+                                {archivedRelTime}
+                              </span>
+                            )}
+                            <div
+                              className={`items-center gap-0.5 ${
+                                isMenuOpen
+                                  ? "flex"
+                                  : "hidden group-hover:flex group-focus-within:flex"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={resumeAction}
+                                className="rounded px-1 py-0.5 text-[10px] text-ui-blue-400 hover:bg-white/[0.08] cursor-pointer"
+                              >
+                                {t("Resume")}
+                              </button>
+                              <button
+                                type="button"
+                                aria-expanded={isMenuOpen}
+                                aria-label={`Archived session options for ${item.label}`}
+                                title={t("Session options")}
+                                onClick={(e) =>
+                                  openSessionMenu(e, {
+                                    sessionId: item.id,
+                                    label: item.label,
+                                    section: "archived",
+                                    archiveSource: item.source,
+                                    pinned: false,
+                                    recoverable: true,
+                                    worktreeBranch: item.worktree_branch,
+                                  })
+                                }
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white cursor-pointer ${
+                                  isMenuOpen ? "bg-white/[0.1] text-white" : ""
+                                }`}
+                              >
+                                <DotsThree size={15} weight="bold" />
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
@@ -850,6 +965,12 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
     notifyToast,
   } = useWorkspace();
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (!mobileDrawer && !state.leftSidebarOpen) return null;
 
   const handleAddProject = async () => {
@@ -870,8 +991,8 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
     await selectController();
   };
 
-  const visibleProjects = state.projects.slice();
-  visibleProjects.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.label.localeCompare(b.label) || a.root.localeCompare(b.root));
+  // Respect the deterministic backend order (pinned DESC, last_active_at DESC, label ASC)
+  const visibleProjects = state.projects;
 
   return (
     <aside
@@ -1016,7 +1137,7 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
               </button>
             </div>
           ) : (
-            visibleProjects.map((project) => <ProjectGroup key={project.root} project={project} />)
+            visibleProjects.map((project) => <ProjectGroup key={project.root} project={project} nowMs={nowMs} />)
           )}
         </div>
         <div

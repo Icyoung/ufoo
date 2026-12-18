@@ -1,0 +1,78 @@
+{
+  "plan": {
+    "operation": "create",
+    "title": "共享币种列",
+    "goal": "当前项目按 columns.cjs 动态渲染，保留测试，不提交",
+    "worktree_note": "当前目录，不提交",
+    "steps": [
+      {
+        "id": "exp",
+        "title": "文本导出",
+        "execution": "worker",
+        "write_scope": [
+          "export.cjs"
+        ],
+        "objective": "只改 export.cjs，每次按 columns.cjs 的 key 顺序生成表头和值，row[key] ?? fallback，不提交",
+        "acceptance_criteria": [
+          "空对象输出 id,total,currency\\n-,0,CNY"
+        ],
+        "verify_commands": [
+          "node -e 'require(\"node:assert/strict\").equal(require(\"./export.cjs\")({}),\"id,total,currency\\n-,0,CNY\")'"
+        ]
+      },
+      {
+        "id": "detail",
+        "title": "详情",
+        "execution": "worker",
+        "write_scope": [
+          "detail.cjs"
+        ],
+        "objective": "只改 detail.cjs，每次按 columns.cjs 的 key,label,fallback 顺序生成详情，row[key] ?? fallback，不提交",
+        "acceptance_criteria": [
+          "空对象输出 编号：-/金额：0/币种：CNY"
+        ],
+        "verify_commands": [
+          "node -e 'require(\"node:assert/strict\").equal(require(\"./detail.cjs\")({}),\"编号：-/金额：0/币种：CNY\")'"
+        ]
+      },
+      {
+        "id": "test",
+        "execution": "integrate",
+        "title": "回归验证",
+        "depends_on": [
+          "exp",
+          "detail"
+        ],
+        "objective": "保留原测试并验证动态列",
+        "acceptance_criteria": [
+          "改名重排与缺失值通过"
+        ],
+        "verify_commands": [
+          "node check.cjs"
+        ]
+      }
+    ]
+  },
+  "edits": [
+    {
+      "path": "columns.cjs",
+      "find": "module.exports = [{key:\"id\",label:\"编号\",fallback:\"-\"}, {key:\"total\",label:\"金额\",fallback:0}];",
+      "replace": "module.exports = [\n  {key:\"id\", label:\"编号\", fallback:\"-\"},\n  {key:\"total\", label:\"金额\", fallback:0},\n  {key:\"currency\", label:\"币种\", fallback:\"CNY\"}\n];"
+    },
+    {
+      "path": "detail.cjs",
+      "find": "module.exports = row => \"编号：\" + row.id + \"/金额：\" + row.total;",
+      "replace": "module.exports = row => require(\"./columns.cjs\")\n  .map(({ key, label, fallback }) => `${label}：${row[key] ?? fallback}`)\n  .join(\"/\");"
+    },
+    {
+      "path": "check.cjs",
+      "find": "console.log(\"ok\");",
+      "replace": "\nconst columns = require(\"./columns.cjs\");\nconst exportText = require(\"./export.cjs\");\nconst detail = require(\"./detail.cjs\");\nassert.equal(exportText({}), \"id,total,currency\\n-,0,CNY\");\nassert.equal(detail(row), \"编号：7/金额：9/币种：JPY\");\nconst partial = {id: 0, total: \"\", currency: null};\nassert.equal(exportText(partial), \"id,total,currency\\n0,,CNY\");\nassert.equal(detail(partial), \"编号：0/金额：/币种：CNY\");\n\nconst original = columns.slice();\ntry {\n  columns.reverse();\n  columns[1] = {key: \"amount\", label: \"合计\", fallback: 42};\n  assert.equal(exportText(row), \"currency,amount,id\\nJPY,42,7\");\n  assert.equal(detail(row), \"币种：JPY/合计：42/编号：7\");\n  const renamed = {...row, amount: 12};\n  assert.equal(exportText(renamed), \"currency,amount,id\\nJPY,12,7\");\n  assert.equal(detail(renamed), \"币种：JPY/合计：12/编号：7\");\n} finally {\n  columns.splice(0, columns.length, ...original);\n}\nconsole.log(\"ok\");"
+    },
+    {
+      "path": "export.cjs",
+      "find": "module.exports = row => \"id,total\\n\" + row.id + \",\" + row.total;",
+      "replace": "module.exports = row => {\n  const columns = require(\"./columns.cjs\");\n  const header = columns.map(({key}) => key).join(\",\");\n  const values = columns.map(({key, fallback}) => row[key] ?? fallback).join(\",\");\n  return header + \"\\n\" + values;\n};"
+    }
+  ]
+}

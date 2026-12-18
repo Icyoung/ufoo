@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 const { execSync } = require("child_process");
 const { DeliveryQueue } = require("../coordination/bus/deliveryQueue");
 
@@ -61,7 +62,7 @@ function resolvePendingQueueFile(workspaceRoot = process.cwd(), subscriberId = "
   const root = String(workspaceRoot || process.cwd()).trim() || process.cwd();
   const sub = String(subscriberId || "").trim();
   if (!sub) return "";
-  return path.join(root, ".ufoo", "bus", "queues", safeSubscriberName(sub), "pending.jsonl");
+  return path.join(getWorkspacePaths(root).busQueuesDir, safeSubscriberName(sub), "pending.jsonl");
 }
 
 function resolveUfooProjectRoot(preferredRoot = "", env = process.env) {
@@ -72,10 +73,18 @@ function resolveUfooProjectRoot(preferredRoot = "", env = process.env) {
     process.cwd(),
   ].filter(Boolean);
 
+  const { getProjectByRoot } = require("../storage/repositories/projectRepo");
   for (const root of candidates) {
     try {
-      const busDir = path.join(root, ".ufoo", "bus");
-      if (fs.existsSync(busDir)) return root;
+      const ws = getWorkspacePaths(root);
+      if (
+        fs.existsSync(ws.busDir)
+        || fs.existsSync(ws.ufooDir)
+        || fs.existsSync(path.join(root, ".ufoo"))
+        || Boolean(getProjectByRoot(root))
+      ) {
+        return root;
+      }
     } catch {
       // ignore
     }

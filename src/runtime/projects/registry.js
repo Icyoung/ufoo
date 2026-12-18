@@ -1,33 +1,27 @@
+"use strict";
+
 const fs = require("fs");
-const { withFileLock } = require("../../coordination/state/fileLock");
-const os = require("os");
 const path = require("path");
 const { canonicalProjectRoot, buildProjectId, trimTrailingSlashes } = require("./projectId");
-const { getUfooPaths } = require("../../coordination/state/paths");
+const { getWorkspacePaths } = require("../../storage/paths");
+const { getUfooHome, CONTROLLER_PROJECT_ID } = require("../../storage/home");
+const { getDb, withTransaction } = require("../../storage/db");
+const {
+  ensureProject,
+  getProjectById,
+  getProjectByRoot,
+  listProjects,
+  updateProjectRuntimeState,
+} = require("../../storage/repositories/projectRepo");
 
 const DEFAULT_STALE_TTL_MS = 30 * 1000;
-const DEFAULT_TMP_CLEANUP_AGE_MS = 5 * 60 * 1000;
-
-function ensureDir(dirPath) {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-}
 
 function canonicalizeForRecord(projectRoot) {
   const input = String(projectRoot || "").trim();
   if (!input) throw new Error("projectRoot is required");
   try {
     return canonicalProjectRoot(input);
-  } catch (err) {
-    if (!err || err.code === "ENOENT") {
-      // Keep stale records readable when project path was deleted or moved.
-      return trimTrailingSlashes(path.resolve(input));
-    }
-    // Unexpected IO errors should be visible, but keep fallback behavior.
-    // eslint-disable-next-line no-console
-    console.warn(`[projects] canonicalize fallback for ${input}: ${err.message || err}`);
-    // Keep stale records readable even when project path no longer exists.
+  } catch {
     return trimTrailingSlashes(path.resolve(input));
   }
 }
@@ -35,7 +29,7 @@ function canonicalizeForRecord(projectRoot) {
 function resolveRuntimeDir(options = {}) {
   if (options.runtimeDir) return options.runtimeDir;
   if (process.env.UFOO_PROJECT_RUNTIME_DIR) return path.resolve(process.env.UFOO_PROJECT_RUNTIME_DIR);
-  return path.join(os.homedir(), ".ufoo", "projects", "runtime");
+  return path.join(getUfooHome(), "projects", "runtime");
 }
 
 function normalizeIsoTimestamp(value, fallback = new Date().toISOString()) {
@@ -43,51 +37,6 @@ function normalizeIsoTimestamp(value, fallback = new Date().toISOString()) {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return fallback;
   return parsed.toISOString();
-}
-
-function runtimeFilePathByProjectId(projectId, options = {}) {
-  const runtimeDir = resolveRuntimeDir(options);
-  return path.join(runtimeDir, `${projectId}.json`);
-}
-
-function runtimeFilePathByProjectRoot(projectRoot, options = {}) {
-  return runtimeFilePathByProjectId(buildProjectId(projectRoot), options);
-}
-
-function readJsonFileSafe(filePath) {
-  try {
-    const raw = fs.readFileSync(filePath, "utf8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function writeJsonAtomic(filePath, data) {
-  ensureDir(path.dirname(filePath));
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-  fs.renameSync(tmpPath, filePath);
-}
-
-function cleanupRuntimeTmpFiles(runtimeDir, options = {}) {
-  if (!fs.existsSync(runtimeDir)) return;
-  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const minAgeMs = Number.isFinite(options.tmpCleanupAgeMs)
-    ? options.tmpCleanupAgeMs
-    : DEFAULT_TMP_CLEANUP_AGE_MS;
-  const files = fs.readdirSync(runtimeDir).filter((name) => name.endsWith(".tmp"));
-  for (const file of files) {
-    const target = path.join(runtimeDir, file);
-    try {
-      const stat = fs.statSync(target);
-      const ageMs = Math.max(0, nowMs - stat.mtimeMs);
-      if (ageMs < minAgeMs) continue;
-      fs.unlinkSync(target);
-    } catch {
-      // Ignore temp cleanup failures.
-    }
-  }
 }
 
 function parseDaemonPid(value, fallback = null) {
@@ -112,8 +61,7 @@ function isSocketAlive(socketPath) {
   if (!socketPath || typeof socketPath !== "string") return false;
   if (!fs.existsSync(socketPath)) return false;
   try {
-    const stat = fs.statSync(socketPath);
-    return stat.isSocket();
+    return fs.statSync(socketPath).isSocket();
   } catch {
     return false;
   }
@@ -124,40 +72,32 @@ function projectPathExists(projectRoot) {
     fs.statSync(projectRoot);
     return true;
   } catch (err) {
-    // Permission and transient IO failures are not proof of deletion.
     return !["ENOENT", "ENOTDIR"].includes(err.code);
   }
 }
 
 function normalizeStatus(value, fallback = "running") {
   const raw = String(value || "").trim().toLowerCase();
-  if (
-    raw === "running"
-    || raw === "dormant"
-    || raw === "failed"
-    || raw === "stale"
-    || raw === "stopped"
-  ) return raw;
+  if (["running", "dormant", "failed", "stale", "stopped"].includes(raw)) return raw;
   return fallback;
 }
 
-function normalizeRuntimeEntry(entry = {}, fallbackProjectRoot = "") {
-  const canonicalRoot = canonicalizeForRecord(entry.project_root || fallbackProjectRoot);
-  const knownProjectId = String(entry.project_id || "").trim();
-  const projectId = /^[a-f0-9]{12}$/.test(knownProjectId)
-    ? knownProjectId
-    : buildProjectId(canonicalRoot);
-  const paths = getUfooPaths(canonicalRoot);
+function rowToRuntimeEntry(row) {
+  if (!row) return null;
+  const paths = getWorkspacePaths(row.root_path);
   return {
-    version: 1,
-    project_id: projectId,
-    project_root: canonicalRoot,
-    project_name: String(entry.project_name || path.basename(canonicalRoot) || canonicalRoot),
-    daemon_pid: parseDaemonPid(entry.daemon_pid, null),
-    socket_path: String(entry.socket_path || paths.ufooSock),
-    status: normalizeStatus(entry.status, "running"),
-    last_seen: normalizeIsoTimestamp(entry.last_seen),
-    last_switch_at: entry.last_switch_at ? normalizeIsoTimestamp(entry.last_switch_at) : undefined,
+    version: 2,
+    project_id: row.id,
+    workspace_key: row.workspace_key,
+    project_root: row.root_path,
+    project_name: row.name || path.basename(row.root_path) || row.root_path,
+    daemon_pid: parseDaemonPid(row.daemon_pid, null),
+    socket_path: String(row.socket_path || paths.ufooSock),
+    status: normalizeStatus(row.runtime_status, "dormant"),
+    visibility: row.visibility || "active",
+    pinned: Boolean(row.pinned),
+    last_seen: normalizeIsoTimestamp(row.last_seen_at || row.updated_at),
+    last_switch_at: row.last_switch_at ? normalizeIsoTimestamp(row.last_switch_at) : undefined,
   };
 }
 
@@ -166,81 +106,73 @@ function resolveRequestProjectRoot(projectId, requestedRoot, defaultRoot) {
   if (!/^[0-9a-f]{12}$/.test(projectId)) throw new Error("Invalid project_id");
   let root = requestedRoot;
   if (!root) {
-    root = buildProjectId(defaultRoot) === projectId ? defaultRoot
-      : readJsonFileSafe(runtimeFilePathByProjectId(projectId))?.project_root;
+    if (defaultRoot && buildProjectId(defaultRoot) === projectId) {
+      root = defaultRoot;
+    } else {
+      const row = getProjectById(projectId);
+      if (row && row.root_path) root = row.root_path;
+    }
   }
   if (!root || buildProjectId(root) !== projectId) throw new Error("Project identity mismatch");
   return root;
 }
 
-function readProjectRuntimeByRoot(projectRoot, options = {}) {
-  const filePath = runtimeFilePathByProjectRoot(projectRoot, options);
-  if (!fs.existsSync(filePath)) return null;
-  const parsed = readJsonFileSafe(filePath);
-  if (!parsed || typeof parsed !== "object") return null;
-  try {
-    return normalizeRuntimeEntry(parsed, projectRoot);
-  } catch {
-    return null;
+function dbOptionsFrom(options = {}) {
+  if (options.db) return { db: options.db };
+  const dir = options.runtimeDir || process.env.UFOO_PROJECT_RUNTIME_DIR;
+  if (dir) {
+    return { dbPath: path.join(path.resolve(dir), "state.db") };
   }
+  return {};
 }
 
 function upsertProjectRuntime(entry = {}, options = {}) {
   const projectRoot = entry.projectRoot || entry.project_root;
   if (!projectRoot) throw new Error("projectRoot is required");
+  const canonical = canonicalizeForRecord(projectRoot);
+  const paths = getWorkspacePaths(canonical);
+  const dbOpts = dbOptionsFrom(options);
+  const db = getDb(dbOpts);
 
-  return withFileLock(runtimeFilePathByProjectRoot(projectRoot, options), () => {
-    const existing = readProjectRuntimeByRoot(projectRoot, options) || {};
-    const normalized = normalizeRuntimeEntry({
-      ...existing,
-      ...entry,
-      project_root: projectRoot,
-      project_name: entry.projectName || entry.project_name || existing.project_name,
-      daemon_pid: parseDaemonPid(entry.daemonPid ?? entry.daemon_pid, existing.daemon_pid),
-      socket_path: entry.socketPath || entry.socket_path || existing.socket_path,
-      status: normalizeStatus(entry.status, existing.status || "running"),
-      last_seen: normalizeIsoTimestamp(entry.lastSeen || entry.last_seen || new Date().toISOString()),
-      last_switch_at: entry.lastSwitchAt || entry.last_switch_at || existing.last_switch_at,
-    }, projectRoot);
-
-    const filePath = runtimeFilePathByProjectId(normalized.project_id, options);
-    writeJsonAtomic(filePath, normalized);
-    return normalized;
+  const existing = getProjectByRoot(canonical, { db });
+  const hasPidField = entry.daemonPid !== undefined || entry.daemon_pid !== undefined;
+  const row = updateProjectRuntimeState(canonical, {
+    projectName: entry.projectName || entry.project_name || (existing ? undefined : path.basename(canonical)),
+    ...(hasPidField ? { daemonPid: parseDaemonPid(entry.daemonPid ?? entry.daemon_pid, null) } : {}),
+    socketPath: entry.socketPath || entry.socket_path || (existing && existing.socket_path ? undefined : paths.ufooSock),
+    status: normalizeStatus(entry.status, "running"),
+    lastSeen: normalizeIsoTimestamp(entry.lastSeen || entry.last_seen || new Date().toISOString()),
+    lastSwitchAt: entry.lastSwitchAt || entry.last_switch_at,
+  }, {
+    db,
+    explicitAdd: options.explicitAdd === true,
+    bumpRevision: options.bumpRevision === true,
   });
+
+  return rowToRuntimeEntry(row);
 }
 
 function markProjectStopped(projectRoot, options = {}) {
   if (!projectRoot) return null;
-  return withFileLock(runtimeFilePathByProjectRoot(projectRoot, options), () => {
-    const existing = readProjectRuntimeByRoot(projectRoot, options);
-    const paths = getUfooPaths(canonicalizeForRecord(projectRoot));
-    return upsertProjectRuntime({
-      projectRoot,
-      projectName: existing ? existing.project_name : path.basename(projectRoot),
-      daemonPid: existing ? existing.daemon_pid : null,
-      socketPath: existing ? existing.socket_path : paths.ufooSock,
-      status: "stopped",
-      lastSeen: new Date().toISOString(),
-      lastSwitchAt: existing ? existing.last_switch_at : undefined,
-    }, options);
-  });
+  const canonical = canonicalizeForRecord(projectRoot);
+  const db = getDb(dbOptionsFrom(options));
+  const row = updateProjectRuntimeState(canonical, {
+    status: "stopped",
+    lastSeen: new Date().toISOString(),
+  }, { db, createIfMissing: false });
+  return row ? rowToRuntimeEntry(row) : null;
 }
 
 function markProjectDormant(projectRoot, options = {}) {
   if (!projectRoot) return null;
-  return withFileLock(runtimeFilePathByProjectRoot(projectRoot, options), () => {
-    const existing = readProjectRuntimeByRoot(projectRoot, options);
-    const paths = getUfooPaths(canonicalizeForRecord(projectRoot));
-    return upsertProjectRuntime({
-      projectRoot,
-      projectName: existing ? existing.project_name : path.basename(projectRoot),
-      daemonPid: existing ? existing.daemon_pid : process.pid,
-      socketPath: existing ? existing.socket_path : paths.ufooSock,
-      status: "dormant",
-      lastSeen: new Date().toISOString(),
-      lastSwitchAt: existing ? existing.last_switch_at : undefined,
-    }, options);
-  });
+  const canonical = canonicalizeForRecord(projectRoot);
+  const db = getDb(dbOptionsFrom(options));
+  const row = updateProjectRuntimeState(canonical, {
+    status: "dormant",
+    daemonPid: process.pid,
+    lastSeen: new Date().toISOString(),
+  }, { db, createIfMissing: false });
+  return row ? rowToRuntimeEntry(row) : null;
 }
 
 function validateProjectRuntime(entry = {}, options = {}) {
@@ -256,16 +188,12 @@ function validateProjectRuntime(entry = {}, options = {}) {
   const ageMs = lastSeenMs === null ? null : Math.max(0, nowMs - lastSeenMs);
 
   const projectExists = projectPathExists(entry.project_root);
-  let status = normalizeStatus(entry.status, "running");
+  let status = normalizeStatus(entry.status, "dormant");
   if (running) {
     status = "running";
   } else if (status === "stopped" || status === "dormant" || status === "failed") {
-    // Respect explicit lifecycle state even when the compatibility project
-    // socket is intentionally absent.
+    // Preserve explicit lifecycle state
   } else if (socketAlive && projectExists && status === "running") {
-    // Under a restarted global daemon the shared socket stays alive while
-    // older project records still carry the prior daemon PID. Keep existing
-    // workspaces visible as dormant instead of flapping through stale/stopped.
     status = "dormant";
   } else if (ageMs === null || ageMs > staleTtlMs) {
     status = "stale";
@@ -285,82 +213,69 @@ function validateProjectRuntime(entry = {}, options = {}) {
   };
 }
 
-// Archive only abandoned registrations whose workspace is gone. Keep dormant
-// projects, live daemons, and recent records. Reads never perform this mutation.
-function archiveMissingProjectRuntimes(options = {}) {
-  const runtimeDir = resolveRuntimeDir(options);
-  const archiveDir = options.archiveDir || path.join(path.dirname(runtimeDir), "archive", String(Date.now()));
-  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const archived = [];
-  if (!fs.existsSync(runtimeDir)) return { count: 0, archive_dir: archiveDir, projects: archived };
-  for (const file of fs.readdirSync(runtimeDir).filter((name) => name.endsWith(".json")).sort()) {
-    const source = path.join(runtimeDir, file);
-    try {
-      const row = withFileLock(source, () => {
-        if (!fs.lstatSync(source).isFile()) return null;
-        const raw = fs.readFileSync(source, "utf8");
-        const parsed = JSON.parse(raw);
-        if (!parsed.project_root || !parsed.last_seen || !Number.isFinite(Date.parse(parsed.last_seen))) return null;
-        const row = validateProjectRuntime(normalizeRuntimeEntry(parsed), { ...options, nowMs });
-        if (row.validation.project_exists || row.validation.pid_alive || row.validation.socket_alive
-          || row.validation.age_ms <= DEFAULT_STALE_TTL_MS) return null;
-        if (options.dryRun !== false) {
-          return row;
-        }
-        // An upsert may have refreshed the record since it was examined.
-        if (fs.readFileSync(source, "utf8") !== raw || projectPathExists(row.project_root)) return null;
-        ensureDir(archiveDir);
-        const destination = path.join(archiveDir, file);
-        if (fs.existsSync(destination)) throw new Error(`Archive already exists: ${destination}`);
-        fs.renameSync(source, destination);
-        return row;
-      });
-      if (row) archived.push(row);
-    } catch (err) {
-      if (err.code === "ENOENT" || err instanceof SyntaxError) continue;
-      throw err;
-    }
-  }
-  return { count: archived.length, archive_dir: archiveDir, projects: archived };
-}
-
 function listProjectRuntimes(options = {}) {
-  const runtimeDir = resolveRuntimeDir(options);
-  if (!fs.existsSync(runtimeDir)) return [];
-  if (options.cleanupTmp === true) {
-    cleanupRuntimeTmpFiles(runtimeDir, options);
-  }
-
-  const files = fs.readdirSync(runtimeDir)
-    .filter((name) => name.endsWith(".json"))
-    .sort();
-
-  const rows = [];
-  for (const file of files) {
-    const parsed = readJsonFileSafe(path.join(runtimeDir, file));
-    if (!parsed || typeof parsed !== "object") continue;
-    try {
-      const normalized = normalizeRuntimeEntry(parsed);
-      rows.push(options.validate === false ? normalized : validateProjectRuntime(normalized, options));
-    } catch {
-      // Ignore malformed runtime entries.
-    }
-  }
-
-  rows.sort((a, b) => {
+  const db = getDb(dbOptionsFrom(options));
+  const rows = listProjects({
+    db,
+    includeArchived: options.includeArchived === true,
+    includeHidden: options.includeHidden === true,
+  });
+  const mapped = rows
+    .filter((row) => row.id !== CONTROLLER_PROJECT_ID)
+    .map((row) => {
+      const entry = rowToRuntimeEntry(row);
+      return options.validate === false ? entry : validateProjectRuntime(entry, options);
+    });
+  mapped.sort((a, b) => {
     const aSeen = Date.parse(a.last_seen || 0) || 0;
     const bSeen = Date.parse(b.last_seen || 0) || 0;
     return bSeen - aSeen;
   });
-
-  return rows;
+  return mapped;
 }
 
 function getCurrentProjectRuntime(projectRoot, options = {}) {
-  const runtime = readProjectRuntimeByRoot(projectRoot, options);
-  if (!runtime) return null;
-  if (options.validate === false) return runtime;
-  return validateProjectRuntime(runtime, options);
+  const db = getDb(dbOptionsFrom(options));
+  const row = getProjectByRoot(projectRoot, { db });
+  if (!row) return null;
+  const entry = rowToRuntimeEntry(row);
+  if (options.validate === false) return entry;
+  return validateProjectRuntime(entry, options);
+}
+
+function archiveMissingProjectRuntimes(options = {}) {
+  const db = getDb(dbOptionsFrom(options));
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+  const allRows = listProjects({ db, includeArchived: false, includeHidden: true });
+  const archived = [];
+  for (const raw of allRows) {
+    const entry = rowToRuntimeEntry(raw);
+    const validated = validateProjectRuntime(entry, { ...options, nowMs });
+    if (
+      validated.validation.project_exists
+      || validated.validation.pid_alive
+      || validated.validation.socket_alive
+      || (validated.validation.age_ms !== null && validated.validation.age_ms <= DEFAULT_STALE_TTL_MS)
+    ) {
+      continue;
+    }
+    archived.push(validated);
+    if (options.dryRun === false) {
+      withTransaction((tx) => {
+        tx.prepare("UPDATE projects SET visibility = 'archived', updated_at = ? WHERE id = ?")
+          .run(new Date(nowMs).toISOString(), raw.id);
+      }, { db });
+    }
+  }
+  return { count: archived.length, archive_dir: "", projects: archived };
+}
+
+function runtimeFilePathByProjectId(projectId, options = {}) {
+  return path.join(resolveRuntimeDir(options), `${projectId}.json`);
+}
+
+function runtimeFilePathByProjectRoot(projectRoot, options = {}) {
+  return runtimeFilePathByProjectId(buildProjectId(projectRoot), options);
 }
 
 module.exports = {
@@ -377,4 +292,5 @@ module.exports = {
   validateProjectRuntime,
   projectPathExists,
   archiveMissingProjectRuntimes,
+  ensureProject,
 };

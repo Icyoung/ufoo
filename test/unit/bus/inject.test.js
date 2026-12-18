@@ -11,6 +11,7 @@ jest.mock("child_process", () => {
 
 const { spawn } = require("child_process");
 const Injector = require("../../../src/coordination/bus/inject");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("Injector", () => {
   let busDir;
@@ -57,7 +58,7 @@ describe("Injector", () => {
           "codex:abc": { nickname: "builder", tmux_pane: "%5" },
         },
       };
-      fs.writeFileSync(agentsFile, JSON.stringify(data));
+      saveAgentsData(agentsFile, data);
 
       const injector = new Injector(busDir, agentsFile);
       const meta = injector.getAgentMeta("codex:abc");
@@ -67,7 +68,7 @@ describe("Injector", () => {
 
     test("returns null for unknown subscriber", () => {
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(agentsFile, JSON.stringify({ agents: {} }));
+      saveAgentsData(agentsFile, { agents: {} });
 
       const injector = new Injector(busDir, agentsFile);
       expect(injector.getAgentMeta("codex:unknown")).toBeNull();
@@ -100,7 +101,7 @@ describe("Injector", () => {
           "codex:abc": { tmux_pane: "%3" },
         },
       };
-      fs.writeFileSync(agentsFile, JSON.stringify(data));
+      saveAgentsData(agentsFile, data);
 
       const injector = new Injector(busDir, agentsFile);
       expect(injector.getTmuxPane("codex:abc")).toBe("%3");
@@ -108,10 +109,7 @@ describe("Injector", () => {
 
     test("returns null when subscriber has no tmux_pane", () => {
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({ agents: { "codex:abc": {} } })
-      );
+      saveAgentsData(agentsFile, { agents: { "codex:abc": {} } });
 
       const injector = new Injector(busDir, agentsFile);
       expect(injector.getTmuxPane("codex:abc")).toBeNull();
@@ -155,7 +153,7 @@ describe("Injector", () => {
   describe("injectPty", () => {
     test("native errors do not fall back to PTY keys or tmux", async () => {
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(agentsFile, JSON.stringify({ agents: { "codex:native": { native_delivery: "codex_queue", launch_mode: "terminal" } } }));
+      saveAgentsData(agentsFile, { agents: { "codex:native": { native_delivery: "codex_queue", launch_mode: "terminal" } } });
       const injector = new Injector(busDir, agentsFile);
       injector.injectPtyAtPath = jest.fn().mockRejectedValue(new Error("native unavailable"));
       injector.injectPty = jest.fn();
@@ -233,10 +231,7 @@ describe("Injector", () => {
       "rejects empty prompt text for %s subscribers",
       async (agentType) => {
         const agentsFile = path.join(busDir, "agents.json");
-        fs.writeFileSync(
-          agentsFile,
-          JSON.stringify({ agents: { [`${agentType}:test`]: {} } })
-        );
+        saveAgentsData(agentsFile, { agents: { [`${agentType}:test`]: {} } });
 
         const injector = new Injector(busDir, agentsFile);
         await expect(injector.inject(`${agentType}:test`)).rejects.toThrow(
@@ -259,10 +254,7 @@ describe("Injector", () => {
       await new Promise((resolve) => server.listen(sockPath, resolve));
 
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({ agents: { "grok:test": {} } })
-      );
+      saveAgentsData(agentsFile, { agents: { "grok:test": {} } });
 
       const prompt = "[ufoo]<from:codex:test>\nreview complete";
       try {
@@ -296,10 +288,7 @@ describe("Injector", () => {
       await new Promise((resolve) => server.listen(sockPath, resolve));
 
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({ agents: { "codex:test": {} } })
-      );
+      saveAgentsData(agentsFile, { agents: { "codex:test": {} } });
 
       try {
         const injector = new Injector(busDir, agentsFile);
@@ -320,12 +309,9 @@ describe("Injector", () => {
       await new Promise((resolve) => server.listen(hostSock, resolve));
 
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({
-          agents: { "codex:test": { host_inject_sock: hostSock } },
-        })
-      );
+      saveAgentsData(agentsFile, {
+        agents: { "codex:test": { host_inject_sock: hostSock } },
+      });
 
       try {
         const injector = new Injector(busDir, agentsFile);
@@ -341,17 +327,14 @@ describe("Injector", () => {
       fs.writeFileSync(path.join(queueDir, "tty"), "/dev/ttys123\n");
 
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({
-          agents: {
-            "codex:test": {
-              launch_mode: "terminal",
-              terminal_app: "terminal",
-            },
+      saveAgentsData(agentsFile, {
+        agents: {
+          "codex:test": {
+            launch_mode: "terminal",
+            terminal_app: "terminal",
           },
-        })
-      );
+        },
+      });
 
       const injector = new Injector(busDir, agentsFile);
       injector.findTmuxPaneByTty = jest.fn().mockResolvedValue(null);
@@ -368,18 +351,15 @@ describe("Injector", () => {
 
     test("uses agent metadata tty when queue tty file is missing", async () => {
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({
-          agents: {
-            "codex:test": {
-              launch_mode: "terminal",
-              tty: "/dev/ttys456",
-              terminal_app: "terminal",
-            },
+      saveAgentsData(agentsFile, {
+        agents: {
+          "codex:test": {
+            launch_mode: "terminal",
+            tty: "/dev/ttys456",
+            terminal_app: "terminal",
           },
-        })
-      );
+        },
+      });
 
       const injector = new Injector(busDir, agentsFile);
       injector.findTmuxPaneByTty = jest.fn().mockResolvedValue(null);
@@ -487,10 +467,7 @@ describe("Injector", () => {
       spawn.mockReturnValue(proc);
 
       const agentsFile = path.join(busDir, "agents.json");
-      fs.writeFileSync(
-        agentsFile,
-        JSON.stringify({ agents: { "codex:test": { tmux_pane: "%5" } } })
-      );
+      saveAgentsData(agentsFile, { agents: { "codex:test": { tmux_pane: "%5" } } });
 
       const injector = new Injector(busDir, agentsFile);
       const promise = injector.inject("codex:test", "hello");

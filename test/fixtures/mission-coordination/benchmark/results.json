@@ -1,0 +1,50 @@
+{
+  "model": "gpt-6.3-astra",
+  "effort": "low",
+  "budget": {
+    "calls": 36,
+    "ms": 180000
+  },
+  "hashes": {
+    "v1": "c18d141b4aec0b855ffd53f2f29aaab12d0022727255fa57f1f3d0436e6906ae",
+    "v2": "60f579bda1780025ca6f9dc39653e3b8883dea49fd3aa07926d9b891cf00a66c"
+  },
+  "results": [
+    {"id":"small-money","arm":"single","status":"pass","interventions":0,"elapsedMs":38802,"calls":6,"covered":6,"input":56898,"cached":23040,"output":307,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"small-money","arm":"v1","status":"pass","interventions":0,"elapsedMs":20515,"calls":4,"covered":4,"input":40744,"cached":18432,"output":334,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"small-money","arm":"v2","status":"pass","interventions":0,"elapsedMs":19187,"calls":4,"covered":4,"input":43760,"cached":21120,"output":249,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"small-date","arm":"v1","status":"pass","interventions":0,"elapsedMs":29513,"calls":4,"covered":4,"input":40959,"cached":18432,"output":471,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"small-date","arm":"v2","status":"pass","interventions":0,"elapsedMs":21853,"calls":4,"covered":4,"input":43921,"cached":28160,"output":285,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"small-date","arm":"single","status":"pass","interventions":0,"elapsedMs":26435,"calls":4,"covered":4,"input":38666,"cached":13824,"output":478,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"ui-orders","arm":"v2","status":"budget","interventions":0,"elapsedMs":93157,"calls":36,"covered":34,"input":481648,"cached":264448,"output":2503,"workers":2,"dispatches":2,"done":0,"reportCommands":4,"statusReads":5,"postCheck":"pass"},
+    {"id":"ui-orders","arm":"single","status":"pass","interventions":0,"elapsedMs":41373,"calls":5,"covered":5,"input":51358,"cached":20480,"output":714,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"ui-orders","arm":"v1","status":"pass","interventions":0,"elapsedMs":37923,"calls":5,"covered":5,"input":53793,"cached":32768,"output":733,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"ui-tickets","arm":"single","status":"pass","interventions":0,"elapsedMs":32161,"calls":5,"covered":5,"input":51301,"cached":20480,"output":671,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"ui-tickets","arm":"v1","status":"pass","interventions":0,"elapsedMs":36608,"calls":5,"covered":5,"input":54093,"cached":32896,"output":754,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"ui-tickets","arm":"v2","status":"budget","interventions":0,"elapsedMs":115880,"calls":36,"covered":35,"input":496133,"cached":271232,"output":2689,"workers":2,"dispatches":2,"done":1,"reportCommands":4,"statusReads":3,"postCheck":"pass"},
+    {"id":"shared-currency","arm":"v1","status":"pass","interventions":0,"elapsedMs":51626,"calls":5,"covered":5,"input":54131,"cached":33024,"output":961,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"shared-currency","arm":"v2","status":"budget","interventions":0,"elapsedMs":108343,"calls":36,"covered":36,"input":486788,"cached":219392,"output":3405,"workers":2,"dispatches":2,"done":2,"reportCommands":8,"statusReads":2,"postCheck":"pass"},
+    {"id":"shared-currency","arm":"single","status":"pass","interventions":0,"elapsedMs":117125,"calls":5,"covered":5,"input":51764,"cached":23040,"output":915,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"shared-country","arm":"v2","status":"pass","interventions":0,"elapsedMs":104544,"calls":5,"covered":5,"input":59384,"cached":37376,"output":925,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"shared-country","arm":"single","status":"pass","interventions":0,"elapsedMs":114513,"calls":5,"covered":5,"input":51642,"cached":20608,"output":828,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"shared-country","arm":"v1","status":"pass","interventions":0,"elapsedMs":71547,"calls":5,"covered":5,"input":54172,"cached":32896,"output":953,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-stock","arm":"single","status":"pass","interventions":0,"elapsedMs":110653,"calls":7,"covered":7,"input":71354,"cached":23040,"output":574,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-stock","arm":"v1","status":"pass","interventions":0,"elapsedMs":136733,"calls":8,"covered":8,"input":86328,"cached":51200,"output":699,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-stock","arm":"v2","status":"pass","interventions":0,"elapsedMs":110176,"calls":8,"covered":8,"input":96527,"cached":51456,"output":629,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-minutes","arm":"v1","status":"pass","interventions":0,"elapsedMs":47557,"calls":8,"covered":8,"input":88026,"cached":51328,"output":652,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-minutes","arm":"v2","status":"pass","interventions":0,"elapsedMs":103349,"calls":8,"covered":8,"input":96776,"cached":58496,"output":619,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"rework-minutes","arm":"single","status":"pass","interventions":0,"elapsedMs":103453,"calls":10,"covered":10,"input":105327,"cached":45952,"output":792,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-invoices","arm":"v2","status":"pass","interventions":0,"elapsedMs":123427,"calls":7,"covered":7,"input":88240,"cached":56448,"output":959,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-invoices","arm":"single","status":"pass","interventions":0,"elapsedMs":171249,"calls":7,"covered":7,"input":76865,"cached":32512,"output":972,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-invoices","arm":"v1","status":"pass","interventions":0,"elapsedMs":117708,"calls":5,"covered":5,"input":56954,"cached":33664,"output":1064,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-parcels","arm":"single","status":"pass","interventions":0,"elapsedMs":152203,"calls":5,"covered":5,"input":53292,"cached":16512,"output":860,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-parcels","arm":"v1","status":"pass","interventions":0,"elapsedMs":68095,"calls":5,"covered":5,"input":56966,"cached":33664,"output":1023,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"resume-parcels","arm":"v2","status":"pass","interventions":0,"elapsedMs":77017,"calls":7,"covered":7,"input":88748,"cached":59264,"output":1083,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0},
+    {"id":"change-zone","arm":"v1","status":"provider","interventions":0,"elapsedMs":113444,"calls":8,"covered":7,"input":78463,"cached":49664,"output":907,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0,"changed":true,"providerError":"connection_closed","postCheck":["visible"]},
+    {"id":"change-zone","arm":"v2","status":"budget","interventions":0,"elapsedMs":139244,"calls":36,"covered":35,"input":474273,"cached":246656,"output":2786,"workers":2,"dispatches":2,"done":1,"reportCommands":6,"statusReads":2,"changed":true,"postCheck":["hidden"]},
+    {"id":"change-zone","arm":"single","status":"pass","interventions":0,"elapsedMs":78016,"calls":13,"covered":13,"input":155268,"cached":70528,"output":1158,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0,"changed":true},
+    {"id":"change-unit","arm":"v2","status":"budget","interventions":0,"elapsedMs":150301,"calls":36,"covered":35,"input":463214,"cached":216960,"output":2975,"workers":2,"dispatches":2,"done":1,"reportCommands":5,"statusReads":3,"changed":true,"postCheck":["hidden"]},
+    {"id":"change-unit","arm":"single","status":"pass","interventions":0,"elapsedMs":84061,"calls":11,"covered":11,"input":131400,"cached":59648,"output":1376,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0,"changed":true},
+    {"id":"change-unit","arm":"v1","status":"pass","interventions":0,"elapsedMs":129246,"calls":14,"covered":14,"input":173202,"cached":94976,"output":1322,"workers":0,"dispatches":0,"done":0,"reportCommands":0,"statusReads":0,"changed":true}
+  ]
+}

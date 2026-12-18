@@ -185,7 +185,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
     global.fetch = originalFetch;
   });
 
-  test("drains queue into next model request after tool results", async () => {
+  test("lets the current tool finish and drains reminders before starting any remaining calls", async () => {
     const executionState = emptyExecutionState();
     let turn = 0;
     global.fetch.mockImplementation(async (_url, init) => {
@@ -204,6 +204,11 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                     name: "read",
                     arguments: '{"path":"a.txt"}',
                   },
+                }, {
+                  index: 1,
+                  id: "call_later",
+                  type: "function",
+                  function: { name: "read", arguments: '{"path":"b.txt"}' },
                 }],
               },
             }],
@@ -216,6 +221,10 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
         && String(m.content || "").includes("prefer unit tests")
       ));
       expect(reminder).toBeTruthy();
+      expect(body.messages.filter(m => m.role === "tool")).toMatchObject([
+        { tool_call_id: "call_read", content: expect.stringContaining("file contents") },
+        { tool_call_id: "call_later", content: expect.stringContaining("user_input_pending") },
+      ]);
       return makeSseResponse([
         { choices: [{ delta: { content: "done with reminder" } }] },
       ]);
@@ -236,6 +245,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
 
     expect(result.ok).toBe(true);
     expect(result.output).toBe("done with reminder");
+    expect(runToolCall).toHaveBeenCalledTimes(1);
     expect(global.fetch).toHaveBeenCalledTimes(2);
     expect(hasPendingUserPrompts(executionState)).toBe(false);
   });

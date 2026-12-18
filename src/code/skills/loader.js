@@ -2,6 +2,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const matter = require("gray-matter");
+const { loadSkillsEnableState, evaluateSkillState } = require("./stateStore");
+const { getUfooHome } = require("../../storage/home");
 
 const SKILL_FILE = "SKILL.md";
 const DEFAULT_MAX_DEPTH = 6;
@@ -49,14 +51,19 @@ function defaultSkillRoots({
   const home = homeDir(env);
   const codexHome = String((env && env.CODEX_HOME) || "").trim()
     || (home ? path.join(home, ".codex") : "");
+  const ufooHome = getUfooHome(env);
   const roots = [
     { path: path.join(workspace, ".agents", "skills"), scope: "repo", source: "workspace-agents" },
+    { path: path.join(workspace, ".ufoo", "skills"), scope: "repo", source: "workspace-ufoo" },
     { path: path.join(workspace, ".codex", "skills"), scope: "repo", source: "workspace-codex" },
     { path: path.join(workspace, ".claude", "skills"), scope: "repo", source: "workspace-claude" },
     { path: path.join(workspace, "skills"), scope: "repo", source: "workspace-skills" },
     { path: path.join(workspace, "SKILLS"), scope: "repo", source: "workspace-skills" },
   ];
 
+  if (ufooHome) {
+    roots.push({ path: path.join(ufooHome, "skills"), scope: "user", source: "user-ufoo" });
+  }
   if (home) {
     roots.push({ path: path.join(home, ".agents", "skills"), scope: "user", source: "user-agents" });
     roots.push({ path: path.join(home, ".claude", "skills"), scope: "user", source: "user-claude" });
@@ -224,6 +231,9 @@ function listUcodeSkills(options = {}) {
   const skills = [];
   const errors = [];
 
+  const stateWorkspaceRoot = customRoots ? (options.workspaceRoot || "") : (options.workspaceRoot || process.cwd());
+  const enableState = options.applyEnableState === false ? null : loadSkillsEnableState(stateWorkspaceRoot);
+
   for (const rootInfo of roots) {
     const discovered = discoverSkillsUnderRoot(rootInfo, customRoots ? options : { workspaceRoot: process.cwd(), ...options });
     for (const err of discovered.errors) errors.push(err);
@@ -231,7 +241,17 @@ function listUcodeSkills(options = {}) {
       const key = canonicalPath(skill.path);
       if (seenPaths.has(key)) continue;
       seenPaths.add(key);
-      skills.push(skill);
+      if (enableState) {
+        const evalState = evaluateSkillState(skill.path, enableState);
+        skills.push({
+          ...skill,
+          enabled: evalState.enabled,
+          globalDisabled: evalState.globalDisabled,
+          projectOverride: evalState.projectOverride,
+        });
+      } else {
+        skills.push(skill);
+      }
     }
   }
 

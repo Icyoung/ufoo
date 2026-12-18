@@ -294,10 +294,9 @@ function appendCommitLog(workspaceRoot = process.cwd(), sessionId = "", commitEn
   if (!sessionId) return { ok: false, error: "invalid session id" };
   const fs = require("fs");
   const path = require("path");
+  const { getWorkspacePaths } = require("../../storage/paths");
   const filePath = path.join(
-    path.resolve(workspaceRoot || process.cwd()),
-    ".ufoo",
-    "agent",
+    getWorkspacePaths(workspaceRoot || process.cwd()).agentDir,
     "ucode",
     "commits",
     `${sessionId}.jsonl`,

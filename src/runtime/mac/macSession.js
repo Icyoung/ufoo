@@ -3,6 +3,7 @@
 const { createHash, randomUUID } = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { loadGlobalMacConfig } = require("../../config");
 const {
   resolveCachedHelperBinary,
@@ -166,7 +167,7 @@ function createMacSessions({
         id,
         root,
         agentLabel,
-        outputDir: path.join(root, ".ufoo", "mac", id),
+        outputDir: path.join(getWorkspacePaths(root).macDir, id),
         queue: Promise.resolve(),
         elements: new Map(),
         screenshots: new Map(),

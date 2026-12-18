@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { spawnSync } = require("child_process");
 const { canonicalProjectRoot } = require("../projects/projectId");
 
@@ -168,7 +169,7 @@ function createManagedWorktree({
   }
 
   const safeSlug = slugifyBranchSegment(slug);
-  const worktreesDir = path.join(root, ".ufoo", "worktrees");
+  const worktreesDir = getWorkspacePaths(root).worktreesDir;
   fs.mkdirSync(worktreesDir, { recursive: true });
 
   const uniqueSuffix = Date.now().toString(36).slice(-4);

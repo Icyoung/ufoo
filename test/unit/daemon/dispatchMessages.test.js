@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const { dispatchMessages } = require("../../../src/runtime/daemon");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 function readJsonl(file) {
   return fs.readFileSync(file, "utf8")
@@ -18,6 +19,7 @@ describe("daemon dispatchMessages", () => {
   beforeEach(() => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-dispatch-"));
     projectRoot = path.join(parent, "ufoo");
+    fs.mkdirSync(projectRoot, { recursive: true });
     const paths = getUfooPaths(projectRoot);
     fs.mkdirSync(paths.busDir, { recursive: true });
     fs.mkdirSync(paths.busEventsDir, { recursive: true });
@@ -25,28 +27,24 @@ describe("daemon dispatchMessages", () => {
     fs.mkdirSync(path.join(paths.busDir, "offsets"), { recursive: true });
     fs.mkdirSync(paths.agentDir, { recursive: true });
     fs.mkdirSync(paths.runDir, { recursive: true });
-    fs.writeFileSync(
-      paths.agentsFile,
-      JSON.stringify({
-        agents: {
-          "ufoo-agent": {
-            agent_type: "ufoo-agent",
-            nickname: "ufoo-agent",
-            status: "active",
-          },
-          "codex:qa123": {
-            agent_type: "codex",
-            nickname: "qa",
-            status: "active",
-          },
+    saveAgentsData(paths.agentsFile, {
+      agents: {
+        "ufoo-agent": {
+          agent_type: "ufoo-agent",
+          nickname: "ufoo-agent",
+          status: "active",
         },
-      }, null, 2),
-      "utf8"
-    );
+        "codex:qa123": {
+          agent_type: "codex",
+          nickname: "qa",
+          status: "active",
+        },
+      },
+    });
   });
 
   afterEach(() => {
-    fs.rmSync(projectRoot, { recursive: true, force: true });
+    fs.rmSync(path.dirname(projectRoot), { recursive: true, force: true });
   });
 
   test("resolves project-local agent nicknames before sending", async () => {

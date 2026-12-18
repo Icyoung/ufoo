@@ -749,8 +749,8 @@ async function runCli(argv) {
 
     program
       .command("launch")
-      .description("Launch a managed worker agent (claude, codex, ucode, acp:<id>)")
-      .argument("<agent>", "Agent type: claude|codex|ucode|acp:<id>")
+      .description("Launch a managed worker agent (defaults to configured defaultWorkerAgent)")
+      .argument("[agent]", "Agent type: codex|claude|agy|ucode|acp:<id>")
       .argument("[nickname]", "Optional nickname for the agent")
       .option("--profile <id>", "Prompt profile to assign after launch")
       .action(async (agent, nickname, opts) => {
@@ -758,19 +758,11 @@ async function runCli(argv) {
           const projectRoot = process.cwd();
           await ensureDaemonRunning(projectRoot);
 
-          const agentLower = String(agent || "").trim().toLowerCase();
-          let normalizedAgent = "";
-          if (agentLower === "claude-code" || agentLower === "claude") {
-            normalizedAgent = "claude";
-          } else if (agentLower === "codex" || agentLower === "openai") {
-            normalizedAgent = "codex";
-          } else if (agentLower === "agy" || agentLower === "antigravity") {
-            normalizedAgent = "agy";
-          } else if (agentLower === "ucode") {
-            normalizedAgent = "ucode";
-          } else if (agentLower.startsWith("acp:") && agentLower.length > 4) {
-            normalizedAgent = agentLower;
-          } else {
+          const { resolveDefaultWorkerAgent, normalizeWorkerAgentSpec } = require("../../config");
+          const rawAgent = String(agent || "").trim();
+          const effectiveAgent = rawAgent || resolveDefaultWorkerAgent(projectRoot);
+          const normalizedAgent = normalizeWorkerAgentSpec(effectiveAgent);
+          if (!normalizedAgent) {
             console.error(`Unknown agent type: ${agent}`);
             console.error("Valid types: claude, codex, agy, ucode, acp:<id>");
             process.exitCode = 1;
@@ -1850,6 +1842,9 @@ async function runCli(argv) {
 
     program.command("metrics").description("Summarize observed agent performance without model calls")
       .argument("[task-id]", "Delegated task ID or parent taskRunId")
+      .option("--reviews", "Show local change review pilot totals without identifiers or source text")
+      .option("--harness", "Show ufoo and ucode tasks, delivery and history reads")
+      .option("--follow", "Follow changes to --harness locally without model calls")
       .option("--task <id>", "Filter task")
       .option("--agent <id>", "Filter subscriber ID or nickname")
       .option("--session <id>", "Filter runtime session")
@@ -1942,7 +1937,7 @@ async function runCli(argv) {
 
     program.addHelpText(
       "after",
-      `\nNotes:\n  - If 'ufoo' isn't in PATH, run it via ${chalk.cyan(
+      `\nOther entry points:\n  ufoo -g      Open the global workspace\n  ufoo app     Open the desktop app\n  ufoo acp     Start the ACP server over stdio\n\nNotes:\n  - If 'ufoo' isn't in PATH, run it via ${chalk.cyan(
         "./bin/ufoo.js"
       )} (repo) or install globally via npm.\n  - For bus notifications inside Codex, prefer ${chalk.cyan(
         "ufoo bus alert"

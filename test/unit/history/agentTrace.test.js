@@ -3,12 +3,16 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { readAgentTrace, readAgentPerformance } = require("../../../src/coordination/history/agentTrace");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("read-only agent trace", () => {
   let root;
   const time = second => `2026-10-10T00:00:${String(second).padStart(2, "0")}.000Z`;
   function write(file, values) {
-    const target = path.join(root, file);
+    const target = file.startsWith(".ufoo/")
+      ? path.join(getUfooPaths(root).ufooDir, file.slice(".ufoo/".length))
+      : path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, values.map(value => JSON.stringify(value)).join("\n") + "\n");
     return target;
@@ -54,7 +58,7 @@ describe("read-only agent trace", () => {
     write(".ufoo/agent/reports.jsonl", [{ entry_id: "done", ts: time(7), task_id: "child-1", agent_id: "codex:first", phase: "done", scope: "private", summary: "verified" }]);
     write(".ufoo/bus/queues/codex:second/pending.jsonl", [{ seq: 20, target: "codex:second", data: { task_id: "child-2" } }]);
     write(".ufoo/bus/queues/codex:first/processing-test.jsonl", [{ seq: 10, target: "codex:first", data: { task_id: "child-1" } }]);
-    write(".ufoo/agent/all-agents.json", [{ agents: { "codex:first": { nickname: "first" } } }]);
+    saveAgentsData(getUfooPaths(root).agentsFile, { agents: { "codex:first": { nickname: "first" } } });
   }
   test("links parent, exact child, commands, reports, tool pairs and claimed queue without including a sibling", () => {
     fixture();

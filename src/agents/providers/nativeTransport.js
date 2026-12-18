@@ -5,6 +5,7 @@ const { resolveCodexUserAgent, resolveGrokClientVersion } = require("./clientIde
 const { createHash, randomUUID } = require("crypto");
 const { Agent: UndiciAgent, fetch: undiciFetch } = require("undici");
 const { normalizeProvider, normalizeKimiModel, resolveResponsesRequestProfile, resolveCompletionUrl, resolveResponsesUrl, resolveAnthropicMessagesUrl } = require("./runtimeConfig");
+const { isAstra63, clampEffortForModel: clampModelEffort } = require("./modelCapabilities");
 const { stableStringify } = require("../runtime/core/stableJson");
 const { observeWireRequest } = require("./transports/requestCacheObservation");
 const { applyAnthropicCacheBreakpoints } = require("./transports/anthropicCache");
@@ -279,6 +280,7 @@ function emitPhase(callback, event = {}) {
 }
 
 function isRetryableRequestError(error) {
+  if (error?.retryable === true) return true;
   if (RETRYABLE_STATUS.has(error?.status)) return true;
   for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth += 1) {
     if (RETRYABLE_CODES.has(current.code)) return true;
@@ -313,11 +315,13 @@ async function runSseRequest({
   url = "",
   headers = {},
   payload = {},
+  singleAttempt = false,
   signal = null,
   timeoutMs = DEFAULT_NATIVE_TIMEOUT_MS,
   onPhase = null,
   onRequest = null,
   requestObservation = {},
+  onRetryReset = null,
   onNonStream,
   onEvent,
   onTail = null,
@@ -326,10 +330,13 @@ async function runSseRequest({
   const request = createRequestController({ signal, timeoutMs });
   try {
     for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0 && typeof onRetryReset === "function") {
+        onRetryReset();
+      }
       let response;
       let reader;
-      // Protocol handlers retain their own accumulators. Once any event has
-      // reached one, replay would duplicate text/tool arguments; stop retrying.
+      // Protocol handlers retain their own accumulators. Once any output/side-effect
+      // event has reached one, replay would duplicate text/tool arguments; stop retrying.
       let consumed = false;
       if (attempt === 0 && typeof onRequest === "function") {
         const startedAt = nowMs();
@@ -341,6 +348,7 @@ async function runSseRequest({
         // Use the dependency's fetch so its handler matches the Agent's dispatcher API.
         response = await undiciFetch(url, {
           method: "POST",
+          ...(singleAttempt && { redirect: "error" }),
           headers,
           body: JSON.stringify(payload),
           signal: request.signal,
@@ -386,8 +394,8 @@ async function runSseRequest({
               continue;
             }
 
-            consumed = true;
-            onEvent({ event, data });
+            const eventConsumed = onEvent({ event, data });
+            if (eventConsumed !== false) consumed = true;
           }
 
           if (sawDone) break;
@@ -400,7 +408,7 @@ async function runSseRequest({
 
         return buildResult();
       } catch (error) {
-        if (request.signal.aborted || consumed || attempt >= NATIVE_MAX_RETRIES || !isRetryableRequestError(error)) throw error;
+        if (singleAttempt || request.signal.aborted || consumed || attempt >= NATIVE_MAX_RETRIES || !isRetryableRequestError(error)) throw error;
         const delayMs = retryDelayMs(response, attempt + 1);
         emitPhase(onPhase, { type: "retry", attempt: attempt + 1, max_retries: NATIVE_MAX_RETRIES,
           retry_delay_ms: delayMs, code: error.cause?.code || error.code || "", status: error.status || null });
@@ -448,6 +456,7 @@ async function runOpenAiLikeTurn({
   onRequest = null,
   requestScope = "",
   requestPurpose = "",
+  singleAttempt = false,
   strategyVersion = 1,
   sessionId = "",
   signal = null,
@@ -457,7 +466,7 @@ async function runOpenAiLikeTurn({
   const payload = {
     model: normalizedProvider === "kimi" ? normalizeKimiModel(model) : model,
     max_tokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
-    messages: messages.map(({ responsesContinuation: _continuation, ...message }) => message),
+    messages: messages.map(({ responsesContinuation: _continuation, durableUserPrompt: _durable, ...message }) => message),
     ...(tools.length ? { tools, tool_choice: toolChoice?.name ? { type: "function", function: { name: toolChoice.name } } : toolChoice || "auto" } : {}),
     stream: true,
     // Ask for the terminal usage chunk so token/cache accounting works.
@@ -465,7 +474,15 @@ async function runOpenAiLikeTurn({
     // Kimi k3 rejects any temperature other than 1.
     temperature: normalizedProvider === "kimi" ? 1 : 0,
   };
-  const reasoningEffort = thinkingLevel === "off" ? "none" : resolveReasoningEffort(thinkingOptions(thinkingLevel));
+  const requestedEffort = thinkingLevel === "off" ? "none" : resolveReasoningEffort(thinkingOptions(thinkingLevel));
+  const reasoningEffort = isAstra63(model)
+    ? clampModelEffort({ provider: "openai", model, effort: requestedEffort })
+    : requestedEffort === "persistent" ? "medium" : requestedEffort;
+  if (isAstra63(model)) {
+    payload.max_completion_tokens = payload.max_tokens;
+    delete payload.max_tokens;
+    delete payload.temperature;
+  }
   if (reasoningEffort) {
     // OpenAI-compatible gateways that support reasoning models accept this;
     // unknown fields are typically ignored by plain chat models.
@@ -490,6 +507,7 @@ async function runOpenAiLikeTurn({
     url,
     headers,
     payload,
+    singleAttempt,
     signal,
     timeoutMs,
     onPhase,
@@ -716,13 +734,17 @@ async function runResponsesTurn({
   onRequest = null,
   requestScope = "",
   requestPurpose = "",
+  singleAttempt = false,
   strategyVersion = 1,
   signal = null,
   timeoutMs = DEFAULT_NATIVE_TIMEOUT_MS,
+  deadlineMs,
 } = {}) {
   const channel = requestProfile || resolveResponsesRequestProfile(url);
   const endpointKey = createHash("sha256").update(url).digest("hex");
   const responsesRequest = { model, channel, endpointKey };
+  const requestedEffort = thinkingLevel === "off" ? "none" : resolveReasoningEffort(thinkingOptions(thinkingLevel));
+  const auxiliary = requestPurpose && requestPurpose !== "foreground";
   const payload = buildResponsesPayload({
     model,
     instructions: systemPrompt,
@@ -731,7 +753,8 @@ async function runResponsesTurn({
     tools,
     toolChoice,
     maxOutputTokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
-    reasoningEffort: thinkingLevel === "off" ? "none" : resolveReasoningEffort(thinkingOptions(thinkingLevel)),
+    reasoningEffort: auxiliary && ["ultra", "persistent"].includes(requestedEffort) ? "medium" : requestedEffort,
+    deadlineMs: deadlineMs || Date.now() + timeoutMs,
     provider: normalizeProvider(provider),
     requestProfile: channel,
     endpointKey,
@@ -746,15 +769,18 @@ async function runResponsesTurn({
     const data = frame && frame.data && typeof frame.data === "object"
       ? frame.data
       : parseJsonSafe(frame && frame.data, null);
-    if (!data || isResponsesKeepalive(frame && frame.event, data)) return;
+    if (!data || isResponsesKeepalive(frame && frame.event, data)) return false;
     frames.push({ event: String(frame.event || data.type || ""), data });
 
+    let emittedOutput = false;
     const delta = responseEventDelta({ event: data.type || frame.event, data });
     if (delta.reasoning) {
+      emittedOutput = true;
       emitPhase(onPhase, { type: "thinking_delta", text: delta.reasoning });
       if (typeof onThinkingDelta === "function") onThinkingDelta(delta.reasoning);
     }
     if (delta.text) {
+      emittedOutput = true;
       emitPhase(onPhase, { type: "text_delta", text: delta.text });
       if (typeof onTextDelta === "function") onTextDelta(delta.text);
     }
@@ -766,23 +792,34 @@ async function runResponsesTurn({
       && item.name
       && (data.type === "response.output_item.added" || data.type === "response.output_item.done")
     ) {
+      emittedOutput = true;
       emitPhase(onPhase, { type: "tool_request", name: String(item.name) });
     }
+    return emittedOutput;
   };
 
   return runSseRequest({
     url,
     headers,
     payload,
+    singleAttempt,
     signal,
     timeoutMs,
     onPhase,
     onRequest,
     requestObservation: { transport: "openai-responses", sessionId, requestScope, requestPurpose, strategyVersion, requestProfile: channel },
+    onRetryReset: () => { frames.length = 0; },
     onNonStream: (data) => {
       const parsed = parseResponsesEvents([{ event: data && data.type ? data.type : "response", data }], {
         assumeCompleted: true,
       });
+      if (parsed.error) {
+        const err = new Error(parsed.error.message || "Responses error");
+        if (parsed.error.code) err.code = parsed.error.code;
+        if (parsed.error.type) err.errorType = parsed.error.type;
+        if (parsed.error.param) err.param = parsed.error.param;
+        throw err;
+      }
       if (parsed.reasoning && typeof onThinkingDelta === "function") onThinkingDelta(parsed.reasoning);
       if (parsed.text && typeof onTextDelta === "function") onTextDelta(parsed.text);
       return {
@@ -804,8 +841,23 @@ async function runResponsesTurn({
     },
     buildResult: () => {
       const parsed = parseResponsesEvents(frames);
+      if (parsed.error) {
+        const retryableErrorCodes = new Set(["server_error", "rate_limit_exceeded", "overloaded", "service_unavailable"]);
+        const code = parsed.error.code || parsed.error.type || "";
+        const err = new Error(parsed.error.message || "Responses stream failed");
+        if (code) err.code = code;
+        if (parsed.error.type) err.errorType = parsed.error.type;
+        if (parsed.error.param) err.param = parsed.error.param;
+        if (retryableErrorCodes.has(parsed.error.code) || retryableErrorCodes.has(parsed.error.type)) {
+          err.retryable = true;
+        }
+        throw err;
+      }
       if (!parsed.terminal) {
-        throw new Error("Responses stream ended before response.completed or response.incomplete");
+        throw Object.assign(
+          new Error("Responses stream ended before response.completed or response.incomplete"),
+          { code: "premature_eof", retryable: true },
+        );
       }
       return {
         text: parsed.text,
@@ -885,6 +937,7 @@ async function runAnthropicTurn({
   onRequest = null,
   requestScope = "",
   requestPurpose = "",
+  singleAttempt = false,
   strategyVersion = 1,
   sessionId = "",
   signal = null,
@@ -894,8 +947,8 @@ async function runAnthropicTurn({
     model,
     max_tokens: maxOutputTokens || resolveMaxTokens(DEFAULT_ANTHROPIC_MAX_TOKENS),
     messages: messages.map(message => {
-      if (!message.responsesContinuation) return message;
-      const { responsesContinuation: _continuation, ...clean } = message;
+      if (!message.responsesContinuation && !message.durableUserPrompt) return message;
+      const { responsesContinuation: _continuation, durableUserPrompt: _durable, ...clean } = message;
       const stableBoundary = Symbol.for("ufoo.stableHistoryBoundary");
       if (message[stableBoundary]) clean[stableBoundary] = true;
       return clean;
@@ -978,6 +1031,7 @@ async function runAnthropicTurn({
     url,
     headers,
     payload,
+    singleAttempt,
     signal,
     timeoutMs,
     onPhase,
@@ -1227,6 +1281,7 @@ const TRANSPORTS = {
 
 module.exports = {
   getNativeTransport: (name) => TRANSPORTS[name] || TRANSPORTS["openai-chat"],
+  buildResponsesHeaders, getNativeSseDispatcher,
   createNativeSseDispatcher, resolveReasoningEffort,
   normalizeTimeoutMs, createUsageTotals, cloneMessageList,
 };

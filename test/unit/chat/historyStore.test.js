@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { appendChatHistory, loadChatHistory } = require("../../../src/app/chat/historyStore");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const { historyToEntries } = require("../../../src/ui/rustChatHost");
 
 describe("chat history replay", () => {
@@ -58,7 +59,7 @@ describe("chat history replay", () => {
   });
 
   test("transient daemon disconnect/reconnect chatter is neither persisted nor replayed", () => {
-    const file = path.join(root, ".ufoo", "chat", "history.jsonl");
+    const file = path.join(getUfooPaths(root).chatDir, "history.jsonl");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // Seed legacy polluted history lines on disk
     fs.writeFileSync(file, [
@@ -81,7 +82,7 @@ describe("chat history replay", () => {
   });
 
   test("UI operational echoes and agent launch/close lifecycle chatter are excluded from chat history", () => {
-    const file = path.join(root, ".ufoo", "chat", "history.jsonl");
+    const file = path.join(getUfooPaths(root).chatDir, "history.jsonl");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, [
       JSON.stringify({ ts: "2026-08-17T04:10:18.135Z", type: "user", text: "› Toggling multi-pane view", meta: {} }),
@@ -107,7 +108,7 @@ describe("chat history replay", () => {
   });
 
   test("gear/status lifecycle noise (resuming, launching, closing, switching, daemon, config) is excluded while real messages remain", () => {
-    const file = path.join(root, ".ufoo", "chat", "history.jsonl");
+    const file = path.join(getUfooPaths(root).chatDir, "history.jsonl");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, [
       JSON.stringify({ ts: "2026-11-27T10:00:00.000Z", type: "system", text: "{white-fg}⚙{/white-fg} Resuming agents (ucode:ab85fb82)...", meta: {} }),
@@ -135,5 +136,59 @@ describe("chat history replay", () => {
     expect(loaded).toHaveLength(2);
     expect(loaded[0].text).toBe("› Run the simulator smoke test");
     expect(loaded[1].text).toBe("Starting the simulator now and verifying all flows.");
+  });
+
+  test("persists turn_meta timing entries at the tail and exposes them to Desktop while filtering them from TUI entries", () => {
+    const { rawHistoryToEntries } = require("../../../src/ui/desktopUiHost");
+    appendChatHistory(root, "user", "› Check build");
+    appendChatHistory(root, "tool", "• Bash npm test", {
+      tool_name: "bash",
+      tool_status: "done",
+      duration_ms: 2100,
+    });
+    appendChatHistory(root, "assistant", "Build is green.", { speaker: "ufoo" });
+    appendChatHistory(root, "turn_meta", "", {
+      id: "turn-meta-run-1",
+      turn_id: "run-1",
+      duration_ms: 8400,
+      ended_at: "2026-12-18T02:00:08.400Z",
+      turn_outcome: "completed",
+    });
+    // Duplicate turn_id (e.g. provisional cancel followed by daemon cancel) coalesces in rawHistoryToEntries
+    appendChatHistory(root, "user", "› Long task");
+    appendChatHistory(root, "turn_meta", "", {
+      id: "turn-meta-run-2",
+      turn_id: "run-2",
+      duration_ms: 3000,
+      ended_at: "2026-12-18T02:01:03.000Z",
+      turn_outcome: "cancelled",
+    });
+    appendChatHistory(root, "turn_meta", "", {
+      id: "turn-meta-run-2",
+      turn_id: "run-2",
+      duration_ms: 3200,
+      ended_at: "2026-12-18T02:01:03.200Z",
+      turn_outcome: "cancelled",
+    });
+
+    const loaded = loadChatHistory(root);
+    expect(loaded.map((row) => row.sourceType)).toEqual(["user", "tool", "assistant", "turn_meta", "user", "turn_meta", "turn_meta"]);
+
+    // TUI historyToEntries omits turn_meta so scrollback stays clean
+    const tuiEntries = historyToEntries(loaded);
+    expect(tuiEntries.some((entry) => entry.kind === "turn_meta")).toBe(false);
+
+    // Desktop rawHistoryToEntries preserves tool metadata and coalesced turn_meta
+    const desktopEntries = rawHistoryToEntries(loaded);
+    expect(desktopEntries.find((e) => e.kind === "tool")).toMatchObject({
+      tool_name: "bash",
+      tool_status: "done",
+      duration_ms: 2100,
+    });
+    const metas = desktopEntries.filter((e) => e.kind === "turn_meta");
+    expect(metas).toEqual([
+      expect.objectContaining({ id: "turn-meta-run-1", turn_id: "run-1", duration_ms: 8400, turn_outcome: "completed", ended_at: "2026-12-18T02:00:08.400Z" }),
+      expect.objectContaining({ id: "turn-meta-run-2", turn_id: "run-2", duration_ms: 3200, turn_outcome: "cancelled", ended_at: "2026-12-18T02:01:03.200Z" }),
+    ]);
   });
 });

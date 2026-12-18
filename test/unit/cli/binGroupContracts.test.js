@@ -18,8 +18,8 @@ describe("bin group command contracts", () => {
     const result = runCli(["mcp", "--help"]);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("Usage: ufoo mcp [status|restart|configure codex|channel] [options]");
-    expect(result.stdout).toContain("ufoo mcp --no-auto-start");
+    expect(result.stdout).toContain("Usage: ufoo mcp [status|restart|configure codex|list|add|remove|enable|disable|test] [options]");
+    expect(result.stdout).toContain("ufoo mcp [--no-auto-start]");
   });
 
   test("supports commander syntax: ufoo group templates list", () => {

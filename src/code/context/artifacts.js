@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 const crypto = require("crypto");
 const { randomUUID } = require("crypto");
 
@@ -9,8 +10,9 @@ function getArtifactsDir(workspaceRoot = process.cwd(), sessionId = "", namespac
   const root = path.resolve(workspaceRoot || process.cwd());
   const id = String(sessionId || "").trim();
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(namespace) || id && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(id)) throw new Error("invalid artifact storage identity");
-  if (!id) return path.join(root, ".ufoo", "agent", namespace, "artifacts");
-  return path.join(root, ".ufoo", "agent", namespace, "artifacts", id);
+  const agentDir = getWorkspacePaths(root).agentDir;
+  if (!id) return path.join(agentDir, namespace, "artifacts");
+  return path.join(agentDir, namespace, "artifacts", id);
 }
 
 function createArtifactId(prefix = "artifact") {

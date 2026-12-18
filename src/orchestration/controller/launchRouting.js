@@ -34,8 +34,12 @@ function normalizeLaunchAgentForNickname(agent = "") {
   const raw = asTrimmedString(agent).toLowerCase();
   if (raw === "claude" || raw === "claude-code" || raw === "uclaude") return "claude";
   if (raw === "codex" || raw === "ucodex") return "codex";
+  if (raw === "agy" || raw === "antigravity" || raw === "uagy" || raw === "agy-cli") return "agy";
   if (raw === "grok" || raw === "ugrok" || raw === "grok-build" || raw === "xai") return "grok";
   if (raw === "ucode") return "ucode";
+  if ((raw.startsWith("acp:") || raw.startsWith("acp-")) && raw.length > 4) {
+    return normalizeNicknameSegment(raw.slice(4), "acp");
+  }
   return "";
 }
 

@@ -1,4 +1,6 @@
 const OnlineServer = require('../../../src/online/server');
+const { getUfooPaths } = require('../../../src/coordination/state/paths');
+const { getUfooHome } = require('../../../src/storage/home');
 const WebSocket = require('ws');
 const path = require('path');
 const fs = require('fs');
@@ -216,7 +218,7 @@ describe('Security hardening', () => {
   // Step 8: Path traversal protection
   test('bridge rejects path traversal filenames', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ufoo-security-'));
-    const decisionsDir = path.join(tmpDir, '.ufoo', 'context', 'decisions');
+    const decisionsDir = getUfooPaths(tmpDir).decisionsDir;
     fs.mkdirSync(decisionsDir, { recursive: true });
 
     const OnlineConnect = require('../../../src/online/bridge');
@@ -245,6 +247,7 @@ describe('Security hardening', () => {
 
     // Verify the traversal file was NOT created
     expect(fs.existsSync(path.join(tmpDir, 'etc', 'passwd'))).toBe(false);
+    expect(fs.existsSync(path.resolve(decisionsDir, '../../../etc/passwd'))).toBe(false);
 
     // Try with dot-dot in filename
     bridge.applyDecisionFromRemote({
@@ -374,20 +377,19 @@ describe('Security hardening', () => {
 
   test('drainOutbox processes drain files without loss', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ufoo-outbox-'));
-    const oldHome = process.env.HOME;
-    process.env.HOME = tmpDir;
+    const outboxDir = path.join(getUfooHome(), 'online', 'outbox');
+    const outboxFile = path.join(outboxDir, 'test-drain-ok.jsonl');
+    const drainFile = path.join(outboxDir, 'test-drain-ok.jsonl.1.drain');
 
     try {
       const OnlineConnect = require('../../../src/online/bridge');
       const bridge = new OnlineConnect({
         projectRoot: tmpDir,
-        nickname: 'test',
+        nickname: 'test-drain-ok',
         token: 'tok',
       });
-      const outboxDir = path.join(tmpDir, '.ufoo', 'online', 'outbox');
       fs.mkdirSync(outboxDir, { recursive: true });
 
-      const drainFile = path.join(outboxDir, 'test.jsonl.1.drain');
       fs.writeFileSync(
         drainFile,
         JSON.stringify({ text: 'hello', channel: 'lobby' }) + '\n'
@@ -395,47 +397,51 @@ describe('Security hardening', () => {
 
       const sent = [];
       const client = {
-        sendEvent: (payload) => sent.push(payload),
+        sendEvent: (payload) => {
+          sent.push(payload);
+          return true;
+        },
       };
 
-      bridge.drainOutbox(client);
+      const ok = bridge.drainOutbox(client);
 
+      expect(ok).toBe(true);
       expect(sent.length).toBe(1);
       expect(sent[0].payload.message).toBe('hello');
       expect(fs.existsSync(drainFile)).toBe(false);
     } finally {
-      process.env.HOME = oldHome;
+      fs.rmSync(drainFile, { force: true });
+      fs.rmSync(outboxFile, { force: true });
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
   test('drainOutbox requeues unsent lines when client send fails', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ufoo-outbox-fail-'));
-    const oldHome = process.env.HOME;
-    process.env.HOME = tmpDir;
+    const outboxDir = path.join(getUfooHome(), 'online', 'outbox');
+    const outboxFile = path.join(outboxDir, 'test-drain-fail.jsonl');
+    const drainFile = path.join(outboxDir, 'test-drain-fail.jsonl.1.drain');
 
     try {
       const OnlineConnect = require('../../../src/online/bridge');
       const bridge = new OnlineConnect({
         projectRoot: tmpDir,
-        nickname: 'test',
+        nickname: 'test-drain-fail',
         token: 'tok',
       });
-      const outboxDir = path.join(tmpDir, '.ufoo', 'online', 'outbox');
       fs.mkdirSync(outboxDir, { recursive: true });
 
-      const drainFile = path.join(outboxDir, 'test.jsonl.1.drain');
       const line = JSON.stringify({ text: 'hello', channel: 'lobby' });
       fs.writeFileSync(drainFile, `${line}\n`);
 
       const ok = bridge.drainOutbox({ sendEvent: () => false });
       expect(ok).toBe(false);
 
-      const outboxFile = path.join(outboxDir, 'test.jsonl');
       expect(fs.existsSync(drainFile)).toBe(false);
       expect(fs.readFileSync(outboxFile, 'utf8')).toContain(line);
     } finally {
-      process.env.HOME = oldHome;
+      fs.rmSync(drainFile, { force: true });
+      fs.rmSync(outboxFile, { force: true });
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -443,7 +449,7 @@ describe('Security hardening', () => {
   test('syncLocalToOnline does not advance last_seq when send fails', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ufoo-sync-fail-'));
     try {
-      const eventsDir = path.join(tmpDir, '.ufoo', 'bus', 'events');
+      const eventsDir = getUfooPaths(tmpDir).busEventsDir;
       fs.mkdirSync(eventsDir, { recursive: true });
       const event = {
         seq: 1,

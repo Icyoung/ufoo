@@ -109,8 +109,13 @@ function prepareUcodeBootstrap({
   // attacker-controlled in a cloned repository. Refuse to write outside the
   // project root unless the caller marked the target as user-trusted (e.g.
   // the user's own UFOO_UCODE_BOOTSTRAP_FILE env var).
-  if (!allowOutsideProjectRoot && !isPathInsideRoot(resolvedProjectRoot, resolvedTarget)) {
-    throw new Error(`ucode bootstrap target must stay inside the project root: ${resolvedTarget}`);
+  const workspaceUfooDir = getUfooPaths(resolvedProjectRoot).ufooDir;
+  if (
+    !allowOutsideProjectRoot
+    && !isPathInsideRoot(resolvedProjectRoot, resolvedTarget)
+    && !isPathInsideRoot(workspaceUfooDir, resolvedTarget)
+  ) {
+    throw new Error(`ucode bootstrap target must stay inside the project or workspace data root: ${resolvedTarget}`);
   }
 
   const inlinePromptText = String(promptText || "").trim();

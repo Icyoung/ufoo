@@ -144,6 +144,15 @@ export function CommandPalette() {
     });
 
     list.push({
+      id: "action:plugins-settings",
+      section: "Action",
+      label: t("Open Plugins & MCP Settings"),
+      hint: "MCP · Skills",
+      keywords: "plugins mcp servers skills extensions global project",
+      run: () => dispatch({ type: "SET_SETTINGS_MODAL", open: true, tab: "plugins" }),
+    });
+
+    list.push({
       id: "action:settings",
       section: "Action",
       label: t("Open Settings"),

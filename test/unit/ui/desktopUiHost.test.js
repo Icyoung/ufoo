@@ -18,6 +18,7 @@ const {
 const {
   loadWorkspaceChanges,
   loadWorkspaceDocs,
+  readWorkspacePreviewChunk,
   handleWorkspaceContext,
   buildDecisionTidyPrompt,
 } = require("../../../src/ui/workspaceInspector");
@@ -31,8 +32,30 @@ const {
 } = require("../../../src/ui/cliHandoff");
 const { createDaemonMessageRouter } = require("../../../src/app/chat/daemonMessageRouter");
 const { IPC_RESPONSE_TYPES } = require("../../../src/runtime/contracts/eventContract");
-const { createDesktopArchive } = require("../../../src/ui/desktopArchive");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { saveAgentsData, updateAgentsData } = require("../../../src/coordination/state/agentsStore");
+const {
+  ensureProject,
+  archiveProject,
+  restoreProject,
+  upsertSession,
+  archiveSession,
+  unarchiveSession,
+  renameSession,
+  pinSession,
+  deleteSession,
+  queryProjectsTreeData,
+} = require("../../../src/storage");
 const { startDesktopUiHost, readActiveBackgroundTasks } = require("../../../src/ui/desktopUiHost");
+
+function linkControllerDaemonSock(controllerDir, daemonSock) {
+  fs.mkdirSync(controllerDir, { recursive: true });
+  const sockPath = getUfooPaths(controllerDir).ufooSock;
+  fs.mkdirSync(path.dirname(sockPath), { recursive: true });
+  try { fs.unlinkSync(sockPath); } catch { /* ignore */ }
+  fs.symlinkSync(daemonSock, sockPath);
+  return sockPath;
+}
 
 function makeTempDir(prefix = "ufd-") {
   const shortBase = process.platform === "darwin" && fs.existsSync("/tmp") ? "/tmp" : os.tmpdir();
@@ -43,7 +66,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
   test("task bubbles show only queued and running work from the current conversation", () => {
     const root = makeTempDir();
     try {
-      const dir = path.join(root, ".ufoo/agent/main-control/runtimes/control");
+      const dir = path.join(getUfooPaths(root).agentDir, "main-control", "runtimes", "control");
       fs.mkdirSync(dir, { recursive: true });
       const job = (taskId, status, parentSessionId = "main") => ({ taskId, status, parentSessionId, title: taskId });
       fs.writeFileSync(path.join(dir, "snapshot.json"), JSON.stringify({ capabilityState: {
@@ -98,39 +121,40 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     }
   });
 
-  test("desktop archive persists folder and session visibility independently", () => {
+  test("SQLite storage persists project and session visibility, renames, and pins independently", () => {
     const tmp = makeTempDir();
     try {
-      const archive = createDesktopArchive(tmp);
       const root = path.join(tmp, "project");
       const otherRoot = path.join(tmp, "other-project");
-      archive.archiveSession(root, "worker-1");
-      archive.archiveSession(root, "worker-1");
-      archive.archiveSession(otherRoot, "worker-1");
-      archive.archiveProject(root);
-      const reopened = createDesktopArchive(tmp);
-      expect(reopened.read()).toEqual({
-        projects: [{ root }],
-        sessions: [{ root, id: "worker-1" }, { root: otherRoot, id: "worker-1" }],
-      });
-      reopened.restoreProject(root);
-      expect(archive.read().projects).toEqual([]);
-      expect(archive.read().sessions).toHaveLength(2);
-      archive.restoreSession(root, "worker-1");
-      expect(archive.read().sessions).toEqual([{ root: otherRoot, id: "worker-1" }]);
+      fs.mkdirSync(root, { recursive: true });
+      fs.mkdirSync(otherRoot, { recursive: true });
+      const p1 = ensureProject(root);
+      const p2 = ensureProject(otherRoot);
+      upsertSession(p1.id, "worker-1", { engine: "codex", title: "Codex 1" });
+      upsertSession(p2.id, "worker-1", { engine: "codex", title: "Codex Other" });
 
-      const { createDesktopSessionPrefs } = require("../../../src/ui/desktopSessionPrefs");
-      const prefs = createDesktopSessionPrefs(tmp);
-      prefs.setLabel(root, "worker-1", "Refactor Auth");
-      prefs.setPinned(root, "worker-1", true);
-      prefs.setArchivedMeta(root, "worker-1", { type: "codex", label: "Refactor Auth", internal: true });
-      expect(prefs.read().labels).toEqual([{ root, id: "worker-1", label: "Refactor Auth" }]);
-      expect(prefs.read().pinned).toHaveLength(1);
-      expect(prefs.read().archivedMeta[0]).toMatchObject({ root, id: "worker-1", type: "codex" });
-      prefs.rekeySession(root, "worker-1", "worker-2");
-      expect(prefs.read().labels[0].id).toBe("worker-2");
-      prefs.purgeSession(root, "worker-2");
-      expect(prefs.read()).toEqual({ pinned: [], labels: [], archivedMeta: [] });
+      archiveSession(root, "worker-1");
+      archiveSession(otherRoot, "worker-1");
+      archiveProject(root);
+
+      let tree = queryProjectsTreeData();
+      expect(tree.projects.some((p) => p.id === p1.id)).toBe(false);
+      expect(tree.projects.find((p) => p.id === p2.id)?.archived?.map((s) => s.id)).toContain("worker-1");
+
+      restoreProject(root);
+      unarchiveSession(root, "worker-1");
+      renameSession(root, "worker-1", "Refactor Auth");
+      pinSession(root, "worker-1", true);
+
+      tree = queryProjectsTreeData();
+      const node1 = tree.projects.find((p) => p.id === p1.id);
+      expect(node1.workers).toHaveLength(1);
+      expect(node1.workers[0]).toMatchObject({ id: "worker-1", label: "Refactor Auth", pinned: true });
+      expect(tree.projects.find((p) => p.id === p2.id)?.archived?.map((s) => s.id)).toContain("worker-1");
+
+      deleteSession(root, "worker-1");
+      tree = queryProjectsTreeData();
+      expect(tree.projects.find((p) => p.id === p1.id).workers).toHaveLength(0);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -301,6 +325,33 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     ]);
   });
 
+  test("inline SVG metadata uses the workspace boundary and pins all chunks to one revision", () => {
+    const tmp = makeTempDir("ufoo-image-");
+    try {
+      const root = path.join(tmp, "project");
+      fs.mkdirSync(root);
+      const filePath = path.join(root, "figure (2).SVG");
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><desc>' + "x".repeat(34000) + "</desc></svg>";
+      fs.writeFileSync(filePath, svg);
+      const describeImage = filePath => readWorkspacePreviewChunk(root, { filePath, imageInfo: true });
+      const info = describeImage(filePath);
+      expect(info).toEqual({ mime: "image/svg+xml", revision: expect.any(String), size: Buffer.byteLength(svg) });
+      const chunk = offset => readWorkspacePreviewChunk(root, { filePath, offset, revision: info.revision });
+      const first = chunk(0);
+      const last = chunk(first.nextOffset);
+      expect([first, last].map(c => Buffer.from(c.data, "base64").toString()).join("")).toBe(svg);
+      fs.appendFileSync(filePath, " ");
+      expect(() => chunk(first.nextOffset)).toThrow(/changed/);
+      expect(() => readWorkspacePreviewChunk(root, { filePath })).toThrow(/changed/);
+      fs.writeFileSync(path.join(root, "page.html"), "html");
+      expect(() => describeImage("page.html")).toThrow(/image/i);
+      fs.writeFileSync(path.join(tmp, "outside.svg"), svg);
+      expect(() => describeImage("../outside.svg")).toThrow(/escapes/);
+      fs.symlinkSync(tmp, path.join(root, "escape"), "junction");
+      expect(() => describeImage("escape/outside.svg")).toThrow(/escapes/);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+
   test("workspaceInspector reads git changes, docs with line anchors, decisions, and shared memory", () => {
     const tmp = makeTempDir("ufoo-inspector-");
     try {
@@ -338,9 +389,53 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(reportDoc.document.language).toBe("markdown");
       expect(reportDoc.document.content).toContain("All 11 facts verified.");
 
-      // Escape attempts are rejected safely
+      // Relative traversal escape attempts are still rejected safely
       const escaped = loadWorkspaceDocs(tmp, { filePath: "../../etc/passwd" });
       expect(escaped.document.error).toMatch(/escapes workspace root/i);
+
+      // Explicit absolute paths outside workspace open read-only in local desktop mode,
+      // while remote mode (allowExternalAbsolute: false) restricts to allowedExternalRoots.
+      const siblingDir = makeTempDir("ufoo-sibling-proj-");
+      const unapprovedDir = makeTempDir("ufoo-unapproved-");
+      try {
+        const siblingNotes = path.join(siblingDir, "docs", "notes.md");
+        fs.mkdirSync(path.dirname(siblingNotes), { recursive: true });
+        fs.writeFileSync(siblingNotes, "# Sibling Notes\n\nCross-project preview works.\n", "utf8");
+        const unapprovedFile = path.join(unapprovedDir, "other.txt");
+        fs.writeFileSync(unapprovedFile, "outside unapproved\n", "utf8");
+
+        const extAbsDoc = loadWorkspaceDocs(tmp, { filePath: `${siblingNotes}:3` });
+        expect(extAbsDoc.document.error).toBeUndefined();
+        expect(extAbsDoc.document.external).toBe(true);
+        expect(extAbsDoc.document.anchorLine).toBe(3);
+        expect(extAbsDoc.document.content).toContain("Cross-project preview works.");
+
+        const siblingShorthand = loadWorkspaceDocs(tmp, {
+          filePath: `${path.basename(siblingDir)}/docs/notes.md`,
+          allowedExternalRoots: [siblingDir],
+        });
+        expect(siblingShorthand.document.error).toBeUndefined();
+        expect(siblingShorthand.document.external).toBe(true);
+        expect(siblingShorthand.document.content).toContain("Cross-project preview works.");
+
+        const remoteAllowed = loadWorkspaceDocs(tmp, {
+          filePath: siblingNotes,
+          allowExternalAbsolute: false,
+          allowedExternalRoots: [siblingDir],
+        });
+        expect(remoteAllowed.document.error).toBeUndefined();
+        expect(remoteAllowed.document.content).toContain("Cross-project preview works.");
+
+        const remoteBlocked = loadWorkspaceDocs(tmp, {
+          filePath: unapprovedFile,
+          allowExternalAbsolute: false,
+          allowedExternalRoots: [siblingDir],
+        });
+        expect(remoteBlocked.document.error).toMatch(/escapes workspace root/i);
+      } finally {
+        fs.rmSync(siblingDir, { recursive: true, force: true });
+        fs.rmSync(unapprovedDir, { recursive: true, force: true });
+      }
 
       // Context: Decisions + Memory CRUD
       let ctx = handleWorkspaceContext(tmp, {
@@ -485,6 +580,8 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
     // Mock lightweight fake GlobalDaemon socket so we test desktopUiHost hermetically and fast
     const daemonSock = path.join(tmp, "ufoo.sock");
+    const workerSends = [];
+    const image = { path: "assets/hero.png", width: 1024, height: 1024, bytes: 4000, revision: "42-4000-1234" };
     const fakeDaemon = net.createServer((socket) => {
       // Switching projects disconnects the previous daemon socket, even if
       // a status response is still in flight.
@@ -531,6 +628,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
               data: { recoverable: { recoverable: [], groups: [] } },
             })}\n`);
           } else if (req.type === "bus_send") {
+            workerSends.push(req);
             socket.write(`${JSON.stringify({ type: "bus_send_ok", request_id: req.request_id })}\n`);
             socket.write(`${JSON.stringify({
               type: "bus",
@@ -553,6 +651,13 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
                 sequence: 1,
               },
             })}\n`);
+            socket.write(`${JSON.stringify({
+              type: "runtime_event",
+              data: {
+                type: "tool.completed", toolName: "generate_image", toolCallId: "img-1", result: { ok: true },
+                generated_image: image, agentId: "ufoo-agent", sessionId: "main-default", taskRunId: "run-1", sequence: 2,
+              },
+            })}\n`);
           }
         }
       });
@@ -560,22 +665,41 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     await new Promise((resolve) => fakeDaemon.listen(daemonSock, resolve));
 
     const controllerDir = path.join(tmp, "controller");
-    fs.mkdirSync(path.join(controllerDir, ".ufoo", "run"), { recursive: true });
+    const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
+    process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
     // Regression: an archived project deleted from disk must never crash startup
-    fs.mkdirSync(path.join(controllerDir, ".ufoo", "ui"), { recursive: true });
-    fs.writeFileSync(
-      path.join(controllerDir, ".ufoo", "ui", "desktop-archive.json"),
-      JSON.stringify({ projects: [{ root: path.join(tmp, "deleted-folder-enoent") }], sessions: [] }),
-      "utf8"
-    );
+    const deletedFolder = path.join(tmp, "deleted-folder-enoent");
+    ensureProject(deletedFolder, { visibility: "archived" });
+    // Seed SQLite sessions matching what the mock fakeDaemon reports in STATUS
+    saveAgentsData(getUfooPaths(projectDir).agentsFile, {
+      schema_version: 1,
+      agents: {
+        "ucode:a1b2c3d4": {
+          agent_type: "ucode",
+          nickname: "ucode-1",
+          status: "active",
+          launch_mode: "internal",
+          pid: process.pid,
+          activity_state: "idle",
+        },
+        "cursor:99887766": {
+          agent_type: "cursor",
+          nickname: "cursor-1",
+          status: "active",
+          launch_mode: "mcp",
+          host_name: "cursor",
+          activity_state: "idle",
+        },
+      },
+    });
     // Point controller ufoo.sock to our fake daemon via symlink
-    fs.symlinkSync(daemonSock, path.join(controllerDir, ".ufoo", "run", "ufoo.sock"));
+    linkControllerDaemonSock(controllerDir, daemonSock);
 
     const uiSock = path.join(tmp, "ui.sock");
     const handoffSock = path.join(tmp, "handoff.sock");
-    const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
-    process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
 
+    const cancelWorker = jest.spyOn(require("../../../src/agents/internal/taskControl"), "cancelInternalTask")
+      .mockResolvedValue({ ok: true, cancelled: true });
     let hostHandle = null;
     try {
       hostHandle = await startDesktopUiHost({
@@ -586,6 +710,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
         handoffSocketPath: handoffSock,
         isRunning: () => true,
         startDaemon: () => {},
+        stopDaemon: () => {},
       });
 
       const envelopes = [];
@@ -635,6 +760,48 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(demoNode.workers.find((w) => w.label === "ucode-1").internal).toBe(true);
       expect(demoNode.workers.find((w) => w.label === "cursor-1").external).toBe(true);
 
+      // Explicit mentions and selected targets steer only the addressed worker.
+      for (const [tag, target, text] of [
+        ["mention", "", "@ucode-1 adjust the scope"],
+        ["selected", "ucode:a1b2c3d4", "read the result first"],
+        ["external", "", "@cursor-1 direct message"],
+      ]) {
+        client.write(encodeMessage(createEnvelope({ kind: "command", name: "input.submit", requestId: tag,
+          payload: { target_agent: target, input_target: target ? "agent" : "main", text, force_send: true } })));
+        const receipt = await waitForEnvelope(e => e.kind === "result" && e.request_id === tag);
+        expect({ tag, ...receipt.payload }).toMatchObject({ tag, ok: true });
+      }
+      await waitForEnvelope(() => workerSends.length === 3);
+      expect(workerSends).toMatchObject([
+        { target: "ucode:a1b2c3d4", message: "adjust the scope", source: "chat-direct", steer_task_run_id: "current" },
+        { target: "ucode:a1b2c3d4", message: "read the result first", source: "chat-direct", steer_task_run_id: "current" },
+        { target: "cursor:99887766", message: "direct message" },
+      ]);
+      expect(workerSends[2]).not.toHaveProperty("steer_task_run_id");
+      expect(cancelWorker).not.toHaveBeenCalled();
+
+      client.write(encodeMessage(createEnvelope({ kind: "command", name: "workspace.context", requestId: "harness",
+        payload: { operation: "harness", projectRoot: projectDir } })));
+      const monitor = await waitForEnvelope(e => e.kind === "result" && e.request_id === "harness");
+      expect(monitor.payload).toMatchObject({ ok: true, report: { ufoo: { tasks: 0 }, ucode: { tasks: 0 }, recent: [] } });
+      expect(JSON.stringify(monitor.payload.report)).not.toContain(projectDir);
+
+      for (const [name, payload] of [
+        ["workspace.context", { projectRoot: controllerDir, operation: "harness" }],
+        ["session.set_permission", { agent_id: "missing:worker", mode: "full_access" }],
+        ["session.set_permission", { mode: "invalid" }],
+        ["session.set_permission", { project_root: controllerDir, mode: "full_access" }],
+        ["workspace.review", { projectRoot: controllerDir, operation: "preview" }],
+        ["settings.set", { project_root: controllerDir, change_review_enabled: false }],
+        ["settings.set", { change_review_metrics: true }],
+        ["onboarding.complete", { project_root: controllerDir, agent_provider: "claude-cli" }],
+      ]) {
+        const requestId = "guard-" + name + JSON.stringify(payload).length;
+        client.write(encodeMessage(createEnvelope({ kind: "command", name, requestId, payload })));
+        const result = await waitForEnvelope(e => e.kind === "result" && e.request_id === requestId);
+        expect(result.payload.ok).toBe(false);
+      }
+
       // Switch to Side mode on project root (`ufoo agent`)
       client.write(encodeMessage(createEnvelope({
         kind: "command",
@@ -671,6 +838,88 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       const wModelsRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-wmodels", 9000);
       expect(wModelsRes?.payload?.ok).toBe(true);
       expect(Array.isArray(wModelsRes?.payload?.thinking_levels)).toBe(true);
+
+      // Ufoo main also supports provider switching in worker.models and worker.configure
+      const { saveConfig, loadConfig } = require("../../../src/config");
+      saveConfig(projectDir, { agentBaseUrl: "http://127.0.0.1:18080/v1" });
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "worker.models",
+        requestId: "cmd-main-models",
+        payload: { agent_id: "main", agent_type: "main", provider: "custom" },
+      })));
+      const mainModelsRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-main-models", 9000);
+      expect(mainModelsRes?.payload?.ok).toBe(true);
+      expect(mainModelsRes?.payload?.supports_provider_switch).toBe(true);
+      expect(mainModelsRes?.payload?.provider).toBe("custom");
+      expect(Array.isArray(mainModelsRes?.payload?.available_providers)).toBe(true);
+      expect(mainModelsRes?.payload?.available_providers.some((p) => p.id === "custom" && p.ready)).toBe(true);
+
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "worker.configure",
+        requestId: "cmd-main-bad-prov",
+        payload: { agent_id: "main", model_provider: "not-a-provider" },
+      })));
+      const mainBadProvRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-main-bad-prov");
+      expect(mainBadProvRes?.payload?.ok).toBe(false);
+
+      const settingsCountBeforeMainSwitch = envelopes.length;
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "worker.configure",
+        requestId: "cmd-main-switch-prov",
+        payload: { agent_id: "main", model_provider: "custom", model: "custom-preview-1" },
+      })));
+      const mainSwitchRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-main-switch-prov", 9000);
+      expect(mainSwitchRes?.payload?.ok).toBe(true);
+      expect(mainSwitchRes?.payload?.settings).toMatchObject({
+        agent_provider: "custom",
+        agent_model: "custom-preview-1",
+      });
+      expect(loadConfig(projectDir)).toMatchObject({
+        agentProvider: "custom",
+        agentModel: "custom-preview-1",
+      });
+      const mainSettingsSnap = envelopes.slice(settingsCountBeforeMainSwitch)
+        .filter((e) => e.name === "settings.snapshot")
+        .at(-1);
+      expect(mainSettingsSnap?.payload).toMatchObject({
+        agent_provider: "custom",
+        agent_model: "custom-preview-1",
+      });
+
+      // Changing main's permission mode only overrides Ufoo main (agentPermissionMode),
+      // leaving the default permissionMode for new workers intact; chat.clear resets main to default.
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "session.set_permission",
+        requestId: "cmd-main-perm",
+        payload: { mode: "supervised", agent_id: "", project_root: projectDir },
+      })));
+      const mainPermRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-main-perm");
+      expect(mainPermRes?.payload?.ok).toBe(true);
+      expect(mainPermRes?.payload?.settings).toMatchObject({
+        permission_mode: "auto_edit",
+        agent_permission_mode: "supervised",
+      });
+      expect(loadConfig(projectDir)).toMatchObject({
+        permissionMode: "auto_edit",
+        agentPermissionMode: "supervised",
+      });
+
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "chat.clear",
+        requestId: "cmd-main-clear-perm",
+        payload: {},
+      })));
+      const clearPermRes = await waitForEnvelope((e) => e.kind === "result" && e.request_id === "cmd-main-clear-perm");
+      expect(clearPermRes?.payload?.ok).toBe(true);
+      expect(loadConfig(projectDir)).toMatchObject({
+        permissionMode: "auto_edit",
+        agentPermissionMode: "",
+      });
 
       client.write(encodeMessage(createEnvelope({
         kind: "command",
@@ -736,11 +985,13 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
         (e) => e.name === "transcript.append" && String(e.payload?.text || "").includes("hello ucode directly")
       );
       expect(leakedMain).toHaveLength(0);
+      expect(workerSends.find(req => req.message === "hello ucode directly")).toMatchObject({
+        target: "ucode:a1b2c3d4", steer_task_run_id: "current",
+      });
+      expect(cancelWorker).not.toHaveBeenCalled();
 
-      // Seed disk agent metadata so worker.configure persists and survives subsequent thin daemon STATUS refreshes
-      const agentsFile = path.join(projectDir, ".ufoo", "agent", "all-agents.json");
-      fs.mkdirSync(path.dirname(agentsFile), { recursive: true });
-      fs.writeFileSync(agentsFile, JSON.stringify({
+      // Seed SQLite agent metadata so worker.configure persists and survives subsequent thin daemon STATUS refreshes
+      saveAgentsData(getUfooPaths(projectDir).agentsFile, {
         schema_version: 1,
         agents: {
           "ucode:a1b2c3d4": {
@@ -754,7 +1005,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
             permission_mode: "auto_edit",
           },
         },
-      }), "utf8");
+      });
 
       const frameCountBeforeConfigure = envelopes.length;
       client.write(encodeMessage(createEnvelope({
@@ -790,6 +1041,14 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
         ?.find((p) => p.root === fs.realpathSync(projectDir))
         ?.workers?.find((w) => w.id === "ucode:a1b2c3d4");
       expect(workerRowAfterStatus).toMatchObject({ model: "gpt-6.2-sol", thinking_level: "high" });
+      await waitForEnvelope(() => workerSends.some(req => req.message === "status ping"));
+      expect(workerSends.find(req => req.message === "status ping").steer_task_run_id).toBe("current");
+      expect(cancelWorker).not.toHaveBeenCalled();
+      client.write(encodeMessage(createEnvelope({
+        kind: "command", name: "multi.cancel", requestId: "explicit-worker-stop", payload: { agent_id: "ucode:a1b2c3d4" },
+      })));
+      await waitForEnvelope(e => e.request_id === "explicit-worker-stop");
+      expect(cancelWorker).toHaveBeenCalledTimes(1);
 
       // Clear internal worker & clear ufoo main conversation
       client.write(encodeMessage(createEnvelope({
@@ -833,9 +1092,11 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(pinnedWorkers[0].pinned).toBe(true);
 
       // Simulate a new saved turn on ucode:a1b2c3d4 after worker.clear so archiving preserves it as recoverable
-      const agentsData = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
-      agentsData.agents["ucode:a1b2c3d4"].provider_session_id = "ucode-sess-after-clear";
-      fs.writeFileSync(agentsFile, JSON.stringify(agentsData), "utf8");
+      updateAgentsData(getUfooPaths(projectDir).agentsFile, (agentsData) => {
+        if (agentsData.agents["ucode:a1b2c3d4"]) {
+          agentsData.agents["ucode:a1b2c3d4"].provider_session_id = "ucode-sess-after-clear";
+        }
+      });
 
       await archiveCommand("session.archive", { root, session_id: "ucode:a1b2c3d4" });
       expect(latestTree().stage_target.kind).toBe("project_main");
@@ -852,6 +1113,13 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(mainSubmitRes?.payload?.ok).toBe(true);
       const busyStatusEvents = envelopes.filter((e) => e.name === "status.set").slice(statusCountBeforeMain);
       expect(busyStatusEvents.some((e) => e.payload?.busy === true)).toBe(true);
+      const imageEvent = await waitForEnvelope(e => e.name === "tool.result" && e.payload.tool_name === "generate_image");
+      expect(imageEvent.payload.generated_image).toEqual(image);
+      const history = require("../../../src/app/chat/historyStore").loadChatHistory(root);
+      const restored = require("../../../src/ui/desktopUiHost").rawHistoryToEntries(history);
+      expect(restored.filter(e => e.generated_image)).toEqual([
+        expect.objectContaining({ tool_name: "generate_image", tool_status: "done", generated_image: image }),
+      ]);
       expect(latestTree().projects.find((p) => p.root === root).workers.map((w) => w.id)).not.toContain("ucode:a1b2c3d4");
       expect(latestTree().projects.find((p) => p.root === root).archived.map((a) => a.id)).toContain("ucode:a1b2c3d4");
 
@@ -881,8 +1149,8 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
       expect(latestTree().projects.find(p => p.root === root).pinned).toBe(true);
       await archiveCommand("project.delete", { root });
-      expect(latestTree().projects.some(p => p.root === root)).toBe(false);
-      expect(fs.existsSync(agentsFile)).toBe(true);
+      expect(latestTree().projects.some((p) => p.root === root)).toBe(false);
+      expect(fs.existsSync(getUfooPaths(root).ufooDir)).toBe(true);
       await archiveCommand("project.add", { root });
       expect(latestTree().projects.find(p => p.root === root).pinned).toBe(false);
 
@@ -903,6 +1171,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     } finally {
       if (prevControllerEnv === undefined) delete process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
       else process.env.UFOO_GLOBAL_CONTROLLER_ROOT = prevControllerEnv;
+      cancelWorker.mockRestore();
       if (hostHandle) await hostHandle.close();
       await new Promise((resolve) => fakeDaemon.close(resolve));
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -917,8 +1186,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
     const ufooPaths = getUfooPaths(tmp);
-    fs.mkdirSync(path.dirname(ufooPaths.agentsFile), { recursive: true });
-    fs.writeFileSync(ufooPaths.agentsFile, JSON.stringify({
+    saveAgentsData(ufooPaths.agentsFile, {
       agents: {
         "claude:test1": {
           status: "active",
@@ -927,7 +1195,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
           launch_mode: "internal",
         },
       },
-    }), "utf8");
+    });
 
     const applied = [];
     let clearedCount = 0;
@@ -1005,24 +1273,20 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     } = require("../../../src/ui/desktopUiHost");
     const tmp = makeTempDir("ufoo-speaker-");
     const projectDir = path.join(tmp, "Neptune");
-    fs.mkdirSync(path.join(projectDir, ".ufoo", "agent"), { recursive: true });
-    fs.writeFileSync(
-      path.join(projectDir, ".ufoo", "agent", "all-agents.json"),
-      JSON.stringify({
-        schema_version: 1,
-        agents: {
-          "codex:db12e17d": {
-            agent_type: "codex",
-            nickname: "neptune-architect",
-            scoped_nickname: "neptune-architect",
-            status: "inactive",
-            group_member_id: "architect",
-            last_seen: "2026-11-26T15:08:54.125Z",
-          },
+    fs.mkdirSync(projectDir, { recursive: true });
+    saveAgentsData(getUfooPaths(projectDir).agentsFile, {
+      schema_version: 1,
+      agents: {
+        "codex:db12e17d": {
+          agent_type: "codex",
+          nickname: "neptune-architect",
+          scoped_nickname: "neptune-architect",
+          status: "inactive",
+          group_member_id: "architect",
+          last_seen: "2026-11-26T15:08:54.125Z",
         },
-      }),
-      "utf8"
-    );
+      },
+    });
     try {
       const index = buildProjectSpeakerIndex(projectDir);
       const entries = rawHistoryToEntries(
@@ -1061,13 +1325,11 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     git(projectDir, ["add", "a.txt"]);
     git(projectDir, ["commit", "-m", "init"]);
 
-    const sharedWt = path.join(projectDir, ".ufoo", "worktrees", "group-shared");
+    const sharedWt = path.join(getUfooPaths(projectDir).worktreesDir, "group-shared");
     fs.mkdirSync(path.dirname(sharedWt), { recursive: true });
     git(projectDir, ["worktree", "add", "-b", "ufoo/group-shared", sharedWt, "HEAD"]);
 
-    const agentsFile = path.join(projectDir, ".ufoo", "agent", "all-agents.json");
-    fs.mkdirSync(path.dirname(agentsFile), { recursive: true });
-    fs.writeFileSync(agentsFile, JSON.stringify({
+    saveAgentsData(getUfooPaths(projectDir).agentsFile, {
       schema_version: 1,
       agents: {
         "codex:m1": {
@@ -1090,7 +1352,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
           group_id: "g1",
         },
       },
-    }), "utf8");
+    });
 
     const daemonSock = path.join(tmp, "ufoo.sock");
     const fakeDaemon = net.createServer((socket) => {
@@ -1128,10 +1390,9 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     await new Promise((resolve) => fakeDaemon.listen(daemonSock, resolve));
 
     const controllerDir = path.join(tmp, "controller");
-    fs.mkdirSync(path.join(controllerDir, ".ufoo", "run"), { recursive: true });
-    fs.symlinkSync(daemonSock, path.join(controllerDir, ".ufoo", "run", "ufoo.sock"));
     const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
     process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
+    linkControllerDaemonSock(controllerDir, daemonSock);
     const uiSock = path.join(tmp, "ui.sock");
     const handoffSock = path.join(tmp, "handoff.sock");
     let hostHandle = null;
@@ -1243,6 +1504,8 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     const daemonSock = path.join(tmp, "daemon.sock");
     const daemonSockets = new Set();
     const receivedPrompts = [];
+    const cancellations = [];
+    const insertions = [];
 
     const fakeDaemon = net.createServer((sock) => {
       daemonSockets.add(sock);
@@ -1262,6 +1525,11 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
               type: "status",
               data: { agents: {}, activeCount: 0, cron: { tasks: [] } },
             })}\n`);
+          } else if (req.type === "agent_runtime" && req.operation === "cancel") {
+            cancellations.push(req.task_run_id);
+          } else if (req.type === "prompt" && req.request_meta?.steer_task_run_id) {
+            insertions.push(req);
+            sock.write(`${JSON.stringify({ type: "response", data: { runtime: { steering: true, taskRunId: "run-1" } } })}\n`);
           } else if (req.type === "prompt") {
             receivedPrompts.push(req);
             const runId = `run-${receivedPrompts.length}`;
@@ -1286,8 +1554,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
     let hostHandle = null;
     try {
-      fs.mkdirSync(path.join(controllerDir, ".ufoo", "run"), { recursive: true });
-      fs.symlinkSync(daemonSock, path.join(controllerDir, ".ufoo", "run", "ufoo.sock"));
+      linkControllerDaemonSock(controllerDir, daemonSock);
 
       hostHandle = await startDesktopUiHost({
         controllerRoot: controllerDir,
@@ -1327,11 +1594,12 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       // Select demo project
       client.write(encodeMessage(createEnvelope({
         kind: "command",
-        name: "project.select",
+        name: "worker.focus_view",
         requestId: "sel-1",
-        payload: { root: projectDir },
+        payload: { root: projectDir, agent_id: "main" },
       })));
-      await waitFor((e) => e.kind === "result" && e.request_id === "sel-1");
+      const selected = await waitFor((e) => e.kind === "result" && e.request_id === "sel-1");
+      expect(selected.payload.ok).toBe(true);
 
       // 1. First prompt dispatches immediately while idle
       client.write(encodeMessage(createEnvelope({
@@ -1382,6 +1650,39 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(rmRes.payload.ok).toBe(true);
       expect(rmRes.payload.removed?.text).toBe("Queued second");
 
+      // Both shortcuts address the live turn, without tearing down the stream
+      // or pulling an ordinary Enter message out of the local queue.
+      const send = async (name, requestId, payload) => {
+        client.write(encodeMessage(createEnvelope({ kind: "command", name, requestId, payload })));
+        return (await waitFor(e => e.kind === "result" && e.request_id === requestId)).payload;
+      };
+      const runtimeEvent = (type, sequence, text) => {
+        for (const sock of daemonSockets) sock.write(`${JSON.stringify({
+          type: "runtime_event", data: { type, sequence, text, agentId: "ufoo-agent", projectRoot: projectDir,
+            sessionId: "main-default", taskRunId: "run-1" },
+        })}\n`);
+      };
+      runtimeEvent("message.delta", 12, "Working");
+      const firstText = await waitFor(e => e.name === "stream.delta" && e.payload.text === "Working");
+      const beforeInsert = envelopes.length;
+      await send("input.submit", "force", { text: "Correction", force_send: true });
+      const picked = await send("input.submit", "pick", { text: "Insert from tray" });
+      await send("agent.select", "change-target", { agent_id: "ucode:other" });
+      await send("queue.send_now", "promote", { scope: "main", id: picked.queue_id });
+      await waitFor(() => insertions.length === 2);
+      expect(insertions.map(req => [req.request_meta.steer_task_run_id, req.text]))
+        .toEqual([["run-1", "Correction"], ["run-1", "Insert from tray"]]);
+      expect(cancellations).toEqual([]);
+      expect(envelopes.slice(beforeInsert).some(e => e.name === "stream.done")).toBe(false);
+      expect(receivedPrompts).toHaveLength(1);
+      runtimeEvent("input.applied", 13);
+      runtimeEvent("message.delta", 14, "Revised");
+      const revised = await waitFor(e => e.name === "stream.delta" && e.payload.text === "Revised");
+      expect(revised.payload.id).not.toBe(firstText.payload.id);
+      expect(envelopes.slice(beforeInsert).filter(e => e.name === "stream.done").map(e => e.payload))
+        .toEqual([{ id: firstText.payload.id, continuing: true }]);
+      expect(envelopes.slice(beforeInsert).some(e => e.name === "status.set" && e.payload.busy === false)).toBe(false);
+
       // 4. Completing turn 1 automatically drains "Queued third" into PROMPT and transcript
       for (const sock of daemonSockets) {
         sock.write(`${JSON.stringify({
@@ -1405,6 +1706,9 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
         4000
       );
       expect(drainedTranscript).toBeTruthy();
+      await send("task.cancel", "stop", {});
+      await waitFor(() => cancellations.length === 1);
+      expect(cancellations).toEqual(["run-2"]);
 
       client.destroy();
     } finally {
@@ -1420,13 +1724,15 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     const tmp = makeTempDir("ufoo-dswitch-");
     const projectA = path.join(tmp, "proj-a");
     const projectB = path.join(tmp, "proj-b");
-    fs.mkdirSync(path.join(projectA, ".ufoo", "agent"), { recursive: true });
-    fs.mkdirSync(path.join(projectB, ".ufoo", "agent"), { recursive: true });
-    fs.writeFileSync(path.join(projectA, ".ufoo", "agent", "all-agents.json"), JSON.stringify({
+    fs.mkdirSync(projectA, { recursive: true });
+    fs.mkdirSync(projectB, { recursive: true });
+    ensureProject(projectA);
+    ensureProject(projectB);
+    saveAgentsData(getUfooPaths(projectA).agentsFile, {
       schema_version: 1,
       agents: {},
-    }), "utf8");
-    fs.writeFileSync(path.join(projectB, ".ufoo", "agent", "all-agents.json"), JSON.stringify({
+    });
+    saveAgentsData(getUfooPaths(projectB).agentsFile, {
       schema_version: 1,
       agents: {
         "ucode:7988e2ff": {
@@ -1438,7 +1744,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
           activity_state: "working",
         },
       },
-    }), "utf8");
+    });
 
     const daemonSock = path.join(tmp, "daemon.sock");
     const pendingTimers = new Set();
@@ -1500,11 +1806,10 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     await new Promise((resolve) => fakeDaemon.listen(daemonSock, resolve));
 
     const controllerDir = path.join(tmp, "controller");
-    fs.mkdirSync(path.join(controllerDir, ".ufoo", "run"), { recursive: true });
-    fs.symlinkSync(daemonSock, path.join(controllerDir, ".ufoo", "run", "ufoo.sock"));
     const uiSock = path.join(tmp, "ui.sock");
     const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
     process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
+    linkControllerDaemonSock(controllerDir, daemonSock);
 
     let hostHandle = null;
     try {
@@ -1586,6 +1891,217 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     }
   }, 15000);
 
+  test("switching projects isolates main busy/thinking state per project without leaking pending state", async () => {
+    const tmp = makeTempDir("ufoo-busy-iso-");
+    const projectA = path.join(tmp, "proj-a");
+    const projectB = path.join(tmp, "proj-b");
+    fs.mkdirSync(projectA, { recursive: true });
+    fs.mkdirSync(projectB, { recursive: true });
+    const realA = fs.realpathSync(projectA);
+    const realB = fs.realpathSync(projectB);
+
+    ensureProject(realA, { explicitAdd: true, visibility: "active" });
+    ensureProject(realB, { explicitAdd: true, visibility: "active" });
+    saveAgentsData(getUfooPaths(realA).agentsFile, { schema_version: 1, agents: {} });
+    saveAgentsData(getUfooPaths(realB).agentsFile, { schema_version: 1, agents: {} });
+
+    // Seed project A's durable runtime snapshot with a running main task
+    const snapFileA = path.join(getUfooPaths(realA).agentDir, "main", "runtimes", "main-default", "snapshot.json");
+    fs.mkdirSync(path.dirname(snapFileA), { recursive: true });
+    const taskStartIso = new Date(Date.now() - 4000).toISOString();
+    fs.writeFileSync(snapFileA, JSON.stringify({
+      tasks: {
+        "run-a-1": {
+          taskRunId: "run-a-1",
+          status: "running",
+          startedAt: taskStartIso,
+        },
+      },
+    }), "utf8");
+
+    const daemonSock = path.join(tmp, "daemon.sock");
+    const fakeDaemon = net.createServer((socket) => {
+      let buf = "";
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        let idx;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let req;
+          try { req = JSON.parse(line); } catch { continue; }
+          const targetRoot = req.project_root || realA;
+          if (req.type === "status") {
+            socket.write(`${JSON.stringify({
+              type: "status",
+              data: { projectRoot: targetRoot, active: [], active_meta: [] },
+            })}\n`);
+          } else if (req.type === "prompt") {
+            // Simulate a durable runtime turn still in flight (no final RESPONSE yet)
+            socket.write(`${JSON.stringify({
+              type: "runtime_event",
+              data: {
+                projectRoot: targetRoot,
+                sessionId: "main-default",
+                agentId: "ufoo-agent",
+                taskRunId: "run-a-1",
+                type: "task.started",
+                sequence: 1,
+                startedAt: taskStartIso,
+              },
+            })}\n`);
+          } else if (req.type === "list_recoverable_agents") {
+            socket.write(`${JSON.stringify({
+              type: "response",
+              data: { recoverable: { recoverable: [], groups: [] } },
+            })}\n`);
+          }
+        }
+      });
+    });
+    await new Promise((resolve) => fakeDaemon.listen(daemonSock, resolve));
+
+    const controllerDir = path.join(tmp, "controller");
+    const uiSock = path.join(tmp, "ui.sock");
+    const prevControllerEnv = process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
+    process.env.UFOO_GLOBAL_CONTROLLER_ROOT = controllerDir;
+    linkControllerDaemonSock(controllerDir, daemonSock);
+
+    let hostHandle = null;
+    try {
+      hostHandle = await startDesktopUiHost({
+        controllerRoot: controllerDir,
+        initialProjectRoot: projectA,
+        socketPath: uiSock,
+        authToken: "busy-iso-token-1234",
+        enableHandoffServer: false,
+        enableRemoteBridge: false,
+        isRunning: () => true,
+        startDaemon: () => {},
+        stopDaemon: () => {},
+      });
+
+      const envelopes = [];
+      const client = net.createConnection(uiSock);
+      await new Promise((resolve) => client.once("connect", resolve));
+      let buffer = "";
+      client.on("data", (chunk) => {
+        buffer += chunk.toString("utf8");
+        let idx;
+        while ((idx = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 1);
+          const decoded = decodeMessage(line);
+          if (decoded.ok) envelopes.push(decoded.envelope);
+        }
+      });
+      const waitFor = async (pred, timeoutMs = 3000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const hit = envelopes.find(pred);
+          if (hit) return hit;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("Timed out waiting for envelope");
+      };
+
+      client.write(encodeMessage(createEnvelope({
+        kind: "hello",
+        payload: { auth_token: "busy-iso-token-1234", capabilities: [DESKTOP_HOST_CAPABILITY] },
+      })));
+      await waitFor((e) => e.name === "app.snapshot");
+
+      // Submit a prompt in project A so controller.session.pending + mainBusyByRoot are active
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "input.submit",
+        requestId: "submit-a",
+        payload: { text: "analyze project A", input_target: "main" },
+      })));
+      const submitRes = await waitFor((e) => e.kind === "result" && e.request_id === "submit-a");
+      expect(submitRes.payload.ok).toBe(true);
+
+      // Now switch to idle project B: B must NOT show busy/Thinking, while A stays mainBusy in the sidebar tree
+      const beforeSwitchB = envelopes.length;
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "project.switch",
+        requestId: "switch-to-b",
+        payload: { root: realB },
+      })));
+      const swB = await waitFor((e) => e.kind === "result" && e.request_id === "switch-to-b");
+      expect(swB.payload.ok).toBe(true);
+
+      const snapB = envelopes.slice(beforeSwitchB).filter((e) => e.name === "app.snapshot").at(-1);
+      expect(snapB?.payload?.active_root).toBe(realB);
+      expect(snapB?.payload?.busy).toBe(false);
+      expect(snapB?.payload?.status).toBe("ready");
+      const nodeAInB = (snapB?.payload?.projects || []).find((p) => p.root === realA);
+      const nodeBInB = (snapB?.payload?.projects || []).find((p) => p.root === realB);
+      expect(nodeAInB?.mainBusy).toBe(true);
+      expect(nodeBInB?.mainBusy).toBe(false);
+
+      // Switch back to project A while still running: A must still be busy with its real started_at
+      const beforeSwitchA1 = envelopes.length;
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "project.switch",
+        requestId: "switch-back-a1",
+        payload: { root: realA },
+      })));
+      await waitFor((e) => e.kind === "result" && e.request_id === "switch-back-a1");
+      const snapA1 = envelopes.slice(beforeSwitchA1).filter((e) => e.name === "app.snapshot").at(-1);
+      expect(snapA1?.payload?.active_root).toBe(realA);
+      expect(snapA1?.payload?.busy).toBe(true);
+      expect(snapA1?.payload?.status).toBe("Thinking…");
+      expect(snapA1?.payload?.started_at).toBeGreaterThan(0);
+
+      // Switch back to B, let A finish in the background on disk, then return to A
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "project.switch",
+        requestId: "switch-to-b2",
+        payload: { root: realB },
+      })));
+      await waitFor((e) => e.kind === "result" && e.request_id === "switch-to-b2");
+
+      fs.writeFileSync(snapFileA, JSON.stringify({
+        tasks: {
+          "run-a-1": {
+            taskRunId: "run-a-1",
+            status: "completed",
+            startedAt: taskStartIso,
+            endedAt: new Date().toISOString(),
+          },
+        },
+      }), "utf8");
+      // Move past local submit grace window before verifying stale memory cleanup on switch back
+      await new Promise((resolve) => setTimeout(resolve, 3100));
+
+      const beforeSwitchA2 = envelopes.length;
+      client.write(encodeMessage(createEnvelope({
+        kind: "command",
+        name: "project.switch",
+        requestId: "switch-back-a2",
+        payload: { root: realA },
+      })));
+      await waitFor((e) => e.kind === "result" && e.request_id === "switch-back-a2");
+      const snapA2 = envelopes.slice(beforeSwitchA2).filter((e) => e.name === "app.snapshot").at(-1);
+      expect(snapA2?.payload?.active_root).toBe(realA);
+      expect(snapA2?.payload?.busy).toBe(false);
+      expect(snapA2?.payload?.status).toBe("ready");
+
+      client.destroy();
+    } finally {
+      if (prevControllerEnv === undefined) delete process.env.UFOO_GLOBAL_CONTROLLER_ROOT;
+      else process.env.UFOO_GLOBAL_CONTROLLER_ROOT = prevControllerEnv;
+      if (hostHandle) await hostHandle.close();
+      await new Promise((resolve) => fakeDaemon.close(resolve));
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 20000);
+
   test("resumed internal worker replays prior subscriber lineage history via previous_subscriber_ids and ucode runtime log", async () => {
     const tmp = makeTempDir("ufoo-lineage-");
     const { getUfooPaths } = require("../../../src/coordination/state/paths");
@@ -1600,7 +2116,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       fs.mkdirSync(runtimeDir, { recursive: true });
 
       // Resumed worker metadata with new subscriber_id but same provider_session_id
-      fs.writeFileSync(paths.agentsFile, JSON.stringify({
+      saveAgentsData(paths.agentsFile, {
         agents: {
           "ucode:new11111": {
             status: "active",
@@ -1613,7 +2129,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
             previous_subscriber_ids: ["ucode:mid22222"],
           },
         },
-      }), "utf8");
+      });
 
       // Earlier subscriber ID recorded in durable ucode runtime events.jsonl
       fs.writeFileSync(

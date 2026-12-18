@@ -1,6 +1,7 @@
 "use strict";
 
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 const { createAgentSurfaceReader, createJsonlEventReader } = require("../coordination/history/agentSurface");
 const { normalizeToolLogDetail, buildUcodeToolRowText } = require("./format");
 
@@ -11,7 +12,7 @@ function taskReader(root, task) {
       .filter(event => (event.taskId || event.task_id) === task.id);
   }
   if (!/^child-[a-f0-9-]+$/i.test(task.childSession || "")) return () => [];
-  const dir = path.join(root, ".ufoo/agent/main-task/runtimes", task.childSession);
+  const dir = path.join(getWorkspacePaths(root).agentDir, "main-task", "runtimes", task.childSession);
   const reader = createJsonlEventReader(dir, () => ["events.jsonl"]);
   return () => reader.read(event => event.taskRunId === task.id);
 }

@@ -1,5 +1,6 @@
 const fs = require("fs");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 const { DeliveryQueue } = require("../../coordination/bus/deliveryQueue");
 const Injector = require("../../coordination/bus/inject");
 const { buildPromptInjectionText } = require("../../coordination/bus/promptEnvelope");
@@ -45,8 +46,8 @@ function positiveMs(value, fallback) {
 
 function readAgentsFile(agentsFile) {
   try {
-    if (!agentsFile || !fs.existsSync(agentsFile)) return { agents: {} };
-    const parsed = JSON.parse(fs.readFileSync(agentsFile, "utf8"));
+    if (!agentsFile) return { agents: {} };
+    const parsed = loadAgentsData(agentsFile);
     if (!parsed || typeof parsed !== "object") return { agents: {} };
     if (!parsed.agents || typeof parsed.agents !== "object") parsed.agents = {};
     return parsed;

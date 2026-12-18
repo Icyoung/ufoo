@@ -1,10 +1,11 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../storage/paths");
 const { runToolCall } = require("./dispatch");
 
 function getRuntimePaths(projectRoot = process.cwd()) {
   const root = path.resolve(projectRoot || process.cwd());
-  const runtimeDir = path.join(root, ".ufoo", "agent", "ucode");
+  const runtimeDir = path.join(getWorkspacePaths(root).agentDir, "ucode");
   return {
     projectRoot: root,
     runtimeDir,

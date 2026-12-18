@@ -12,6 +12,8 @@ const {
   resolveTemplateReference,
   normalizeTemplateAlias,
 } = require("../../../src/orchestration/groups/templates");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
+const { getUfooHome } = require("../../../src/storage/home");
 
 const TEST_ROOT = path.join(os.tmpdir(), "ufoo-group-templates-test");
 
@@ -130,8 +132,8 @@ describe("group templates registry", () => {
   test("getTemplateDirs returns defaults from projectRoot", () => {
     const dirs = getTemplateDirs(projectRoot);
     expect(dirs.builtinDir).toBeTruthy();
-    expect(dirs.globalDir).toBeTruthy();
-    expect(dirs.projectDir).toContain(projectRoot);
+    expect(dirs.globalDir).toBe(defaultGlobalTemplatesDir());
+    expect(dirs.projectDir).toBe(getUfooPaths(projectRoot).templatesDir);
   });
 
   test("getTemplateDirs uses custom options", () => {
@@ -149,12 +151,16 @@ describe("group templates registry", () => {
     expect(defaultBuiltinTemplatesDir()).toContain("templates");
   });
 
-  test("defaultGlobalTemplatesDir returns homedir-based path", () => {
-    expect(defaultGlobalTemplatesDir()).toContain(".ufoo");
+  test("defaultGlobalTemplatesDir returns UFOO_HOME-based path", () => {
+    expect(defaultGlobalTemplatesDir()).toBe(path.join(getUfooHome(), "templates", "groups"));
   });
 
-  test("defaultProjectTemplatesDir uses projectRoot", () => {
-    expect(defaultProjectTemplatesDir("/my/project")).toContain("/my/project");
+  test("defaultProjectTemplatesDir uses workspace templates dir and honors repo-local declarative override", () => {
+    expect(defaultProjectTemplatesDir("/my/project")).toBe(getUfooPaths("/my/project").templatesDir);
+    fs.mkdirSync(projectDir, { recursive: true });
+    expect(defaultProjectTemplatesDir(projectRoot)).toBe(
+      path.join(getUfooPaths(projectRoot).declarativeDir, "templates", "groups")
+    );
   });
 
   test("loadTemplateRegistry returns empty for missing dirs", () => {

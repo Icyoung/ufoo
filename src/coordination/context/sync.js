@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { getWorkspacePaths } = require("../../storage/paths");
 
 /**
  * Sync log manager
@@ -8,7 +9,7 @@ const path = require("path");
 class SyncManager {
   constructor(projectRoot) {
     this.projectRoot = projectRoot;
-    this.contextDir = path.join(projectRoot, ".ufoo", "context");
+    this.contextDir = getWorkspacePaths(projectRoot).contextDir;
     this.syncFile = path.join(this.contextDir, "sync.jsonl");
   }
 

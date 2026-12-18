@@ -1,5 +1,7 @@
 const fs = require("fs");
 const path = require("path");
+const { getUfooHome } = require("../../storage/home");
+const { getWorkspacePaths } = require("../../storage/paths");
 const { randomUUID } = require("crypto");
 const { loadGlobalUcodeConfig } = require("../../config");
 
@@ -38,10 +40,9 @@ function resolveRuntimeValues({
   const model = String(env.UFOO_UCODE_MODEL || config.ucodeModel || "").trim();
   const apiKey = String(env.UFOO_UCODE_API_KEY || config.ucodeApiKey || "").trim();
   const baseUrl = String(env.UFOO_UCODE_BASE_URL || config.ucodeBaseUrl || "").trim();
-  const os = require("os");
-  const globalDefault = path.join(os.homedir(), ".ufoo", "agent", "ucode", "config");
-  const projectDefault = path.join(root, ".ufoo", "agent", "ucode", "config");
-  const legacyDefault = path.join(root, ".ufoo", "agent", "ucode", "pi-agent");
+  const globalDefault = path.join(getUfooHome(env), "agent", "ucode", "config");
+  const projectDefault = path.join(getWorkspacePaths(root).agentDir, "ucode", "config");
+  const legacyDefault = path.join(getWorkspacePaths(root).agentDir, "ucode", "pi-agent");
   const agentDir = path.resolve(
     String(
       env.UFOO_UCODE_CONFIG_DIR

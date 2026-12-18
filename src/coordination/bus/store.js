@@ -154,22 +154,12 @@ class BusStore {
     ensureDir(this.paths.busDaemonDir);
     ensureDir(this.paths.busDaemonCountsDir);
 
-    if (!fs.existsSync(this.agentsFile)) {
-      const busData = {
-        created_at: getTimestamp(),
-        agents: {},
-      };
-      saveAgentsData(this.agentsFile, busData, { source: "bus.store.init", trace: true });
-    }
+    loadAgentsData(this.agentsFile);
   }
 
   getCurrentSubscriber(busData) {
     if (process.env.UFOO_SUBSCRIBER_ID) {
       return process.env.UFOO_SUBSCRIBER_ID;
-    }
-
-    if (!fs.existsSync(this.agentsFile)) {
-      return null;
     }
 
     const sessionFile = path.join(this.paths.agentDir, "session.txt");

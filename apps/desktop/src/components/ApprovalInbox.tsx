@@ -14,6 +14,7 @@ import {
 import { useWorkspace } from "../store/workspaceStore";
 import type { PendingInteraction, ProjectTreeNode } from "../types";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { badgeClass, type BadgeTone } from "./Badge";
 
 type RiskTier = "high" | "medium" | "standard";
 
@@ -31,6 +32,8 @@ function inferToolAndRisk(interaction: PendingInteraction): {
       toolLabel = "Shell";
     } else if (/\b(?:write|edit|patch|create|modify|delete)\b/i.test(prompt)) {
       toolLabel = "File Edit";
+    } else if (interaction.kind === "mission_blocker") {
+      toolLabel = "Mission Gate";
     } else if (interaction.kind === "approval") {
       toolLabel = "Tool Approval";
     } else if (interaction.kind === "choice") {
@@ -78,7 +81,7 @@ function ApprovalCard({
 }: {
   interaction: PendingInteraction;
   projectLabel: string;
-  onRespond: (id: string, answer: string, cancelled?: boolean) => Promise<void>;
+  onRespond: (id: string, answer: string, cancelled?: boolean, missionAction?: string) => Promise<void>;
   onOpenFile?: (path: string) => void;
 }) {
   const [replyText, setReplyText] = useState("");
@@ -86,32 +89,30 @@ function ApprovalCard({
   const [submitting, setSubmitting] = useState(false);
 
   const { toolLabel, risk } = useMemo(() => inferToolAndRisk(interaction), [interaction]);
-  const options = Array.isArray(interaction.options) ? interaction.options : [];
+  const isMission = interaction.kind === "mission_blocker";
+  const options = (interaction.options || []).filter(option => !isMission || option.key !== "pause");
+  const [error, setError] = useState("");
   const allowFreeChat = interaction.allowFreeChat !== false;
   const kind = String(interaction.kind || "approval").toLowerCase();
-  const denyLabel = kind === "approval" ? "Deny" : t("Dismiss");
+  const denyLabel = kind === "approval" ? "Deny" : kind === "mission_blocker" ? t("Pause") : t("Dismiss");
 
-  const riskBadge =
+  const riskBadge: { label: string; tone: BadgeTone } =
     risk === "high"
-      ? {
-          label: "High Risk",
-          cls: "border-rose-500/35 bg-rose-500/15 text-ui-rose-300",
-        }
+      ? { label: "High Risk", tone: "danger" }
       : risk === "medium"
-      ? {
-          label: "Medium",
-          cls: "border-amber-500/35 bg-amber-500/15 text-ui-amber-300",
-        }
-      : {
-          label: "Standard",
-          cls: "border-white/[0.1] bg-white/[0.05] text-zinc-300",
-        };
+      ? { label: "Medium", tone: "warning" }
+      : { label: "Standard", tone: "neutral" };
 
-  const handleAction = async (answer: string, cancelled = false) => {
+  const handleAction = async (answer: string, cancelled = false, missionAction?: string) => {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await onRespond(interaction.id, answer, cancelled);
+      setError("");
+      await onRespond(interaction.id, answer, cancelled, missionAction);
+      setReplyText("");
+      setShowCustomReply(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
@@ -122,23 +123,21 @@ function ApprovalCard({
       {/* Header Metadata Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${riskBadge.cls}`}
-          >
+          <span className={badgeClass({ tone: riskBadge.tone, size: "md" })}>
             {risk === "high" ? (
               <ShieldWarning size={11} weight="fill" />
             ) : (
               <Wrench size={11} />
             )}
-            <span>{riskBadge.label}</span>
+            <span>{t(riskBadge.label)}</span>
           </span>
-          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-zinc-900 px-2 py-0.5 font-mono text-[10.5px] text-zinc-200">
+          <span className={badgeClass({ tone: "neutral", size: "md", mono: true })}>
             <TerminalWindow size={11} className="text-zinc-400" />
-            <span>{toolLabel}</span>
+            <span>{isMission ? t("Mission Gate") : toolLabel}</span>
           </span>
           {projectLabel && (
-            <span className="truncate rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] text-zinc-400 max-w-[140px]">
-              {projectLabel}
+            <span className={badgeClass({ tone: "muted", size: "md", className: "max-w-[140px]" })}>
+              <span className="truncate">{projectLabel}</span>
             </span>
           )}
         </div>
@@ -152,10 +151,24 @@ function ApprovalCard({
 
       {/* Prompt Body */}
       <div className="px-4 py-3.5 space-y-3.5">
+        {isMission && (
+          <div className="break-all font-mono text-[11px] text-zinc-400 selectable-text">
+            {interaction.projectRoot} · {interaction.missionId} / {interaction.stepId}
+          </div>
+        )}
         <div className="rounded-xl border border-white/[0.06] bg-black/30 px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-200 selectable-text">
           <MarkdownBlock text={interaction.prompt} onOpenFile={onOpenFile} />
         </div>
+        {isMission && interaction.blocker?.last_note && (
+          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-300 selectable-text">
+            <span className="text-zinc-400">{t("Last note")} · </span>{interaction.blocker.last_note}
+          </p>
+        )}
 
+        {error && <div role="alert" className="text-xs text-ui-rose-300">{error}</div>}
+        {interaction.blocker?.draining && (
+          <div role="status" className="text-xs text-ui-amber-300">{t("Waiting for the current check to stop")}</div>
+        )}
         {/* Thumb-Friendly Action Row */}
         <div className="space-y-2">
           {options.length > 0 ? (
@@ -164,8 +177,8 @@ function ApprovalCard({
                 <button
                   key={opt.key}
                   type="button"
-                  disabled={submitting}
-                  onClick={() => void handleAction(opt.key, false)}
+                  disabled={submitting || interaction.blocker?.draining}
+                  onClick={() => void (isMission ? handleAction("", false, opt.key) : handleAction(opt.key))}
                   className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-[13px] font-semibold active:scale-[0.98] disabled:opacity-45 transition-all cursor-pointer ${
                     idx === 0
                       ? "bg-emerald-500 text-zinc-950 hover:bg-emerald-400 shadow-[0_6px_20px_rgba(16,185,129,0.28)]"
@@ -173,7 +186,7 @@ function ApprovalCard({
                   }`}
                 >
                   {idx === 0 && <Check size={15} weight="bold" />}
-                  <span className="truncate">{opt.label}</span>
+                  <span className="truncate">{t(opt.label)}</span>
                 </button>
               ))}
             </div>
@@ -193,7 +206,7 @@ function ApprovalCard({
             <button
               type="button"
               disabled={submitting}
-              onClick={() => void handleAction("", true)}
+              onClick={() => void (isMission ? handleAction("", false, "pause") : handleAction("", true))}
               className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-[13px] font-medium text-ui-rose-200 hover:bg-rose-500/20 active:scale-[0.98] disabled:opacity-45 transition-all cursor-pointer"
             >
               <X size={14} weight="bold" />
@@ -207,7 +220,7 @@ function ApprovalCard({
                 onClick={() => setShowCustomReply(true)}
                 className="flex min-h-[42px] items-center justify-center rounded-xl border border-white/[0.09] bg-white/[0.04] px-3.5 py-2 text-[12.5px] font-medium text-zinc-300 hover:bg-white/[0.09] hover:text-white transition-colors cursor-pointer"
               >
-                {t("Reply…")}
+                {isMission ? t("Add note") : t("Reply…")}
               </button>
             )}
           </div>
@@ -221,14 +234,13 @@ function ApprovalCard({
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && replyText.trim()) {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && replyText.trim()) {
                     e.preventDefault();
                     const text = replyText.trim();
-                    setReplyText("");
-                    void handleAction(text, false);
+                    void handleAction(text, false, isMission ? "note" : undefined);
                   }
                 }}
-                placeholder={t("Type custom instruction or reply…")}
+                placeholder={isMission ? t("Add a note without approving") : t("Type custom instruction or reply…")}
                 className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-zinc-950 px-3 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-blue-500/50 focus:outline-none"
               />
               <button
@@ -237,13 +249,12 @@ function ApprovalCard({
                 onClick={() => {
                   if (!replyText.trim()) return;
                   const text = replyText.trim();
-                  setReplyText("");
-                  void handleAction(text, false);
+                  void handleAction(text, false, isMission ? "note" : undefined);
                 }}
                 className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-blue-600 px-3.5 text-[12.5px] font-medium text-[#fff] hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
               >
                 <PaperPlaneRight size={14} weight="bold" />
-                <span>{t("Send")}</span>
+                <span>{isMission ? t("Save note") : t("Send")}</span>
               </button>
             </div>
           )}
@@ -275,9 +286,9 @@ export function ApprovalInbox({
   const waitingOtherProjects: ProjectTreeNode[] = useMemo(
     () =>
       state.projects.filter(
-        (p) => p.waitingUser && p.root !== state.activeRoot
+        (p) => p.waitingUser && p.root !== state.activeRoot && !items.some(item => item.projectRoot === p.root)
       ),
-    [state.projects, state.activeRoot]
+    [state.projects, state.activeRoot, items]
   );
 
   const resolveProjectLabel = (root?: string): string => {
@@ -288,13 +299,10 @@ export function ApprovalInbox({
     return target.split("/").filter(Boolean).pop() || target;
   };
 
-  const handleRespond = async (id: string, answer: string, cancelled = false) => {
-    try {
-      await respondInteraction(id, answer, cancelled, false);
-      notifyToast(cancelled ? "Request declined" : "Response sent");
-    } catch (err) {
-      notifyToast(err instanceof Error ? err.message : String(err));
-    }
+  const handleRespond = async (id: string, answer: string, cancelled = false, missionAction?: string) => {
+    await respondInteraction(id, answer, cancelled, false, missionAction);
+    notifyToast(t(missionAction === "note" ? "Note saved. Decision still pending." :
+      missionAction === "pause" ? "Mission paused" : cancelled ? "Request declined" : "Response sent"));
   };
 
   const handleDismissAll = async () => {
@@ -318,19 +326,19 @@ export function ApprovalInbox({
       {/* Inbox Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
         <div className="flex items-center gap-2 min-w-0">
-          <BellSimple size={16} weight="duotone" className="text-ui-amber-400 shrink-0" />
+          <BellSimple size={16} className="text-zinc-300 shrink-0" />
           <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
             {t("Approval Inbox")}
           </h2>
           {totalAttention > 0 && (
-            <span className="rounded-full bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-ui-amber-300">
+            <span className={badgeClass({ tone: "warning", size: "md", shape: "pill", mono: true })}>
               {totalAttention}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {items.length > 1 && (
+          {items.length > 1 && !items.some(item => item.kind === "mission_blocker") && (
             <button
               type="button"
               onClick={() => void handleDismissAll()}
@@ -387,7 +395,7 @@ export function ApprovalInbox({
                     interaction={interaction}
                     projectLabel={resolveProjectLabel(interaction.projectRoot)}
                     onRespond={handleRespond}
-                    onOpenFile={(filePath) => {
+                    onOpenFile={interaction.projectRoot && interaction.projectRoot !== state.activeRoot ? undefined : (filePath) => {
                       void openDocInInspector(filePath);
                       dispatch({ type: "SET_MOBILE_TAB", tab: "changes" });
                       onCloseModal?.();

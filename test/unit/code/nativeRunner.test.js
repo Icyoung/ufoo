@@ -35,6 +35,7 @@ jest.mock("../../../src/config", () => {
 const { runToolCall } = require("../../../src/code/dispatch");
 const { defaultAgentModelForProvider } = require("../../../src/config");
 const { readAgentPerformance } = require("../../../src/coordination/history/agentTrace");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 const {
   runNativeAgentTask,
   resolveRuntimeConfig,
@@ -109,7 +110,7 @@ describe("ucode native runner", () => {
   });
   test("observation write failures are explicit and do not abort coding or hide its live events", async () => {
     process.env.OPENAI_API_KEY = "test-only-key";
-    const blocked = path.join(workspaceRoot, ".ufoo/agent/ucode/runtimes");
+    const blocked = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "runtimes");
     fs.mkdirSync(path.dirname(blocked), { recursive: true }); fs.writeFileSync(blocked, "blocked");
     global.fetch.mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "完成" } }] }]));
     const observed = [];
@@ -132,7 +133,7 @@ describe("ucode native runner", () => {
     const result = await runNativeAgentTask({ workspaceRoot, sessionId: "observed", provider: "openai", model: "test", prompt: "检查",
       runtimeContext: { taskId: "delegated-native", taskRunId: "native-run", traceId: "root", parentTaskRunId: "parent" }, onRuntimeEvent: event => observed.push(event) });
     expect(result.ok).toBe(true);
-    const file = path.join(workspaceRoot, ".ufoo/agent/ucode/runtimes/observed/events.jsonl");
+    const file = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "runtimes", "observed", "events.jsonl");
     const events = fs.readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
     expect(events).toEqual(observed.filter((event) => !event.ephemeral));
     expect(observed.some((event) => event.type === "thinking.delta" && event.ephemeral === true)).toBe(true);
@@ -827,7 +828,7 @@ describe("ucode native runner", () => {
     expect(result.messages.some(message => message.role === "assistant")).toBe(false);
     expect(runToolCall).not.toHaveBeenCalled();
     expect(thinking).toEqual(["Still thinking"]);
-    const eventsPath = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "runtimes", result.sessionId, "events.jsonl");
+    const eventsPath = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "runtimes", result.sessionId, "events.jsonl");
     const events = fs.readFileSync(eventsPath, "utf8").trim().split("\n").map(JSON.parse);
     expect(events).toContainEqual(expect.objectContaining({ type: "model.completed", finishReason: "length" }));
     expect(events).toContainEqual(expect.objectContaining({ type: "task.failed" }));
@@ -2190,7 +2191,7 @@ describe("ucode native runner", () => {
     expect(metrics.summary.cache).toMatchObject({ samples: 1, usageSamples: 2, cachedTokens: 30, promptTokens: 80, hitRate: 0.375 });
     expect(metrics.coverage.runsWithCompleteCache).toBe(0);
 
-    const usageFile = path.join(workspaceRoot, ".ufoo", "agent", "ucode", "usage.jsonl");
+    const usageFile = path.join(getUfooPaths(workspaceRoot).agentDir, "ucode", "usage.jsonl");
     const rows = fs.readFileSync(usageFile, "utf8")
       .split(/\r?\n/)
       .filter((line) => line.trim())

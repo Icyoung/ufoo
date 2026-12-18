@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
+const { loadAgentsData } = require("../../coordination/state/agentsStore");
 
 function stripAnsi(text = "") {
   return String(text || "").replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
@@ -192,7 +193,7 @@ function loadInternalAgentTranscript(projectRoot, agentId, options = {}) {
   const maxEntries = Number.isFinite(options.maxEntries) ? Math.max(1, options.maxEntries) : 1000;
   let agents = {};
   try {
-    const bus = JSON.parse(fs.readFileSync(paths.agentsFile, "utf8"));
+    const bus = loadAgentsData(paths.agentsFile);
     agents = bus.agents || {};
   } catch {
     agents = {};

@@ -156,3 +156,16 @@ describe("plan mode product surface", () => {
     expect(state.executionState.planGraph.nodes).toEqual([]);
   });
 });
+
+describe("direct Mission work", () => {
+  const { isDirectMissionStep } = require("../../../src/code/context/planMode");
+  const worker = { requestKind: "worker-task", managedStep: true };
+  it("preserves independent work, active plans, and child controls on reused workers", () => {
+    expect(isDirectMissionStep({ requestKind: "worker-task" })).toBe(false);
+    expect(isDirectMissionStep({ requestKind: "user", managedStep: true })).toBe(false);
+    expect(isDirectMissionStep(worker, { planMode: true })).toBe(false);
+    expect(isDirectMissionStep(worker, { planGraph: { graphId: "g" } })).toBe(false);
+    expect(isDirectMissionStep(worker, { taskRuns: { byId: { t: { status: "queued" } } } })).toBe(false);
+    expect(isDirectMissionStep(worker, { taskRuns: { byId: { t: { status: "succeeded" } } } })).toBe(true);
+  });
+});

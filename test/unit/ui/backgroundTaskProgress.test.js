@@ -38,7 +38,7 @@ describe("background task progress", () => {
 
   test("older independent tasks recover their latest result from the child journal", () => {
     const childSession = "child-123a";
-    const dir = path.join(root, ".ufoo/agent/main-task/runtimes", childSession);
+    const dir = path.join(getUfooPaths(root).agentDir, "main-task", "runtimes", childSession);
     fs.mkdirSync(dir, { recursive: true });
     const task = { id: "task_123", status: "queued", childSession };
     const file = path.join(dir, "events.jsonl");

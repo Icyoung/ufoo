@@ -106,7 +106,16 @@ function extractFileChangesFromToolOutput(output, toolName = "") {
 }
 
 function eventTime(event) {
-  return Number.isFinite(event?.observed_at) ? event.observed_at : Date.now();
+  if (Number.isFinite(event?.observed_at)) return event.observed_at;
+  if (typeof event?.endedAt === "string") {
+    const parsed = Date.parse(event.endedAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (typeof event?.timestamp === "string") {
+    const parsed = Date.parse(event.timestamp);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Date.now();
 }
 
 function parseStructuredInteraction(event = {}, fallbackId = "interaction") {
@@ -212,6 +221,7 @@ function createAgentSurface(options = {}) {
   let entries = [];
   let sequence = 0;
   let turn = "turn-0";
+  let taskRunId = "";
   let segment = 0;
   let status = "ready";
   let busy = false;
@@ -223,6 +233,11 @@ function createAgentSurface(options = {}) {
   let pendingInteraction = null;
   let revision = 0;
   let startedAt = 0;
+  let turnStartedAt = 0;
+  let lastTurnDurationMs = null;
+  let lastTurnOutcome = "";
+  let lastTurnEndedAt = "";
+  let lastTurnId = "";
   let waiting = false;
   let submitted = [];
   let activityOwnsStatus = false;
@@ -289,11 +304,39 @@ function createAgentSurface(options = {}) {
     return row;
   }
 
+  function recordTurnEnd({ outcome = "completed", durationMs = null, endedAt = "", updateEntry = rawMarkdown } = {}) {
+    if (Number.isFinite(durationMs) && durationMs >= 0) {
+      lastTurnDurationMs = Math.round(durationMs);
+    }
+    lastTurnOutcome = String(outcome || "completed");
+    if (endedAt) lastTurnEndedAt = String(endedAt);
+    lastTurnId = turn;
+    if (updateEntry && (Number.isFinite(durationMs) || endedAt)) {
+      const metaRow = entry(`${turn}-meta`, "turn_meta", "");
+      metaRow.turn_id = turn;
+      if (Number.isFinite(durationMs) && durationMs >= 0) metaRow.duration_ms = Math.round(durationMs);
+      if (endedAt) metaRow.ended_at = String(endedAt);
+      metaRow.turn_outcome = lastTurnOutcome;
+    }
+  }
+
   function apply(name, payload = {}) {
     if (name === "transcript.reset") {
       entries = (payload.entries || []).map((row) => ({ detail: "", speaker: "", expanded: false, ...row }));
       tools.clear();
       changedFiles.clear();
+      const latestMeta = [...entries].reverse().find((row) => row.kind === "turn_meta");
+      if (latestMeta) {
+        lastTurnDurationMs = Number.isFinite(latestMeta.duration_ms) ? Math.max(0, Math.round(latestMeta.duration_ms)) : null;
+        lastTurnOutcome = String(latestMeta.turn_outcome || "");
+        lastTurnEndedAt = String(latestMeta.ended_at || latestMeta.ts || "");
+        lastTurnId = String(latestMeta.turn_id || "");
+      } else {
+        lastTurnDurationMs = null;
+        lastTurnOutcome = "";
+        lastTurnEndedAt = "";
+        lastTurnId = "";
+      }
     } else if (name === "transcript.append") {
       const row = payload.entry || payload;
       Object.assign(entry(row.id || `entry-${++sequence}`, row.kind || "system"), row);
@@ -302,7 +345,7 @@ function createAgentSurface(options = {}) {
       if (row && typeof payload.text === "string") row.text = payload.text;
     } else if (name === "stream.start") {
       busy = true;
-      startedAt = Date.now();
+      startedAt = Number.isFinite(payload.started_at) && payload.started_at > 0 ? payload.started_at : Date.now();
     } else if (name === "stream.delta") {
       const id = payload.id || "stream";
       let row = entries.find((item) => item.id === id);
@@ -342,13 +385,31 @@ function createAgentSurface(options = {}) {
         }
       }
       busy = false;
-      status = payload.reason === "error" ? "error" : "ready";
+      status = payload.reason === "error" ? "error" : (payload.outcome === "cancelled" ? "cancelled" : "ready");
+      if (payload.record_turn !== false && !payload.continuing) {
+        const outcome = String(payload.outcome || (
+          payload.reason === "error" ? "failed"
+            : payload.reason === "cancelled" ? "cancelled"
+              : payload.reason === "paused" ? "paused"
+                : payload.reason === "interrupted" ? "interrupted"
+                  : "completed"
+        ));
+        const durationMs = Number.isFinite(payload.duration_ms)
+          ? Math.max(0, Math.round(payload.duration_ms))
+          : (startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null);
+        const endedAt = typeof payload.ended_at === "string" && payload.ended_at
+          ? payload.ended_at
+          : new Date().toISOString();
+        recordTurnEnd({ outcome, durationMs, endedAt, updateEntry: false });
+      }
+      startedAt = 0;
     } else if (["tool.start", "tool.result", "tool.group"].includes(name)) {
       const row = entry(payload.id || `tool-${++sequence}`, "tool");
       row.text = String(payload.summary || payload.text || "tool");
       row.detail = String(payload.detail || payload.expanded_text || "");
       if (payload.turn_id) row.turn_id = payload.turn_id;
       if (payload.tool_name) row.tool_name = payload.tool_name;
+      if (payload.generated_image) row.generated_image = payload.generated_image;
       if (payload.tool_status) {
         row.tool_status = payload.tool_status;
       }
@@ -450,14 +511,21 @@ function createAgentSurface(options = {}) {
       usage = "";
       contextUsage = "";
       runningTask = false;
+      taskRunId = "";
       waiting = false;
       busy = false;
       startedAt = 0;
+      turnStartedAt = 0;
+      lastTurnDurationMs = null;
+      lastTurnOutcome = "";
+      lastTurnEndedAt = "";
+      lastTurnId = "";
       activityOwnsStatus = false;
       status = "ready";
       return apply("transcript.reset", { entries: [] });
     }
     if (type === "task_submitted") {
+      if (event.echo) apply("transcript.append", { kind: "user", text: event.echo, sender_kind: "user" });
       submitted.push({ message: String(event.message || ""), at: Date.now() });
       waiting = false;
       pendingInteraction = null;
@@ -475,15 +543,31 @@ function createAgentSurface(options = {}) {
       apply("transcript.append", { kind: "error", text: event.error });
       return runningTask ? true : apply("status.set", { text: "error", busy: false });
     }
-    if (type === "task_started") {
+    if (type === "task_started" || type === "input_applied") {
       const queued = submitted.findIndex((item) => item.message === String(event.message || ""));
       if (queued >= 0) submitted.splice(queued, 1);
+      if (type === "input_applied") {
+        // Keep the task, timer and in-flight tool rows. Replayed surfaces
+        // have no optimistic submission and still need the user message.
+        segment += 1;
+        if (queued < 0 && event.message) return apply("transcript.append", {
+          id: `${turn}-input-${event.queueSequence || segment}`, kind: "user", text: event.message, sender_kind: "user",
+        });
+        bound();
+        return true;
+      }
       activityOwnsStatus = false;
       runningTask = true;
       waiting = false;
       pendingInteraction = null;
+      const startMs = eventTime(event);
       startedAt = 0;
+      turnStartedAt = startMs;
+      lastTurnDurationMs = null;
+      lastTurnOutcome = "";
+      lastTurnEndedAt = "";
       turn = String(event.task_id || `turn-${++sequence}`);
+      taskRunId = String(event.taskRunId || "");
       segment = 0;
       activePlanEntryId = "";
       tools.clear();
@@ -500,7 +584,7 @@ function createAgentSurface(options = {}) {
         });
       }
       status = "Waiting for model…";
-      return apply("stream.start", {});
+      return apply("stream.start", { started_at: startMs });
     }
     if (type === "turn_started" || type === "thread_started") {
       waiting = false;
@@ -602,6 +686,8 @@ function createAgentSurface(options = {}) {
       tools.set(id, tool);
       recordChangedFiles(outChanges);
       const isError = Boolean(event.is_error || (Number.isFinite(event.exitCode) && event.exitCode !== 0));
+      const image = !isError && tool.name === "generate_image" && fmt.generatedImagePreview(event.output);
+      if (image) recordChangedFiles([{ path: image.path, kind: "added" }]);
       if (!rawMarkdown && isError && !tool.summary.startsWith("• Failed: ")) tool.summary = tool.summary.replace(/^• /, "• Failed: ");
       const exit = Number.isFinite(event.exitCode) && event.exitCode !== 0 ? `\n[exit ${event.exitCode}]` : "";
       const detailHeader = tool.headerContext || tool.summary.replace(/^• /, "");
@@ -616,6 +702,7 @@ function createAgentSurface(options = {}) {
         turn_id: turn,
         tool_name: tool.name,
         tool_status: inProgress ? "running" : (isError ? "error" : "done"),
+        ...(image ? { generated_image: image } : {}),
         is_error: isError,
         ...(tool.files.size > 0 ? { changed_files: [...tool.files.values()] } : {}),
         ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
@@ -624,18 +711,56 @@ function createAgentSurface(options = {}) {
     if (["task_completed", "task_failed", "task_cancelled", "task_paused"].includes(type)) {
       if (event.error) apply("transcript.append", { kind: "error", text: event.error });
       if (event.usage) accept({ type: "usage", usage: event.usage });
-      apply("stream.done", { reason: type === "task_failed" ? "error" : "complete" });
+      const outcome = type === "task_failed" ? "failed"
+        : type === "task_cancelled" ? "cancelled"
+          : type === "task_paused" ? "paused"
+            : waiting ? "paused" : "completed";
+      const explicitEndedMs = typeof event.endedAt === "string" ? Date.parse(event.endedAt) : NaN;
+      const endedMs = Number.isFinite(explicitEndedMs) ? explicitEndedMs : eventTime(event);
+      const endedAtIso = typeof event.endedAt === "string" && event.endedAt
+        ? event.endedAt
+        : new Date(endedMs).toISOString();
+      const durationMs = Number.isFinite(event.durationMs) && event.durationMs >= 0
+        ? Math.round(event.durationMs)
+        : Number.isFinite(event.duration_ms) && event.duration_ms >= 0
+          ? Math.round(event.duration_ms)
+          : turnStartedAt > 0
+            ? Math.max(0, endedMs - turnStartedAt)
+            : (lastTurnId === turn && Number.isFinite(lastTurnDurationMs))
+              ? lastTurnDurationMs
+              : startedAt > 0
+                ? Math.max(0, endedMs - startedAt)
+                : null;
+      apply("stream.done", { reason: type === "task_failed" ? "error" : "complete", record_turn: false });
+      recordTurnEnd({ outcome, durationMs, endedAt: endedAtIso });
+      turnStartedAt = 0;
       activityOwnsStatus = false;
       runningTask = false;
-      if (type === "task_cancelled") status = "cancelled";
+      taskRunId = "";
+      if (type === "task_cancelled") {
+        pendingInteraction = null;
+        waiting = false;
+        status = "cancelled";
+      } else if (type === "task_paused") {
+        waiting = true;
+      }
       if (waiting) status = "Waiting for reply…";
       else if (submitted.length) apply("status.set", { text: "Waiting for agent…", busy: true });
+      bound();
       return true;
     }
     if (type === "interaction") {
       waiting = true;
       status = "Waiting for reply…";
       busy = false;
+      const pausedMs = eventTime(event);
+      if (turnStartedAt > 0) {
+        recordTurnEnd({
+          outcome: "paused",
+          durationMs: Math.max(0, pausedMs - turnStartedAt),
+          endedAt: new Date(pausedMs).toISOString(),
+        });
+      }
       const parsed = parseStructuredInteraction(event, `${turn}-interaction`);
       pendingInteraction = parsed;
       if (rawMarkdown && parsed) {
@@ -690,10 +815,11 @@ function createAgentSurface(options = {}) {
     const done = bg.filter((task) => task.status === "completed").length;
     const failed = bg.filter((task) => ["failed", "stopped", "killed"].includes(task.status)).length;
     const suffix = [running && `${running} running`, done && `${done} done`, failed && `${failed} failed`].filter(Boolean).join("/");
-    const label = `${status}${!busy && status === "ready" && idlePlanHint ? ` · ${idlePlanHint}` : ""}${submitted.length > 1 || (submitted.length && runningTask) ? ` · queued ${submitted.length} · Alt+Enter immediately` : ""}${suffix ? ` · BG ${suffix}` : ""}`;
+    const label = `${status}${!busy && status === "ready" && idlePlanHint ? ` · ${idlePlanHint}` : ""}${submitted.length > 1 || (submitted.length && runningTask) ? ` · queued ${submitted.length}` : ""}${suffix ? ` · BG ${suffix}` : ""}`;
     return {
       entries: entries.map(presentEntry),
       status: label,
+      ...(taskRunId && { task_run_id: taskRunId }),
       busy,
       usage,
       plan: plan.slice(),
@@ -702,6 +828,9 @@ function createAgentSurface(options = {}) {
       changed_files: [...changedFiles.values()],
       revision,
       started_at: startedAt,
+      ...(Number.isFinite(lastTurnDurationMs) ? { last_turn_duration_ms: lastTurnDurationMs } : {}),
+      ...(lastTurnOutcome ? { last_turn_outcome: lastTurnOutcome } : {}),
+      ...(lastTurnEndedAt ? { last_turn_ended_at: lastTurnEndedAt } : {}),
     };
   }
 

@@ -631,6 +631,50 @@ fn draw_status(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(paragraph, area);
 }
 
+pub(crate) fn format_elapsed_duration(ms: u64) -> String {
+    if ms < 1000 {
+        return "<1s".to_string();
+    }
+    format_live_secs(ms / 1000)
+}
+
+fn format_live_secs(total_secs: u64) -> String {
+    if total_secs < 60 {
+        return format!("{total_secs}s");
+    }
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    if mins < 60 {
+        return if secs == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {secs}s")
+        };
+    }
+    let hours = mins / 60;
+    let rem_mins = mins % 60;
+    if rem_mins == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {rem_mins}m")
+    }
+}
+
+fn format_settled_turn_suffix(status: &str, duration_ms: Option<u64>, outcome: &str) -> String {
+    let Some(ms) = duration_ms else {
+        return String::new();
+    };
+    let dur = format_elapsed_duration(ms);
+    let lower = status.trim().to_ascii_lowercase();
+    if (lower.is_empty() || lower == "ready")
+        && matches!(outcome, "cancelled" | "failed" | "interrupted")
+    {
+        format!(" · {outcome} {dur}")
+    } else {
+        format!(" · {dur}")
+    }
+}
+
 fn main_status_text(state: &AppState) -> String {
     let spin = if state.busy {
         let ch = SPINNER[state.spinner_ticks as usize % SPINNER.len()];
@@ -642,16 +686,20 @@ fn main_status_text(state: &AppState) -> String {
         state
             .status_started
             .map(|started| {
-                let secs = started.elapsed().as_secs();
+                let dur = format_live_secs(started.elapsed().as_secs());
                 if state.multi.active {
-                    format!(" ({secs}s)")
+                    format!(" ({dur})")
                 } else {
-                    format!(" ({secs}s, esc cancel)")
+                    format!(" ({dur}, esc cancel)")
                 }
             })
             .unwrap_or_default()
     } else {
-        String::new()
+        format_settled_turn_suffix(
+            &state.status,
+            state.last_turn_duration_ms,
+            &state.last_turn_outcome,
+        )
     };
     let ask = if let Some(interaction) = state.interaction.as_ref() {
         if !interaction.options.is_empty() {
@@ -670,7 +718,7 @@ fn main_status_text(state: &AppState) -> String {
         format!(" | {}", state.loop_summary)
     };
     let queue_bit = if state.queued_count > 0 {
-        format!(" · queued {} · Alt+Enter immediately", state.queued_count)
+        format!(" · queued {} · Alt+Enter after this step", state.queued_count)
     } else if state.queue_cancel_requested {
         " · stopping…".to_string()
     } else {
@@ -811,7 +859,13 @@ fn multi_status_text(pane: &MultiPaneFrame, spinner_ticks: u64) -> String {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        format!(" · {}s", now.saturating_sub(pane.started_at) / 1000)
+        format!(" · {}", format_live_secs(now.saturating_sub(pane.started_at) / 1000))
+    } else if !pane.busy {
+        format_settled_turn_suffix(
+            &pane.status,
+            pane.last_turn_duration_ms,
+            &pane.last_turn_outcome,
+        )
     } else {
         String::new()
     };
@@ -1844,5 +1898,53 @@ mod tests {
         assert_eq!(lines[1].spans[1].content.as_ref(), "           ijklmnop");
         assert_eq!(lines[2].spans[1].content.as_ref(), "           next");
         assert!(lines[3].spans.is_empty());
+    }
+
+    #[test]
+    fn status_bar_and_pane_border_render_settled_turn_durations_for_active_and_passive_ends() {
+        assert_eq!(format_elapsed_duration(400), "<1s");
+        assert_eq!(format_elapsed_duration(12_400), "12s");
+        assert_eq!(format_elapsed_duration(65_000), "1m 5s");
+        assert_eq!(format_elapsed_duration(3_720_000), "1h 2m");
+
+        let mut state = AppState::new("ufoo", "chat");
+        state.status = "ready".into();
+        state.busy = false;
+        state.last_turn_duration_ms = Some(12_000);
+        state.last_turn_outcome = "completed".into();
+        assert_eq!(main_status_text(&state), "ready · 12s");
+
+        state.last_turn_outcome = "cancelled".into();
+        state.last_turn_duration_ms = Some(8_000);
+        assert_eq!(main_status_text(&state), "ready · cancelled 8s");
+
+        state.status = "cancelled".into();
+        assert_eq!(main_status_text(&state), "cancelled · 8s");
+
+        state.status = "waiting for reply…".into();
+        state.last_turn_outcome = "paused".into();
+        state.last_turn_duration_ms = Some(6_000);
+        assert_eq!(main_status_text(&state), "waiting for reply… · 6s");
+
+        let mut pane = MultiPaneFrame::default();
+        pane.status = "ready".into();
+        pane.busy = false;
+        pane.last_turn_duration_ms = Some(75_000);
+        pane.last_turn_outcome = "completed".into();
+        assert_eq!(multi_status_text(&pane, 0), "ready · 1m 15s");
+
+        pane.last_turn_outcome = "failed".into();
+        assert_eq!(multi_status_text(&pane, 0), "ready · failed 1m 15s");
+
+        // turn_meta entries must never emit visual rows in TUI scrollback
+        state.append_entry(crate::model::ScrollbackEntry {
+            id: "turn-meta-1".into(),
+            kind: "turn_meta".into(),
+            text: String::new(),
+            speaker: String::new(),
+            expanded: false,
+            detail: String::new(),
+        });
+        assert!(build_scrollback_lines(&state, 80).is_empty());
     }
 }

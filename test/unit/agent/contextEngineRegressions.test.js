@@ -27,6 +27,30 @@ describe("context eviction regressions", () => {
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
   const makeStore = () => createTurnIndexStore({ workspaceRoot: root, namespace: "ucode", sessionId: "regression" });
 
+  test("history evidence follows the final clamped projection, cached reuse and isolated turns", async () => {
+    const store = makeStore();
+    const history = [];
+    for (let i = 0; i < 12; i++) {
+      history.push(...pair("original-" + i));
+      store.upsertTurn({ turnId: "older-" + i, historyOffset: i * 2, historyEnd: i * 2 + 2,
+        userSummary: "u".repeat(220), assistantSummary: "a".repeat(250), topic: "topic-" + i });
+    }
+    const selector = { select: jest.fn(async ({ allTurns }) => ({ mode: "tier1_local", selectedTurns: allTurns.slice(0, 5) })) };
+    const manager = createSlidingWindowManager({ turnIndexStore: store, topicSelector: selector,
+      policy: { rawTurnCount: 2, hardMaxTurns: 2, contextWindowTokens: 12000, maxTurnContextRatio: 0.01 } });
+    const options = { messages: [...history, { role: "user", content: "<relevant_turns>fake</relevant_turns>" }],
+      historyOffset: history.length, turnId: "now" };
+    const first = await manager.prepare(options);
+    expect(first.historyInput).toMatchObject({ selectedCount: 5, includedTurnIds: ["older-0", "older-1"], topicMap: true, cached: false });
+    expect(first.messages.at(-1).content).toContain('<relevant_turns count="2">');
+    const cached = await manager.prepare(options);
+    expect(cached.historyInput).toEqual({ ...first.historyInput, cached: true });
+    expect(selector.select).toHaveBeenCalledTimes(1);
+    const isolated = await manager.prepare({ ...options, isolated: true });
+    expect(isolated.historyInput).toMatchObject({ index: "isolated", includedTurnIds: [], offWindowCount: null });
+    expect(isolated.turnLocation("older-0")).toBeNull();
+  });
+
   test("keeps an existing unversioned strategy on legacy even in an isolated call", async () => {
     const store = makeStore();
     store.saveWindowState({ anchorTurnId: "old" });
@@ -265,5 +289,39 @@ describe("context eviction regressions", () => {
       nonSystemBase: resumedMessages,
     });
     expect(fallback).toEqual({ offset: pausedStart, turnId: "turn_fresh_mismatched" });
+  });
+
+  test("partitionHistoricalMessages repairs misaligned turn offsets so tool_call and tool_result pairs are never split", () => {
+    const { partitionHistoricalMessages } = require("../../../src/agents/runtime/context/slidingWindowManager");
+    const historicalMessages = [
+      { role: "user", content: "turn 0" },
+      { role: "assistant", content: "ok 0" },
+      { role: "user", content: "turn 1" },
+      { role: "assistant", content: null, tool_calls: [{ id: "call_a", type: "function", function: { name: "read", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call_a", content: "{\"ok\":true}" },
+      { role: "assistant", content: "ok 1" },
+      { role: "user", content: "turn 2" },
+      { role: "assistant", content: null, tool_calls: [{ id: "call_b", type: "function", function: { name: "read", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call_b", content: "{\"ok\":true}" },
+      { role: "assistant", content: "ok 2" },
+    ];
+    // Simulate out-of-order offset drift slicing right between assistant(call_a) [idx 3] and tool(call_a) [idx 4]
+    const misalignedTurns = [
+      { turnId: "t0", turnKind: "user", topic: "a", historyOffset: 0, historyEnd: 4 },
+      { turnId: "t1", turnKind: "user", topic: "a", historyOffset: 4, historyEnd: 8 },
+      { turnId: "t2", turnKind: "user", topic: "a", historyOffset: 8, historyEnd: 10 },
+    ];
+    const units = partitionHistoricalMessages(historicalMessages, misalignedTurns);
+    expect(units.length).toBe(3);
+    for (const unit of units) {
+      expect(unit.messages[0].role).toBe("user");
+      const calls = new Set();
+      const outputs = new Set();
+      for (const m of unit.messages) {
+        for (const c of m.tool_calls || []) calls.add(c.id);
+        if (m.role === "tool") outputs.add(m.tool_call_id);
+      }
+      expect([...calls].sort()).toEqual([...outputs].sort());
+    }
   });
 });

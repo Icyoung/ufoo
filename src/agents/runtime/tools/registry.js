@@ -27,6 +27,27 @@ function createToolRegistry({ tools = [], grantedPermissions = [], authorize = n
     });
   }
 
+  // A session can switch providers between turns. Keep optional services out
+  // of the shared registry, the model schema and other tools' contexts.
+  function withBindings(bindings = {}) {
+    const active = new Map();
+    for (const [name, tool] of definitions) {
+      if (!tool.binding) active.set(name, tool);
+      else if (Object.hasOwn(bindings, tool.binding) && typeof bindings[tool.binding] === "function") {
+        const service = bindings[tool.binding];
+        active.set(name, {
+          ...tool,
+          description: tool.describeBinding?.(service) ?? tool.description,
+          handler: (args, context) => tool.handler(args, context, service),
+        });
+      }
+    }
+    return createView(active, authorize);
+  }
+  return Object.freeze({ ...withBindings(), withBindings });
+}
+
+function createView(definitions, authorize) {
   return Object.freeze({
     names: () => [...definitions.keys()],
     deferableTools: () => [...definitions.values()].filter((tool) => tool.deferable).map((tool) => tool.name),

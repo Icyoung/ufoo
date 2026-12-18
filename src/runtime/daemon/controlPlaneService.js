@@ -271,6 +271,7 @@ async function registerAgentFull(projectRoot, args = {}, options = {}) {
   const joinOptions = {
     parentPid: Number.isFinite(parentPid) && parentPid > 0 ? parentPid : process.pid,
     launchMode,
+    ...(validateParentPid && reuseSubscriberId ? { subscriberId: reuseSubscriberId } : {}),
     tmuxPane: String(args.tmuxPane || ""),
     tty: String(args.tty || ""),
     hostInjectSock: String(args.hostInjectSock || ""),

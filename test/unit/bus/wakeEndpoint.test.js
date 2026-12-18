@@ -12,6 +12,7 @@ const {
   wakeSubscriber,
   writeWakeEndpoint,
 } = require("../../../src/coordination/bus/wakeEndpoint");
+const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
 describe("wake endpoint", () => {
   let projectRoot;
@@ -38,7 +39,7 @@ describe("wake endpoint", () => {
       url: "https://example.com/hook",
       key: "sender-secret",
     });
-    const file = path.join(projectRoot, ".ufoo", "agent", "wake-endpoints.json");
+    const file = getUfooPaths(projectRoot).wakeEndpointsFile;
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const stored = readWakeEndpoint(projectRoot, "grok-bot:abc");
     expect(stored.key).toBe("sender-secret");

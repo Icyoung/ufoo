@@ -29,7 +29,7 @@ const {
   pruneWorkingSetByRetention,
 } = require("./workingSet");
 const { renderExecutionSegmentContext } = require("./executionSegment");
-const { renderPlanModeContext } = require("./planMode");
+const { renderPlanModeContext, isDirectMissionStep } = require("./planMode");
 const { shouldFrameAsUserReminder } = require("./userNudge");
 const { drainAgentMailboxForTurn } = require("../runtime/agentWakeup");
 const { stripVisionBase64, degradeVisionContent } = require("../providers/visionBlocks");
@@ -331,12 +331,15 @@ function assembleModelContext(session = {}, request = {}, env = process.env) {
   // Do not silently replace older conversation with a deterministic digest.
   const summary = "";
 
+  const directStep = isDirectMissionStep(request, session.executionState);
   const layered = buildLayeredSystemPrompt({
     workspaceRoot,
     model: session.model || request.model || "",
     provider: session.provider || request.provider || "",
     appendSystemPrompt: request.appendSystemPrompt || "",
     overrideSystemPrompt: request.overrideSystemPrompt || "",
+    workerTask: request.requestKind === "worker-task",
+    directStep,
     epochDynamic: [
       renderTaskContract(session.taskContract, { includeObjective: request.requestKind === "system_wake"
         || shouldFrameAsUserReminder(session.executionState) }),
@@ -344,7 +347,7 @@ function assembleModelContext(session = {}, request = {}, env = process.env) {
     ].filter(Boolean).join("\n\n"),
     turnDynamic: [
       request.turnDynamic || "",
-      (() => {
+      !directStep && (() => {
         try {
           const { MAX_CONCURRENT_WRITE_LEASES } = require("../runtime/workspaceLease");
           return `Current max concurrent writing TaskRuns: ${MAX_CONCURRENT_WRITE_LEASES}`;
@@ -352,7 +355,7 @@ function assembleModelContext(session = {}, request = {}, env = process.env) {
           return "";
         }
       })(),
-      renderPlanModeContext(session.executionState),
+      !directStep && renderPlanModeContext(session.executionState),
     ].filter(Boolean).join("\n\n"),
     turnEvidence: [
       drainAgentMailboxForTurn(session.executionState).text,

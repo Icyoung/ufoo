@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { randomUUID } = require("crypto");
+const { getWorkspacePaths } = require("../../../storage/paths");
 
 /** Storage mechanism only: product fields, history hydration and GC are host codecs. */
 function createSessionStore({
@@ -12,7 +13,7 @@ function createSessionStore({
 } = {}) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(namespace)) throw new Error("invalid session namespace");
   const normalizeId = (id) => /^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}$/.test(String(id || "").trim()) ? String(id).trim() : "";
-  const getDirectory = (root = process.cwd()) => path.join(path.resolve(root || process.cwd()), ".ufoo", "agent", namespace, "sessions");
+  const getDirectory = (root = process.cwd()) => path.join(getWorkspacePaths(root || process.cwd()).agentDir, namespace, "sessions");
   const getFilePath = (root, id) => normalizeId(id) ? path.join(getDirectory(root), `${normalizeId(id)}.json`) : "";
   return Object.freeze({
     getDirectory, getFilePath,

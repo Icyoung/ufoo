@@ -4,6 +4,7 @@
 // https://developers.openai.com/api/docs/pricing
 // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing
 const OPENAI_RATES = Object.freeze({
+  "gpt-6.3-astra": [8, 0.4],
   "gpt-6.2-astra": [8, 0.4],
   "gpt-6.2-sol": [2, 0.1],
   "gpt-6-astra": [10, 1],

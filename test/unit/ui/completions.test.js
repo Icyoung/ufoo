@@ -215,6 +215,7 @@ describe("buildCompletions", () => {
       "/ubus",
       "/resume",
       "/skills",
+      "/mcp",
       "/bg",
       "/exit",
     ]);

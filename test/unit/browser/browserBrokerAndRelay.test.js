@@ -73,6 +73,24 @@ describe("ufoo Browser broker, Native Messaging, tab ownership, and host gating"
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  test("a client disconnect during a broker reply does not take down the daemon", async () => {
+    const { EventEmitter } = require("node:events");
+    broker = new BrowserBroker({ env: process.env });
+    await broker.start();
+    const socket = Object.assign(new EventEmitter(), { writable: true, destroyed: false,
+      destroy: jest.fn(() => { socket.destroyed = true; }), write: jest.fn() });
+    broker._handleIpcSocket(socket);
+    socket.emit("data", Buffer.from('{"op":"ping"}\n'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(socket.write).toHaveBeenCalledTimes(1);
+    socket.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    expect(socket.destroyed).toBe(true);
+    socket.emit("data", Buffer.from('bad json\n{"op":"ping"}\n'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(socket.write).toHaveBeenCalledTimes(1);
+    expect(await requestBroker("ping", {}, { env: process.env })).toMatchObject({ ok: true, pid: process.pid });
+  });
+
   test("extension manifest public key deterministically computes DEV_EXTENSION_ID and native framing round-trips", () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../extensions/ufoo-browser/manifest.json"), "utf8"));
     expect(computeExtensionIdFromPublicKey(manifest.key)).toBe(DEV_EXTENSION_ID);

@@ -21,6 +21,7 @@ jest.mock("../../../src/coordination/bus/utils", () => {
 });
 
 const EventBus = require("../../../src/coordination/bus/index");
+const { loadAgentsData } = require("../../../src/coordination/state/agentsStore");
 
 describe("EventBus", () => {
   let projectRoot;
@@ -404,7 +405,7 @@ describe("EventBus", () => {
 
       await bus.send(sub, "controller msg", "ufoo-agent", { silent: true });
 
-      const saved = JSON.parse(fs.readFileSync(bus.agentsFile, "utf8"));
+      const saved = loadAgentsData(bus.agentsFile);
       expect(saved.agents["ufoo-agent"]).toBeDefined();
       expect(Object.keys(saved.agents).filter((id) => id.startsWith("ufoo-agent:"))).toHaveLength(0);
     });

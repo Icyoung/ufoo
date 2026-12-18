@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import type { PendingInteraction } from "../types";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { badgeClass } from "./Badge";
 
 export interface AskInteractionDockProps {
   interaction: PendingInteraction | null | undefined;
@@ -165,27 +166,27 @@ export function AskInteractionDock({
             {isApproval ? (
               <ShieldWarning size={14} weight="fill" className="shrink-0 text-ui-amber-400" />
             ) : isChoice ? (
-              <ListChecks size={14} weight="bold" className="shrink-0 text-ui-sky-400" />
+              <ListChecks size={14} weight="bold" className="shrink-0 text-zinc-300" />
             ) : kind === "settings" ? (
               <SlidersHorizontal size={14} className="shrink-0 text-zinc-300" />
             ) : (
-              <ChatCircleDots size={14} weight="fill" className="shrink-0 text-ui-sky-400" />
+              <ChatCircleDots size={14} weight="fill" className="shrink-0 text-zinc-300" />
             )}
             <span className="text-[12px] font-medium text-zinc-100 truncate">
               {heading}
             </span>
             {sourceLabel && (
-              <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-400 truncate max-w-[140px]">
-                {sourceLabel}
+              <span className={badgeClass({ tone: "muted", size: "md", mono: true, className: "max-w-[140px]" })}>
+                <span className="truncate">{sourceLabel}</span>
               </span>
             )}
             {toolName && (
-              <span className="rounded-md border border-amber-400/20 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10.5px] text-ui-amber-200/90 truncate max-w-[160px]">
-                {toolName}
+              <span className={badgeClass({ tone: "warning", size: "md", mono: true, className: "max-w-[160px]" })}>
+                <span className="truncate">{toolName}</span>
               </span>
             )}
             {queueCount > 1 && (
-              <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 shrink-0">
+              <span className={badgeClass({ tone: "muted", size: "sm", shape: "pill", mono: true })}>
                 1 / {queueCount}
               </span>
             )}

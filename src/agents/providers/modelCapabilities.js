@@ -6,6 +6,12 @@ const path = require("path");
 const { THINKING_LEVEL_ORDER, normalizeThinkingLevel } = require("./thinkingLevels");
 
 let codexCacheState = { path: "", mtimeMs: 0, map: {} };
+const ASTRA_63 = /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/i;
+const ASTRA_FIXED = ["low", "medium", "high", "xhigh", "max"];
+
+function isAstra63(model) {
+  return ASTRA_63.test(String(model || "").trim());
+}
 
 function normalizeProviderFamily(provider = "") {
   const p = String(provider || "").trim().toLowerCase();
@@ -25,7 +31,7 @@ function normalizeEffortList(rawList) {
   const seen = new Set();
   const out = [];
   for (const item of rawList) {
-    const raw = item && typeof item === "object" ? (item.effort || item.level || item.id || item.value) : item;
+    const raw = item && typeof item === "object" ? (item.effort || item.reasoningEffort || item.level || item.id || item.value) : item;
     const norm = normalizeThinkingLevel(raw);
     if (!norm || seen.has(norm)) continue;
     seen.add(norm);
@@ -48,12 +54,14 @@ function readCodexModelsCacheMeta(codexHome = "") {
     for (const item of items) {
       const id = String(item?.slug || item?.id || item?.model || "").trim();
       if (!id) continue;
-      const levels = normalizeEffortList(item.supported_reasoning_levels);
-      const def = normalizeThinkingLevel(item.default_reasoning_level);
-      if (levels.length > 0 || def) {
+      const listed = item.supported_reasoning_levels ?? item.supportedReasoningEfforts;
+      const def = normalizeThinkingLevel(item.default_reasoning_level ?? item.defaultReasoningEffort);
+      if (Array.isArray(listed) || def || Array.isArray(item.input_modalities)) {
         map[id] = {
-          supported_reasoning_levels: levels,
+          ...(Array.isArray(item.input_modalities) && { input_modalities: item.input_modalities }),
+          ...(Array.isArray(listed) && { supported_reasoning_levels: normalizeEffortList(listed) }),
           default_reasoning_level: def,
+          ...(item.multi_agent_reasoning_effort ? { multi_agent_reasoning_effort: normalizeThinkingLevel(item.multi_agent_reasoning_effort) } : {}),
         };
       }
     }
@@ -64,12 +72,51 @@ function readCodexModelsCacheMeta(codexHome = "") {
   }
 }
 
-function resolveCodexModelCapabilities(modelId = "", serverMeta = null) {
+function acceptsImageInput({ provider, model, codexHome, inputModalities, input_modalities } = {}) {
+  const name = String(model || "").trim();
+  const family = normalizeProviderFamily(provider);
+  const modalities = inputModalities ?? input_modalities
+    ?? (family === "codex" ? readCodexModelsCacheMeta(codexHome)[name]?.input_modalities : null);
+  if (Array.isArray(modalities)) return modalities.includes("image");
+  if (/(?:^|-)(?:spark|text-only|embedding|tts|transcribe)(?:-|$)/i.test(name)) return false;
+  // Some providers only return an identifier. This fallback describes input
+  // capabilities. The authorized image service is resolved independently.
+  const id = name.toLowerCase().split("/").pop();
+  const gpt = /^(?:gpt-(?:4o|4\.1|[56](?:\.\d+)?)|o[134]|codex-mini)(?:-|$)/.test(id);
+  if (family === "codex") return gpt;
+  if (!["openai", "custom", "agy", "grok", "kimi", "claude"].includes(family)) return false;
+  return gpt
+    || /^grok-(?:4|[23]-vision)(?:[.-]|$)/.test(id)
+    || /^gemini-(?:1\.5|[234])(?:[.-]|$)/.test(id)
+    || /^(?:claude-[345]|(?:claude-)?(?:opus|sonnet|haiku|fable))(?:[.-]|$)/.test(id)
+    || /^(?:(?:kimi-)?k(?:2\.[5-9]|3)|kimi-for-coding)(?:[.-]|$)/.test(id)
+    || /^qwen[\w.-]*-vl(?:-|$)/.test(id);
+}
+
+function resolveCodexModelCapabilities(modelId = "", serverMeta = null, { subscription, responses } = {}) {
   const m = String(modelId || "").trim();
   const lower = m.toLowerCase();
-  const fromServer = normalizeEffortList(serverMeta?.supported_reasoning_levels);
+  const fromServer = normalizeEffortList(serverMeta?.supported_reasoning_levels
+    ?? serverMeta?.supportedReasoningEfforts ?? serverMeta?.supportedEffortLevels ?? serverMeta?.effort_levels);
+  const def = normalizeThinkingLevel(serverMeta?.default_reasoning_level
+    ?? serverMeta?.defaultReasoningEffort ?? serverMeta?.defaultEffortLevel ?? serverMeta?.default_effort);
+  if (isAstra63(m)) {
+    // Ultra is a Codex harness option. Persistent is an opt-in Responses mode,
+    // never a fallback for an unsupported fixed effort.
+    const allowed = subscription ? [...ASTRA_FIXED, "ultra", "persistent"]
+      : responses ? [...ASTRA_FIXED, "persistent"] : ASTRA_FIXED;
+    const offered = fromServer.filter(level => allowed.includes(level));
+    const reported = serverMeta?.supported_reasoning_levels ?? serverMeta?.supportedReasoningEfforts
+      ?? serverMeta?.supportedEffortLevels ?? serverMeta?.effort_levels;
+    const levels = Array.isArray(reported) ? offered : [...allowed];
+    if (serverMeta?.supports_effort === false || !levels.length) {
+      return { id: m, effort_levels: [], default_effort: "", supports_effort: false };
+    }
+    return { id: m, effort_levels: levels, supports_effort: true,
+      default_effort: def !== "persistent" && levels.includes(def) ? def
+        : (levels.includes("medium") ? "medium" : levels.find(level => level !== "persistent") || "") };
+  }
   if (fromServer.length > 0) {
-    const def = normalizeThinkingLevel(serverMeta?.default_reasoning_level);
     return {
       id: m,
       effort_levels: fromServer,
@@ -195,13 +242,14 @@ function resolveGrokModelCapabilities(modelId = "") {
   return { id: m, effort_levels: [], default_effort: "", supports_effort: false };
 }
 
-function resolveModelCapabilities({ provider = "", model = "", serverMeta = null, catalogMeta = null, codexHome = "" } = {}) {
+function resolveModelCapabilities({ provider = "", model = "", serverMeta = null, catalogMeta = null, codexHome = "", requestProfile = "" } = {}) {
   const family = normalizeProviderFamily(provider);
   const id = String(model || "").trim();
   const effectiveMeta = serverMeta || catalogMeta || null;
-  if (family === "codex" || family === "openai") {
-    const meta = effectiveMeta || (family === "codex" && id ? readCodexModelsCacheMeta(codexHome)[id] : null);
-    return resolveCodexModelCapabilities(id, meta);
+  if (family === "codex" || family === "openai" || (family === "custom" && isAstra63(id))) {
+    const subscription = family === "codex" && (!requestProfile || requestProfile === "codex-subscription");
+    const meta = effectiveMeta || (subscription && id ? readCodexModelsCacheMeta(codexHome)[id] : null);
+    return resolveCodexModelCapabilities(id, meta, { subscription, responses: requestProfile === "openai-responses" });
   }
   if (family === "claude") return resolveClaudeModelCapabilities(id, effectiveMeta);
   if (family === "agy") return resolveAgyModelCapabilities(id, effectiveMeta);
@@ -213,16 +261,19 @@ function resolveModelCapabilities({ provider = "", model = "", serverMeta = null
   return { id, effort_levels: ["off", "low", "medium", "high"], default_effort: "medium", supports_effort: true };
 }
 
-function clampEffortForModel({ provider = "", model = "", effort = "", serverMeta = null, catalogMeta = null, codexHome = "" } = {}) {
-  const caps = resolveModelCapabilities({ provider, model, serverMeta: serverMeta || catalogMeta, codexHome });
+function clampEffortForModel({ effort = "", ...options } = {}) {
+  const caps = resolveModelCapabilities(options);
   if (!caps.supports_effort || caps.effort_levels.length === 0) return "";
   const normalized = normalizeThinkingLevel(effort);
-  if (!normalized) return caps.default_effort || caps.effort_levels[0];
-  if (caps.effort_levels.includes(normalized)) return normalized;
+  if (normalized && caps.effort_levels.includes(normalized)) return normalized;
+  const fallback = caps.default_effort && caps.default_effort !== "persistent" ? caps.default_effort
+    : caps.effort_levels.find(level => level !== "persistent") || "";
+  if (!normalized || normalized === "persistent") return fallback;
   const targetIdx = THINKING_LEVEL_ORDER.indexOf(normalized);
-  let best = caps.default_effort || caps.effort_levels[0];
+  let best = fallback;
   let bestDist = Infinity;
   for (const candidate of caps.effort_levels) {
+    if (candidate === "persistent") continue;
     const idx = THINKING_LEVEL_ORDER.indexOf(candidate);
     const dist = Math.abs(idx - targetIdx);
     if (dist < bestDist) {
@@ -233,9 +284,10 @@ function clampEffortForModel({ provider = "", model = "", effort = "", serverMet
   return best;
 }
 
-function buildModelDetails({ provider = "", models = [], serverMetaMap = {}, catalogMeta = null, codexHome = "" } = {}) {
+function buildModelDetails({ provider = "", models = [], serverMetaMap = {}, catalogMeta = null, codexHome = "", requestProfile = "" } = {}) {
   const family = normalizeProviderFamily(provider);
-  const codexCache = family === "codex" ? readCodexModelsCacheMeta(codexHome) : {};
+  const codexCache = family === "codex" && (!requestProfile || requestProfile === "codex-subscription")
+    ? readCodexModelsCacheMeta(codexHome) : {};
   const metaLookup = { ...(serverMetaMap && typeof serverMetaMap === "object" ? serverMetaMap : {}) };
   if (Array.isArray(catalogMeta)) {
     for (const item of catalogMeta) {
@@ -247,11 +299,13 @@ function buildModelDetails({ provider = "", models = [], serverMetaMap = {}, cat
   return (Array.isArray(models) ? models : []).map((rawId) => {
     const id = String(rawId || "").trim();
     const serverMeta = metaLookup[id] || codexCache[id] || null;
-    return resolveModelCapabilities({ provider, model: id, serverMeta, codexHome });
+    return resolveModelCapabilities({ provider, model: id, serverMeta, codexHome, requestProfile });
   });
 }
 
 module.exports = {
+  acceptsImageInput,
+  isAstra63,
   normalizeProviderFamily,
   normalizeEffortList,
   readCodexModelsCacheMeta,

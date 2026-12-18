@@ -63,6 +63,7 @@ async function buildUcodeCompletionItems({
   state = {},
   selfSubscriberId = "",
   remoteModels = [],
+  remoteModelDetails = [],
   limit = 20,
 } = {}) {
   const { UCODE_COMMAND_REGISTRY, UCODE_COMMAND_TREE } = require("../code/commands");
@@ -80,6 +81,7 @@ async function buildUcodeCompletionItems({
   const agentsSnap = buildUcodeAgentsSnapshot(workspaceRoot, selfSubscriberId);
   const agents = agentsSnap.agents.map((agent) => agent.id);
   const agentLabels = agentsSnap.agents.map((agent) => agent.label || agent.id);
+  const model = String(text || "").trim().split(/\s+/)[1] || state?.model;
   return require("../code/skills/catalog").groupSkillCompletions(fmt.buildCompletions({
     text: String(text || ""),
     agents,
@@ -91,7 +93,9 @@ async function buildUcodeCompletionItems({
       "/model": suggestUcodeModels(state || {}, {
         models: Array.isArray(remoteModels) ? remoteModels : [],
       }),
-      "/model/thinking": suggestUcodeThinkingLevels(state || {}),
+      "/model/thinking": suggestUcodeThinkingLevels(state || {}, {
+        model, catalogMeta: remoteModelDetails.find(detail => detail.id === model),
+      }),
     },
     limit,
   }), workspaceRoot, text);
@@ -174,6 +178,7 @@ function createSegmentedStreamSession({
   onToolEntry = null,
 } = {}) {
   const currentId = String(baseId || "stream");
+  const startedAt = Date.now();
   const tools = createToolMergePublisher(publish, { idPrefix: `${currentId}-tool-merge` });
   let replaceOnNextDelta = false;
   let hasStreamedAnyText = false;
@@ -234,14 +239,27 @@ function createSegmentedStreamSession({
     if (typeof onToolEntry === "function") onToolEntry(entry);
   }
 
-  function finish() {
+  function finish(meta = {}) {
     const toolGroupId = tools.flush();
     thinkingLog.stop();
+    const endedMs = Date.now();
+    const durationMs = Number.isFinite(meta.durationMs) && meta.durationMs >= 0
+      ? Math.round(meta.durationMs)
+      : Math.max(0, endedMs - startedAt);
+    const endedAt = typeof meta.endedAt === "string" && meta.endedAt
+      ? meta.endedAt
+      : new Date(endedMs).toISOString();
+    const outcome = String(meta.outcome || "completed");
     publish("stream.done", {
       id: currentId,
       tool_group_id: toolGroupId,
       thinking_id: thinkingLog.id,
+      duration_ms: durationMs,
+      outcome,
+      ended_at: endedAt,
+      ...(outcome === "failed" ? { reason: "error" } : {}),
     });
+    return { durationMs, endedAt, outcome };
   }
 
   return {
@@ -298,6 +316,7 @@ async function runUcodeRust(props = {}) {
   let pendingAttachments = [];
   let markdownState = { inCodeBlock: false };
   let remoteModels = [];
+  let remoteModelDetails = [];
   let remoteModelsCacheKey = "";
   let remoteModelsInflight = null;
   const backgroundTasks = new Map();
@@ -355,17 +374,20 @@ async function runUcodeRust(props = {}) {
       return remoteModelsInflight;
     }
     remoteModelsCacheKey = key;
+    remoteModels = [];
+    remoteModelDetails = [];
     const { listUcodeModels } = require("../code/modelCommand");
     remoteModelsInflight = (async () => {
       try {
         const listed = await listUcodeModels(props.state || {}, { workspaceRoot });
-        if (listed && listed.ok) {
+        if (listed?.ok && remoteModelsCacheKey === key) {
           remoteModels = Array.isArray(listed.models) ? listed.models : [];
+          remoteModelDetails = listed.modelDetails || [];
         }
       } catch {
         // keep prior cache on network/provider errors
       } finally {
-        remoteModelsInflight = null;
+        if (remoteModelsCacheKey === key) remoteModelsInflight = null;
       }
       return remoteModels;
     })();
@@ -600,6 +622,8 @@ async function runUcodeRust(props = {}) {
     return {
       status: view.status,
       busy: view.busy,
+      ...(Number.isFinite(view.last_turn_duration_ms) ? { last_turn_duration_ms: view.last_turn_duration_ms } : {}),
+      ...(view.last_turn_outcome ? { last_turn_outcome: view.last_turn_outcome } : {}),
       package_version: PACKAGE_VERSION,
       footer: agentsSnap.footer,
       entries: view.entries,
@@ -612,7 +636,7 @@ async function runUcodeRust(props = {}) {
     };
   }
 
-  function publishPendingInteraction() {
+  function publishPendingInteraction(timing = null) {
     try {
       const {
         hasPendingUserInteraction,
@@ -637,7 +661,15 @@ async function runUcodeRust(props = {}) {
         allow_free_chat: pending ? pending.allowFreeChat !== false : true,
         lines: Array.isArray(lines) ? lines.map((line) => stripTags(line)) : [],
       });
-      publish("status.set", { text: "waiting for reply…", busy: false });
+      publish("status.set", {
+        text: "waiting for reply…",
+        busy: false,
+        ...(timing && Number.isFinite(timing.durationMs) ? {
+          last_turn_duration_ms: timing.durationMs,
+          last_turn_outcome: "paused",
+          last_turn_ended_at: timing.endedAt,
+        } : {}),
+      });
       return true;
     } catch {
       return false;
@@ -662,7 +694,11 @@ async function runUcodeRust(props = {}) {
           onThinkingDelta: streamSession.onThinkingDelta,
           onToolLog: streamSession.onToolLog,
         });
-        streamSession.finish();
+        const waiting = Boolean(result?.waitingUserInteraction);
+        const outcome = abort.signal.aborted ? "cancelled"
+          : (!result || result.ok === false) ? "failed"
+            : waiting ? "paused" : "completed";
+        const timing = streamSession.finish({ outcome, durationMs: result?.durationMs, endedAt: result?.endedAt });
         if (!result || result.ok === false) {
           appendLog(`Error: ${(result && result.error) || "resume failed"}`, "error");
         } else if (result.shouldEchoSummary) {
@@ -671,19 +707,34 @@ async function runUcodeRust(props = {}) {
         persistIfNeeded();
         publishPlan();
         publishUsageFromResult(result);
-        if (publishPendingInteraction()) {
+        if (publishPendingInteraction(timing)) {
           controller.pauseQueue("waiting for reply");
           return { ok: true, waiting: true };
         }
         controller.resumeQueue();
         return { ok: true, waiting: false };
       } catch (err) {
-        streamSession.finish();
+        const outcome = abort.signal.aborted ? "cancelled" : "failed";
+        const timing = streamSession.finish({ outcome });
         if (abort.signal.aborted) {
           appendLog("Task cancelled.", "system");
+          publish("status.set", {
+            text: "cancelled",
+            busy: false,
+            last_turn_duration_ms: timing.durationMs,
+            last_turn_outcome: "cancelled",
+            last_turn_ended_at: timing.endedAt,
+          });
           return { ok: false, cancelled: true };
         }
         appendLog(`Error: ${err && err.message ? err.message : err}`, "error");
+        publish("status.set", {
+          text: "error",
+          busy: false,
+          last_turn_duration_ms: timing.durationMs,
+          last_turn_outcome: "failed",
+          last_turn_ended_at: timing.endedAt,
+        });
         return { ok: false };
       }
     }, {
@@ -726,24 +777,43 @@ async function runUcodeRust(props = {}) {
             }
           },
         });
-        streamSession.finish();
+        const waiting = Boolean(nlResult?.waitingUserInteraction);
+        const outcome = (abort.signal.aborted || nlResult?.stopReason === "cancelled") ? "cancelled"
+          : (nlResult && nlResult.ok === false) ? "failed"
+            : waiting ? "paused" : "completed";
+        const timing = streamSession.finish({ outcome, durationMs: nlResult?.durationMs, endedAt: nlResult?.endedAt });
         appendNaturalLanguageResult(nlResult, props.formatNlResult, appendLog);
         persistIfNeeded();
         publishPlan();
         publishUsageFromResult(nlResult);
-        if (publishPendingInteraction()) {
+        if (publishPendingInteraction(timing)) {
           controller.pauseQueue("waiting for reply");
           return { ok: true, waiting: true };
         }
         controller.resumeQueue();
         return { ok: true, waiting: false, result: nlResult };
       } catch (err) {
-        streamSession.finish();
+        const outcome = abort.signal.aborted ? "cancelled" : "failed";
+        const timing = streamSession.finish({ outcome });
         if (abort.signal.aborted) {
           appendLog("Task cancelled.", "system");
+          publish("status.set", {
+            text: "cancelled",
+            busy: false,
+            last_turn_duration_ms: timing.durationMs,
+            last_turn_outcome: "cancelled",
+            last_turn_ended_at: timing.endedAt,
+          });
           return { ok: false, cancelled: true };
         }
         appendLog(`Error: ${err && err.message ? err.message : err}`, "error");
+        publish("status.set", {
+          text: "error",
+          busy: false,
+          last_turn_duration_ms: timing.durationMs,
+          last_turn_outcome: "failed",
+          last_turn_ended_at: timing.endedAt,
+        });
         return { ok: false };
       }
     }, {
@@ -766,6 +836,8 @@ async function runUcodeRust(props = {}) {
     if (typeof props.runUbusCommand !== "function") return;
 
     await controller.runExclusive(async (abort) => {
+      const busStartedAt = Date.now();
+      let busOutcome = "completed";
       publish("status.set", { text: "Processing bus messages…", busy: true });
       try {
         const { extractAgentNickname } = require("../code/agent");
@@ -780,6 +852,7 @@ async function runUcodeRust(props = {}) {
           },
         });
         if (!ubusResult || !ubusResult.ok) {
+          busOutcome = abort.signal.aborted ? "cancelled" : "failed";
           const nextError = String((ubusResult && ubusResult.error) || "ubus failed");
           if (nextError !== autoBusError) {
             autoBusError = nextError;
@@ -799,9 +872,20 @@ async function runUcodeRust(props = {}) {
         }
         if (Number(ubusResult.handled) > 0) persistIfNeeded();
         publishPlan();
+      } catch (err) {
+        busOutcome = abort.signal.aborted ? "cancelled" : "failed";
+        throw err;
       } finally {
-        if (!publishPendingInteraction()) {
-          publish("status.set", { text: "ready", busy: false });
+        const busDurationMs = Math.max(0, Date.now() - busStartedAt);
+        const busEndedAt = new Date().toISOString();
+        if (!publishPendingInteraction({ durationMs: busDurationMs, endedAt: busEndedAt })) {
+          publish("status.set", {
+            text: busOutcome === "cancelled" ? "cancelled" : busOutcome === "failed" ? "error" : "ready",
+            busy: false,
+            last_turn_duration_ms: busDurationMs,
+            last_turn_outcome: busOutcome,
+            last_turn_ended_at: busEndedAt,
+          });
         }
       }
     }, { kind: "bus", label: "bus messages" });
@@ -881,6 +965,7 @@ async function runUcodeRust(props = {}) {
           state: props.state || {},
           selfSubscriberId,
           remoteModels,
+          remoteModelDetails,
           limit: Math.max(20, remoteModels.length + 1),
         });
         publish("completions.set", { items, text });
@@ -932,7 +1017,7 @@ async function runUcodeRust(props = {}) {
               enqueueUserPrompt(props.state.executionState, itemText);
             }
           }
-          publishStatus("injected into current turn…", true);
+          publishStatus("Will insert after the current step…", true);
           return { ok: true, injected: texts.length };
         }
         publishStatus("working…", true);
@@ -1028,6 +1113,7 @@ async function runUcodeRust(props = {}) {
             state: props.state || {},
             selfSubscriberId,
             remoteModels,
+            remoteModelDetails,
             limit: Math.max(20, remoteModels.length + 1),
           });
           publish("completions.set", { items });

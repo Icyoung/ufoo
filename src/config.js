@@ -3,6 +3,9 @@ const os = require("os");
 const path = require("path");
 const { withFileLock } = require("./coordination/state/fileLock");
 const { writeFileAtomic } = require("./coordination/bus/utils");
+const { getUfooHome } = require("./storage/home");
+const { getWorkspacePaths, getProjectDeclarativeDir } = require("./storage/paths");
+const { getActiveMainSession, setActiveMainSession } = require("./storage/repositories/projectRepo");
 
 const UCODE_FIELDS = [
   "ucodeProvider",
@@ -58,6 +61,7 @@ const DEFAULT_CONFIG = {
   autoResume: false,
   worktreePolicy: "never",
   permissionMode: "auto_edit",
+  defaultWorkerAgent: "codex",
   acpAgents: [],
   workerDefaults: {
     ucode: { ...DEFAULT_WORKER_DEFAULTS.ucode },
@@ -101,6 +105,26 @@ function normalizePermissionMode(value) {
   const v = String(value || "").trim().toLowerCase();
   if (v === "supervised" || v === "auto_edit" || v === "full_access") return v;
   return DEFAULT_CONFIG.permissionMode;
+}
+
+function normalizeWorkerAgentSpec(value = "") {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  if (raw === "codex" || raw === "codex-cli" || raw === "ucodex" || raw === "openai") return "codex";
+  if (raw === "claude" || raw === "claude-code" || raw === "claude-cli" || raw === "uclaude") return "claude";
+  if (raw === "ucode") return "ucode";
+  if (raw === "agy" || raw === "agy-cli" || raw === "antigravity" || raw === "uagy" || raw === "acp:agy" || raw === "acp-agy") {
+    return "agy";
+  }
+  if ((raw.startsWith("acp:") && raw.length > 4) || (raw.startsWith("acp-") && raw.length > 4)) {
+    const id = raw.slice(4).replace(/[^a-z0-9._-]/g, "");
+    return id ? `acp:${id}` : "";
+  }
+  return "";
+}
+
+function normalizeDefaultWorkerAgent(value, fallback = DEFAULT_CONFIG.defaultWorkerAgent) {
+  return normalizeWorkerAgentSpec(value) || fallback;
 }
 
 function normalizeAcpAgents(value) {
@@ -285,11 +309,18 @@ function normalizeMacConfig(raw = {}) {
 function globalConfigPath() {
   const override = String(process.env.UFOO_GLOBAL_CONFIG_PATH || "").trim();
   if (override) return override;
-  return path.join(os.homedir(), ".ufoo", "config.json");
+  return path.join(getUfooHome(), "config.json");
 }
 
 function configPath(projectRoot) {
-  return path.join(projectRoot, ".ufoo", "config.json");
+  if (!projectRoot) return globalConfigPath();
+  return getWorkspacePaths(projectRoot).configFile;
+}
+
+function declarativeConfigPath(projectRoot) {
+  if (!projectRoot) return "";
+  const dir = getProjectDeclarativeDir(projectRoot);
+  return dir ? path.join(dir, "config.json") : "";
 }
 
 function loadJsonSafe(filePath) {
@@ -321,12 +352,29 @@ function withoutRemovedSettings(config) {
 
 function loadConfig(projectRoot) {
   try {
-    const raw = withoutRemovedSettings(loadJsonSafe(configPath(projectRoot)));
+    const repoPath = declarativeConfigPath(projectRoot);
+    const repoRaw = repoPath ? withoutRemovedSettings(loadJsonSafe(repoPath)) : {};
+    const workspaceRaw = withoutRemovedSettings(loadJsonSafe(configPath(projectRoot)));
+    const raw = { ...repoRaw, ...workspaceRaw };
+    if (projectRoot && !raw.agentConversationId) {
+      try {
+        const dbConvId = getActiveMainSession(projectRoot);
+        if (dbConvId && dbConvId !== "main-default") {
+          raw.agentConversationId = dbConvId;
+        }
+      } catch {
+        // ignore sqlite read error on config fallback
+      }
+    }
     const globalRaw = loadJsonSafe(globalConfigPath());
-    const agentProvider = normalizeAgentProvider(raw.agentProvider);
+    const agentProvider = normalizeAgentProvider(raw.agentProvider || globalRaw.agentProvider);
     return {
       ...DEFAULT_CONFIG,
       ...raw,
+      imageProvider: normalizeImageProvider(globalRaw.imageProvider),
+      changeReviewMode: normalizeReviewMode(globalRaw.changeReviewMode),
+      changeReviewEnabled: raw.changeReviewEnabled !== false,
+      changeReviewMetrics: raw.changeReviewMetrics === true,
       launchMode: normalizeLaunchMode(raw.launchMode),
       daemonTopology: normalizeDaemonTopology(
         Object.prototype.hasOwnProperty.call(raw, "daemonTopology")
@@ -348,6 +396,14 @@ function loadConfig(projectRoot) {
       ),
       permissionMode: normalizePermissionMode(
         Object.prototype.hasOwnProperty.call(raw, "permissionMode") ? raw.permissionMode : globalRaw.permissionMode
+      ),
+      agentPermissionMode: Object.prototype.hasOwnProperty.call(raw, "agentPermissionMode") && raw.agentPermissionMode
+        ? normalizePermissionMode(raw.agentPermissionMode)
+        : "",
+      defaultWorkerAgent: normalizeDefaultWorkerAgent(
+        Object.prototype.hasOwnProperty.call(raw, "defaultWorkerAgent") && normalizeWorkerAgentSpec(raw.defaultWorkerAgent)
+          ? raw.defaultWorkerAgent
+          : globalRaw.defaultWorkerAgent
       ),
       acpAgents: normalizeAcpAgents(
         Array.isArray(raw.acpAgents) && raw.acpAgents.length > 0 ? raw.acpAgents : globalRaw.acpAgents
@@ -375,10 +431,10 @@ function saveConfig(projectRoot, config) {
   return withFileLock(target, () => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const existing = loadJsonForUpdate(target);
-    // Strip ucode fields — they belong in global config only
+    // A checkout cannot choose another account to receive its images.
     const projectUpdates = {};
     for (const [k, v] of Object.entries(config)) {
-      if (!UCODE_FIELDS.includes(k)) {
+      if (k !== "changeReviewMode" && k !== "imageProvider" && !UCODE_FIELDS.includes(k)) {
         projectUpdates[k] = v;
       }
     }
@@ -387,15 +443,23 @@ function saveConfig(projectRoot, config) {
       ...existing,
       ...projectUpdates,
     });
-    const hasProjectDaemonTopology =
-      Object.prototype.hasOwnProperty.call(existing, "daemonTopology")
-      || Object.prototype.hasOwnProperty.call(projectUpdates, "daemonTopology");
-    // Remove any stale ucode fields from project config
+    const hasOverride = key => Object.hasOwn(existing, key) || Object.hasOwn(projectUpdates, key);
+    const hasExplicitDefaultWorkerUpdate = Object.prototype.hasOwnProperty.call(projectUpdates, "defaultWorkerAgent");
+    const clearProjectDefaultWorker = hasExplicitDefaultWorkerUpdate
+      && (projectUpdates.defaultWorkerAgent === null
+        || projectUpdates.defaultWorkerAgent === ""
+        || String(projectUpdates.defaultWorkerAgent).trim().toLowerCase() === "auto");
+    const hasProjectDefaultWorkerAgent = !clearProjectDefaultWorker && (
+      Object.prototype.hasOwnProperty.call(existing, "defaultWorkerAgent")
+      || hasExplicitDefaultWorkerUpdate
+    );
+    delete merged.changeReviewMode;
+    if (path.resolve(target) !== path.resolve(globalConfigPath())) delete merged.imageProvider;
     for (const f of UCODE_FIELDS) {
       delete merged[f];
     }
     merged.launchMode = normalizeLaunchMode(merged.launchMode);
-    if (hasProjectDaemonTopology) {
+    if (hasOverride("daemonTopology")) {
       merged.daemonTopology = normalizeDaemonTopology(merged.daemonTopology);
     } else {
       // Topology is a machine-wide rollout setting unless a project explicitly
@@ -413,17 +477,39 @@ function saveConfig(projectRoot, config) {
     merged.claudeOauthTokenPath = normalizeClaudeOauthTokenPath(merged.claudeOauthTokenPath);
     merged.claudeOauthRefreshWindowSec = normalizeClaudeOauthRefreshWindowSec(merged.claudeOauthRefreshWindowSec);
     merged.autoResume = typeof merged.autoResume === "boolean" ? merged.autoResume : DEFAULT_CONFIG.autoResume;
-    merged.worktreePolicy = normalizeWorktreePolicy(merged.worktreePolicy);
-    merged.permissionMode = normalizePermissionMode(merged.permissionMode);
+    // Saving an unrelated preference must keep machine-wide values inherited.
+    if (hasOverride("worktreePolicy")) merged.worktreePolicy = normalizeWorktreePolicy(merged.worktreePolicy);
+    else delete merged.worktreePolicy;
+    if (hasOverride("permissionMode")) merged.permissionMode = normalizePermissionMode(merged.permissionMode);
+    else delete merged.permissionMode;
+    if (hasOverride("agentPermissionMode") && merged.agentPermissionMode) {
+      merged.agentPermissionMode = normalizePermissionMode(merged.agentPermissionMode);
+    } else {
+      delete merged.agentPermissionMode;
+    }
+    if (hasProjectDefaultWorkerAgent) {
+      merged.defaultWorkerAgent = normalizeDefaultWorkerAgent(merged.defaultWorkerAgent);
+    } else {
+      delete merged.defaultWorkerAgent;
+    }
     if (Array.isArray(merged.acpAgents) && merged.acpAgents.length > 0) {
       merged.acpAgents = normalizeAcpAgents(merged.acpAgents);
     } else {
       delete merged.acpAgents;
     }
-    if (merged.workerDefaults && typeof merged.workerDefaults === "object") {
+    if (hasOverride("workerDefaults") && merged.workerDefaults && typeof merged.workerDefaults === "object") {
       merged.workerDefaults = normalizeWorkerDefaults(merged.workerDefaults);
+    } else {
+      delete merged.workerDefaults;
     }
     writeFileAtomic(target, JSON.stringify(merged, null, 2), { mode: 0o600 });
+    if (projectRoot && Object.prototype.hasOwnProperty.call(projectUpdates, "agentConversationId") && merged.agentConversationId) {
+      try {
+        setActiveMainSession(projectRoot, merged.agentConversationId);
+      } catch {
+        // best-effort sync to SQLite
+      }
+    }
     return merged;
   });
 }
@@ -454,6 +540,40 @@ function saveGlobalUcodeConfig(updates = {}) {
     }
     writeFileAtomic(target, JSON.stringify(merged, null, 2), { mode: 0o600 });
     return merged;
+  });
+}
+
+const IMAGE_PROVIDERS = Object.freeze(["auto", "codex", "agy", "openai", "gemini", "grok", "off"]);
+function normalizeImageProvider(value) {
+  return IMAGE_PROVIDERS.includes(value) ? value : "auto";
+}
+
+function loadGlobalImageProvider() {
+  return normalizeImageProvider(loadJsonSafe(globalConfigPath()).imageProvider);
+}
+
+function saveGlobalImageProvider(provider) {
+  if (!IMAGE_PROVIDERS.includes(provider)) throw new Error("Invalid image provider");
+  const target = globalConfigPath();
+  return withFileLock(target, () => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const config = loadJsonForUpdate(target);
+    writeFileAtomic(target, JSON.stringify({ ...config, imageProvider: provider }, null, 2), { mode: 0o600 });
+  });
+}
+
+const REVIEW_MODES = Object.freeze(["automatic", "ask", "manual"]);
+function normalizeReviewMode(value) {
+  return REVIEW_MODES.includes(value) ? value : "ask";
+}
+
+function saveGlobalReviewMode(mode) {
+  if (!REVIEW_MODES.includes(mode)) throw new Error("Invalid change review mode");
+  const target = globalConfigPath();
+  return withFileLock(target, () => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const config = loadJsonForUpdate(target);
+    writeFileAtomic(target, JSON.stringify({ ...config, changeReviewMode: mode }, null, 2), { mode: 0o600 });
   });
 }
 
@@ -520,12 +640,51 @@ function saveGlobalMacConfig(updates = {}) {
   });
 }
 
+function loadGlobalDefaultWorkerAgent() {
+  const raw = loadJsonSafe(globalConfigPath());
+  return normalizeDefaultWorkerAgent(raw.defaultWorkerAgent);
+}
+
+function saveGlobalDefaultWorkerAgent(agent) {
+  const normalized = normalizeDefaultWorkerAgent(agent);
+  const target = globalConfigPath();
+  return withFileLock(target, () => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const existing = loadJsonForUpdate(target);
+    const merged = withoutRemovedSettings(existing);
+    merged.defaultWorkerAgent = normalized;
+    writeFileAtomic(target, JSON.stringify(merged, null, 2), { mode: 0o600 });
+    return normalized;
+  });
+}
+
+function resolveDefaultWorkerAgent(configOrRoot = null) {
+  if (typeof configOrRoot === "string" && configOrRoot.trim()) {
+    return normalizeDefaultWorkerAgent(loadConfig(configOrRoot).defaultWorkerAgent);
+  }
+  if (configOrRoot && typeof configOrRoot === "object") {
+    if (Object.prototype.hasOwnProperty.call(configOrRoot, "defaultWorkerAgent")
+      && normalizeWorkerAgentSpec(configOrRoot.defaultWorkerAgent)) {
+      return normalizeDefaultWorkerAgent(configOrRoot.defaultWorkerAgent);
+    }
+    return loadGlobalDefaultWorkerAgent();
+  }
+  return loadGlobalDefaultWorkerAgent();
+}
+
 module.exports = {
   SETTINGS_MODEL_DEFAULTS,
   DEFAULT_WORKER_DEFAULTS,
   DEFAULT_BROWSER_CONFIG,
   DEFAULT_MAC_CONFIG,
   globalConfigPath,
+  IMAGE_PROVIDERS,
+  loadGlobalImageProvider,
+  saveGlobalImageProvider,
+  normalizeReviewMode,
+  saveGlobalReviewMode,
+  REVIEW_MODES,
+  configPath,
   loadConfig,
   saveConfig,
   loadGlobalUcodeConfig,
@@ -536,6 +695,11 @@ module.exports = {
   saveGlobalBrowserConfig,
   loadGlobalMacConfig,
   saveGlobalMacConfig,
+  loadGlobalDefaultWorkerAgent,
+  saveGlobalDefaultWorkerAgent,
+  resolveDefaultWorkerAgent,
+  normalizeWorkerAgentSpec,
+  normalizeDefaultWorkerAgent,
   normalizeBrowserBackend,
   normalizeBrowserSetupChoice,
   normalizeBrowserConfig,

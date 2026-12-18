@@ -10,7 +10,7 @@ npm 包：[u-foo](https://www.npmjs.com/package/u-foo) · 远程 Web 客户端�
 [![npm downloads](https://img.shields.io/npm/dm/u-foo.svg)](https://www.npmjs.com/package/u-foo)
 [![CI](https://github.com/Icyoung/ufoo/actions/workflows/ci.yml/badge.svg)](https://github.com/Icyoung/ufoo/actions/workflows/ci.yml)
 [![macOS Desktop Build](https://github.com/Icyoung/ufoo/actions/workflows/macos-desktop.yml/badge.svg)](https://github.com/Icyoung/ufoo/actions/workflows/macos-desktop.yml)
-[![License](https://img.shields.io/badge/license-UNLICENSED-red.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-UFOO%20v1.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D18.17-brightgreen.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg)](https://github.com/Icyoung/ufoo)
 
@@ -75,6 +75,8 @@ npm link                  # 全局链接 ufoo 与 ucode
 # 可选：构建 macOS 桌面应用（需 Rust 与 Xcode Command Line Tools）
 # 可选：每次构建本地 Mac App 时复用同一签名身份
 # git config --local ufoo.macSigningIdentity "Developer ID Application: NAME (TEAMID)"
+# 如当前 Node 依赖安装目录中的动态库，可指定同架构的独立 Node 可执行文件
+# export UFOO_BUNDLE_NODE_PATH=/absolute/path/to/node
 npm run pack:desktop
 ```
 
@@ -111,6 +113,32 @@ ufoo -g       # 或打开全局多项目路由视图
 > @reviewer 检查当前 diff 并列出上线风险
 > /group run build-lane instance=auth-refactor
 ```
+
+#### 生成和编辑图片
+
+在项目里直接对 ufoo 或原生 ucode 说「生成一张雪山横幅」。也可以粘贴图片，或指定项目内的参考图，再说「保留构图，改成日落时分」。点击桌面端对话里的预览可打开大图。`generate_image` 默认在 `generated-images/` 下新建 PNG 或 JPEG 文件，保留原图。
+
+Vision 表示对话模型能读图。生成图片还需要生图服务和对应权限。「设置 → 模型 → 图片生成」默认选择「跟随对话服务」，只使用当前连接。用 Claude 或 Kimi 对话时，可以在这里另选生图服务，保留原来的对话模型。选择「已禁用」可关闭该工具。这项设置对所有项目的 ufoo 和原生 ucode 生效。
+
+可选 Codex（ChatGPT）、Antigravity 登录，或 OpenAI、Gemini、Grok API。单独接入 API 时，分别在运行环境中设置 `OPENAI_API_KEY`、`GEMINI_API_KEY` 或 `XAI_API_KEY`。所选服务会收到生图提示和选定的 PNG、JPEG、WebP 参考图，使用相应额度或产生 API 费用。调用失败时不会自动换服务。使用兼容 Images 接口的网关时，提供方选 `openai`，图片生成选「跟随对话服务」，并设置环境变量 `UFOO_IMAGE_MODEL` 指定图片模型。网关需要使用 HTTPS 或本机回环地址。
+
+#### 在桌面端自动审查并提交
+
+在「更改」面板右下角点击「自动审查并提交」。ufoo 会安排固定的三人 ucode 工作组，根据 Mission 和最近的人类请求判断提交范围、审查改动并修复具体问题。每轮审查覆盖完整的拟提交内容，修复后由审查者独立复审。点击运行中的按钮可查看进度或停止。通过后只在本地提交，推送和创建 PR 仍需单独操作。
+
+在「设置 → Git 与安全 → 改动审查」选择全局偏好。
+
+| 模式 | 何时需要你确认 |
+| --- | --- |
+| 完全自动 | 只处理有明确需求依据的改动，跳过不确定的部分。没有匹配项时不会提交。 |
+| 必要时询问（默认） | 由工作组核对实现、依赖和测试。只有需求归属不清或请求冲突时，才按需求询问。未选择的改动保留在本地。 |
+| 手动 | 先选择需求范围，再在审查完成后确认最终的本地提交。 |
+
+范围判断、审查、修复和复审每次分派分别有 1 小时。若超时前尚未给出问题清单，点击「重新审查并提交」会从当前改动重新开始。审查明确受阻或未能修复已发现的问题时，ufoo 会在项目对话中用主模型制定修复计划。手动模式下，点击报告里的「交给 ufoo 制定修复计划」才会启动。制定计划不会改动文件、扩大提交范围或创建提交。
+
+所有模式都会拦截疑似敏感信息和无法安全拆分的混合改动。展开「已拦截的改动」可查看原因。工作组通过配置的 ucode 模型服务读取任务上下文和可审查的改动，包括符合条件的新文件。长内容可分页读取，仍由同一个 Agent 统一判断。筛查可能漏检，审查和制定计划会消耗模型额度，工作流不会自动运行项目测试。详见[工作流和安全检查](docs/PROJECT.md#desktop-change-reviews)。
+
+普通 Mission 的待办可从审批收件箱处理，也可先运行 `/mission show <id>` 再选择动作。`/mission note <id> <step> <text>` 只追加备注。暂停或终止会停止后续派发，已启动的命令可能继续执行，已有改动会保留。
 
 ### 2. 配对手机或远程浏览器（零知识端到端加密）
 
@@ -302,7 +330,7 @@ ufoo mac enable | disable | stop
                                     GlobalDaemon (~/.ufoo/run/ufoo.sock)
                                       ├── 按项目隔离的 ProjectRuntime
                                       ├── 受控 Worker: Codex SDK · Claude SDK · agy · ucode · ACP Client
-                                      ├── 智能 Git Worktree 管理器 & 7 套 Group 协作模板
+                                      ├── 默认共享工作区、可选 Git Worktree 与 7 套 Group 协作模板
                                       ├── 全局单例 Streamable HTTP MCP + ufoo mcp stdio 代理
                                       └── .ufoo/ 状态库（事件总线、架构决策、共享记忆、历史、报告、日志）
 
@@ -340,6 +368,8 @@ ufoo report list
 # 离线全链路追踪与性能指标（免模型调用）
 ufoo trace <task-id> --json
 ufoo trace --agent <id-or-nickname> --follow
+ufoo metrics --harness
+ufoo metrics --harness --follow
 ufoo metrics --json > baseline.json
 ufoo metrics --baseline baseline.json --json
 ```
@@ -436,6 +466,19 @@ npm test                    # 运行完整 Jest 测试套件
 - **清理失效项目记录**：使用 `ufoo project prune` 预览已删除目录的历史注册记录，`ufoo project prune --apply` 将其安全归档至 `~/.ufoo/projects/archive/`。
 - **Codex 目录权限受限**：若默认 `~/.codex` 不可写，可在启动前执行 `export CODEX_HOME="$PWD/.ufoo/codex"`。
 
+### 工作区和权限
+
+主 Agent 和新建内部 Worker 的默认设置为 **Auto-Edit**。多个 Worker 默认共用同一工作区，可能修改相同文件。需要时显式创建 Git Worktree，并在提交前检查差异。项目状态保存在本机，模型请求仍可能将代码发送至配置的服务。
+
+| 内部执行引擎 | Supervised | Auto-Edit | Full Access |
+|---|---|---|---|
+| 主 Agent、ucode | 阻止写入、执行命令、浏览器和 Mac 控制工具 | 已授权的工具可直接运行 | 已授权的工具可直接运行 |
+| Codex SDK | `workspace-write`、`on-request` | `danger-full-access`、`on-failure` | `danger-full-access`、`never` |
+| Claude SDK | `default` | `acceptEdits` | `bypassPermissions` |
+| ACP | 通过宿主写入需批准，无审批器则拒绝 | 自动允许读和编辑请求 | 自动允许发到 ufoo 的权限请求 |
+
+Codex SDK 默认允许联网。表中为 ufoo 传入的默认值，实际行为还受显式 SDK 选项、操作系统和 ACP 实现影响。已有 Worker 需单独配置。外部 Agent 自行管理权限。
+
 ## 许可证
 
-UNLICENSED。详见 [LICENSE](LICENSE)。
+本项目适用 [UFOO 软件许可协议 v1.0](LICENSE)。
