@@ -18,6 +18,7 @@ landing.claude/commands/
 landing/
 scripts/*
 !scripts/migrate-agent-identities.js
+!scripts/migrate-to-user-home.js
 !scripts/postinstall.js
 !scripts/postinstall-skills.js
 !scripts/pack-tui.js

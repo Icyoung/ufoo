@@ -2,8 +2,28 @@
 
 const fs = require("fs");
 const path = require("path");
-const { DatabaseSync } = require("node:sqlite");
 const { getStateDbPath } = require("./home");
+
+let cachedDatabaseSync = null;
+
+function getDatabaseSync() {
+  if (!cachedDatabaseSync) {
+    const originalEmitWarning = process.emitWarning;
+    process.emitWarning = function emitWarningFiltered(warning, ...args) {
+      const msg = typeof warning === "string" ? warning : warning && warning.message;
+      if (msg && msg.includes("SQLite is an experimental feature")) {
+        return;
+      }
+      return originalEmitWarning.call(this, warning, ...args);
+    };
+    try {
+      ({ DatabaseSync: cachedDatabaseSync } = require("node:sqlite"));
+    } finally {
+      process.emitWarning = originalEmitWarning;
+    }
+  }
+  return cachedDatabaseSync;
+}
 
 const SCHEMA_VERSION = 2;
 const BUSY_TIMEOUT_MS = 15000;
@@ -191,6 +211,7 @@ function isSchemaReady(db) {
 
 function openDatabase(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const DatabaseSync = getDatabaseSync();
   const db = new DatabaseSync(dbPath);
   try {
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);

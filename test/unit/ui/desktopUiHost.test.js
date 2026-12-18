@@ -715,6 +715,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
       const envelopes = [];
       const client = net.createConnection(uiSock);
+      client.on("error", () => {});
       await new Promise((resolve) => client.once("connect", resolve));
 
       async function waitForEnvelope(matches, timeoutMs = 3000) {
@@ -1407,6 +1408,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
         startDaemon: () => {},
       });
       const client = net.createConnection(uiSock);
+      client.on("error", () => {});
       await new Promise((resolve) => client.once("connect", resolve));
       const envelopes = [];
       let rawBuf = "";
@@ -1568,6 +1570,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       });
 
       const client = net.createConnection(uiSock);
+      client.on("error", () => {});
       await new Promise((resolve) => client.once("connect", resolve));
       const envelopes = [];
       let rawBuf = "";
@@ -1826,6 +1829,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
       const envelopes = [];
       const client = net.createConnection(uiSock);
+      client.on("error", () => {});
       await new Promise((resolve) => client.once("connect", resolve));
       let buffer = "";
       client.on("data", (chunk) => {
@@ -1921,6 +1925,9 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
     const daemonSock = path.join(tmp, "daemon.sock");
     const fakeDaemon = net.createServer((socket) => {
+      socket.on("error", (error) => {
+        if (!["EPIPE", "ECONNRESET"].includes(error.code)) throw error;
+      });
       let buf = "";
       socket.on("data", (chunk) => {
         buf += chunk.toString("utf8");
@@ -1984,6 +1991,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
 
       const envelopes = [];
       const client = net.createConnection(uiSock);
+      client.on("error", () => {});
       await new Promise((resolve) => client.once("connect", resolve));
       let buffer = "";
       client.on("data", (chunk) => {
