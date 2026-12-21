@@ -24,8 +24,17 @@ const details = { id: model, effort_levels: levels, supports_effort: true, defau
 
 describe("GPT-6.3 Astra channel and effort selection", () => {
   let root;
-  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-astra-")); });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  let prevCodexHome;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-astra-"));
+    prevCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = root;
+  });
+  afterEach(() => {
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   test("catalog capabilities survive the second normalization in the UI host", async () => {
     for (const offered of [levels, fixed.slice(0, 3)]) {
@@ -103,8 +112,12 @@ describe("GPT-6.3 Astra channel and effort selection", () => {
     expect(persistent.input.at(-1).content[0].text).toContain(new Date(deadlineMs).toISOString());
     expect(persistent.tools).toBeUndefined();
     const ultra = buildResponsesPayload({ ...subscription, reasoningEffort: "ultra",
-      tools: [{ type: "function", function: { name: "manage_mission" } }] });
+      tools: [{ type: "function", function: { name: "missions__create" } }] });
     expect(ultra.input.at(-1).content[0].text).toContain("bounded Mission");
+    const discover = buildResponsesPayload({ ...subscription, reasoningEffort: "ultra",
+      tools: [{ type: "function", function: { name: "tools__search", parameters: { type: "object",
+        properties: { query: { type: "string", enum: ["missions"] } } } } }] });
+    expect(discover.input.at(-1).content[0].text).toContain("tools__search");
     expect(ultra.reasoning).toEqual({ effort: "xhigh", context: "all_turns" });
     expect(buildResponsesPayload({ ...subscription, model: "gpt-6-luna", reasoningEffort: "persistent" }).reasoning.effort).toBe("medium");
     expect(validateModelConfig({ claude: { reasoning_effort: "persistent" } }, "config")).toHaveLength(1);

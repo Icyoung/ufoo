@@ -194,6 +194,11 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (err && err.code === "UFOO_TTY_REQUIRED") {
+    console.error(err.message);
+    process.exitCode = 1;
+    return;
+  }
   const message = err && err.stack ? err.stack : String(err);
   console.error(message);
   process.exitCode = 1;

@@ -347,6 +347,10 @@ function buildCoreToolSpecs() {
               type: "string",
               description: "Question shown to the user.",
             },
+            allowFreeChat: {
+              type: "boolean",
+              description: "For choice, set false to accept only one of the supplied options.",
+            },
             options: {
               type: "array",
               description: "For choice: option labels (or {key,label} objects). Ignored for chat.",

@@ -1,12 +1,24 @@
 const fs = require("fs");
+const path = require("path");
 const { getUfooPaths } = require("../../coordination/state/paths");
-const { loadAgentsData } = require("../../coordination/state/agentsStore");
+const { loadAgentsData, updateAgentsData } = require("../../coordination/state/agentsStore");
 const { DeliveryQueue } = require("../../coordination/bus/deliveryQueue");
 const Injector = require("../../coordination/bus/inject");
 const { buildPromptInjectionText } = require("../../coordination/bus/promptEnvelope");
 const { createTerminalAdapterRouter } = require("../terminal/adapterRouter");
 const { normalizeQueueEnvelope } = require("../../coordination/bus/deliveryQueue");
 const { writeActivityState } = require("../../agents/activity/activityStateWriter");
+const { isPollLeaseActive } = require("../../coordination/bus/poll");
+const { isListenerRecordActive } = require("../../coordination/bus/listenerLease");
+const { recordHostAccepted } = require("../../coordination/bus/deliveryTracker");
+const { subscriberToSafeName } = require("../../coordination/bus/utils");
+const {
+  CODEX_APP_SERVER_DELIVERY,
+  deliverToCodexAppServer,
+  isCodexAppServerDeliveryMeta,
+  resolveCodexThreadId,
+  retryCodexAppServerResume,
+} = require("../../coordination/bus/codexAppServerDelivery");
 const {
   hasWakeAccepted,
   isWakeMeta,
@@ -84,6 +96,31 @@ class DeliveryScheduler {
     this.log = typeof options.log === "function" ? options.log : () => {};
     this.wakeFetch = typeof options.wakeFetch === "function" ? options.wakeFetch : global.fetch;
     this.wakeTimeoutMs = positiveMs(options.wakeTimeoutMs, 10000);
+    this.deliverCodexAppServer = typeof options.deliverCodexAppServer === "function"
+      ? options.deliverCodexAppServer
+      : deliverToCodexAppServer;
+    this.retryCodexResume = typeof options.retryCodexResume === "function"
+      ? options.retryCodexResume
+      : retryCodexAppServerResume;
+    this.isPollLeaseActive = typeof options.isPollLeaseActive === "function"
+      ? options.isPollLeaseActive
+      : isPollLeaseActive;
+    this.codexResumePending = new Map();
+    this.updateAgentHealth = typeof options.updateAgentHealth === "function"
+      ? options.updateAgentHealth
+      : (subscriber, patch = {}) => {
+        try {
+          if (!this.paths.agentsFile) return;
+          updateAgentsData(this.paths.agentsFile, (data) => {
+            const meta = data.agents?.[subscriber];
+            if (!meta) return false;
+            Object.assign(meta, patch);
+            return true;
+          }, { source: "daemon.deliveryScheduler.health" });
+        } catch {
+          // best-effort diagnostic update
+        }
+      };
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.deferWarnAfterMs = positiveMs(options.deferWarnAfterMs, DEFAULT_DEFER_WARN_AFTER_MS);
     this.warnIntervalMs = positiveMs(options.warnIntervalMs, DEFAULT_WARN_INTERVAL_MS);
@@ -193,6 +230,23 @@ class DeliveryScheduler {
     return delivery.mode === "inject" && delivery.gate === "idle";
   }
 
+  hasActiveWaitLease(subscriber, meta = null) {
+    try {
+      const targetMeta = meta || this.getAgentMeta(subscriber).meta;
+      if (targetMeta && isListenerRecordActive(targetMeta.listener, targetMeta, this.now())) {
+        return true;
+      }
+      const pidFile = path.join(
+        this.paths.busDir,
+        "pids",
+        `poll-${subscriberToSafeName(subscriber)}.pid`
+      );
+      return this.isPollLeaseActive(pidFile);
+    } catch {
+      return false;
+    }
+  }
+
   shouldDeliver(subscriber, options = {}) {
     const { meta } = this.getAgentMeta(subscriber);
     if (!meta || meta.status === "inactive") {
@@ -202,6 +256,14 @@ class DeliveryScheduler {
       return { ok: true, reason: "wake" };
     }
     if (meta.mcp_bridge === true) {
+      if (isCodexAppServerDeliveryMeta(meta)) {
+        if (this.hasActiveWaitLease(subscriber, meta)) {
+          return { ok: false, reason: "wait_for_message_active" };
+        }
+        return meta.native_delivery_ready === true
+          ? { ok: true, reason: "native_receiver" }
+          : { ok: false, reason: "native_not_ready" };
+      }
       return { ok: false, reason: "external_receive" };
     }
     // Startup confirmation is a transport gate, not a stale activity sample.
@@ -447,7 +509,8 @@ class DeliveryScheduler {
       } else {
         this.graceWarned.delete(subscriber);
       }
-      if (selectedEvent && this.getAgentMeta(subscriber).meta?.native_delivery) {
+      const selectedMeta = this.getAgentMeta(subscriber).meta;
+      if (selectedEvent && selectedMeta?.native_delivery && selectedMeta.native_delivery !== CODEX_APP_SERVER_DELIVERY) {
         const receipt = require("../../coordination/bus/nativeReceipts").readNativeReceipt(
           this.projectRoot, subscriber, `${subscriber}:${this.pendingEventKey(selectedEvent)}`
         );
@@ -494,9 +557,117 @@ class DeliveryScheduler {
       }
 
       const { agents } = this.getAgentMeta(subscriber);
+      const targetMeta = agents[subscriber];
       const injectionText = this.buildInjectionText(envelope, subscriber, agents);
       try {
-        if (agents[subscriber]?.native_delivery) {
+        if (isCodexAppServerDeliveryMeta(targetMeta)) {
+          // Re-check active listener lease right before submitting to narrow the race window.
+          if (this.hasActiveWaitLease(subscriber, targetMeta)) {
+            queue.restoreClaim(claim);
+            this.noteDeferral(subscriber, "wait_for_message_active");
+            return { ok: true, delivered: 0, deferred: true, reason: "wait_for_message_active" };
+          }
+          const codexResult = await this.deliverCodexAppServer({
+            projectRoot: this.projectRoot,
+            subscriber,
+            threadId: resolveCodexThreadId(targetMeta),
+            command: injectionText,
+            deliveryId: `${subscriber}:${this.pendingEventKey(evt)}`,
+            through_seq: Number(evt.seq) || undefined,
+          });
+          // Once the Codex host accepted the queued message, complete the local
+          // transport claim so retries never duplicate thread/queue/add.
+          queue.completeClaim(claim);
+          this.clearPendingTracking(subscriber, evt);
+
+          const wakeState = codexResult && codexResult.wake_state
+            ? codexResult.wake_state
+            : (codexResult && (codexResult.resumed === true || codexResult.alreadyActive === true || codexResult.reconciled === "turn_present")
+              ? (codexResult.reconciled === "turn_present" ? "executed" : "resume_requested")
+              : "resume_failed");
+          const resumeFailed = wakeState === "resume_failed";
+          const resumeError = String(codexResult?.resumeError || "Codex thread/resume failed");
+
+          try {
+            recordHostAccepted(this.projectRoot, subscriber, Number(evt.seq) || 0, {
+              wakeState,
+              resumeError: resumeFailed ? resumeError : "",
+              nowMs: this.now(),
+            });
+          } catch {
+            // delivery tracking must never break scheduling
+          }
+
+          if (resumeFailed) {
+            this.codexResumePending.set(subscriber, {
+              threadId: resolveCodexThreadId(targetMeta),
+              clientMessageId: String(codexResult?.client_message_id || ""),
+              seq: Number(evt.seq) || 0,
+              attempts: 1,
+              nextRetryAtMs: this.now() + this.forceRetryBaseMs,
+              lastError: resumeError,
+            });
+            this.updateAgentHealth(subscriber, {
+              native_delivery_resume_failed: true,
+              native_delivery_diagnostic: resumeError,
+              native_delivery_checked_at: new Date(this.now()).toISOString(),
+            });
+            this.log(`WARN codex_app_server queued message but resume failed subscriber=${subscriber} seq=${evt.seq || 0} error=${resumeError}`);
+            try {
+              await this.emitDelivery({
+                subscriber,
+                event: envelope,
+                status: "resume_failed",
+                host_accepted: true,
+                resumed: false,
+                wake_state: "resume_failed",
+                error: resumeError,
+              });
+            } catch (error) {
+              this.log(`delivery observer failed after codex resume failure: ${error.message}`);
+            }
+            // Do NOT markWorking or claim delivered:1 when resume failed.
+            return {
+              ok: false,
+              delivered: 0,
+              host_accepted: true,
+              resumed: false,
+              wake_state: "resume_failed",
+              reason: "codex_resume_failed",
+              error: resumeError,
+              event: envelope,
+            };
+          }
+
+          this.codexResumePending.delete(subscriber);
+          this.updateAgentHealth(subscriber, {
+            native_delivery_ready: true,
+            native_delivery_resume_failed: false,
+            native_delivery_diagnostic: "",
+            native_delivery_checked_at: new Date(this.now()).toISOString(),
+          });
+          // Never forge activity_state="working" via markWorking() for Codex App
+          // Server: resume_requested confirms host queue + resume RPC, not actual
+          // task start. Execution start comes from real turn/report evidence.
+          try {
+            await this.emitDelivery({
+              subscriber,
+              event: envelope,
+              status: "ok",
+              host_accepted: true,
+              wake_state: wakeState,
+            });
+          } catch (error) {
+            this.log(`delivery observer failed after confirmed codex handoff: ${error.message}`);
+          }
+          return {
+            ok: true,
+            delivered: 1,
+            host_accepted: true,
+            wake_state: wakeState,
+            event: envelope,
+          };
+        } else if (targetMeta?.native_delivery) {
           await this.injector.inject(subscriber, injectionText, {
             deliveryId: `${subscriber}:${this.pendingEventKey(evt)}`,
             through_seq: Number(evt.seq) || undefined,
@@ -521,6 +692,13 @@ class DeliveryScheduler {
         return { ok: true, delivered: 1, event: envelope };
       } catch (err) {
         queue.restoreClaim(claim);
+        if (isCodexAppServerDeliveryMeta(targetMeta) && err && err.code === "native_not_ready") {
+          this.updateAgentHealth(subscriber, {
+            native_delivery_ready: false,
+            native_delivery_diagnostic: String(err.message || "Codex app-server unavailable"),
+            native_delivery_checked_at: new Date(this.now()).toISOString(),
+          });
+        }
         if (gate.forceOverride) this.noteForceFailure(subscriber, gate.pending);
         try { await this.emitDelivery({
           subscriber,
@@ -562,9 +740,9 @@ class DeliveryScheduler {
         continue;
       }
       // MCP-registered Agents own their receive path through wait_for_message
-      // or an explicitly armed CLI poll. They must never enter direct
-      // terminal-injection scheduling.
-      if (meta.mcp_bridge === true) {
+      // or an explicitly armed CLI poll, unless they explicitly opted into
+      // active native delivery (for example, Codex app-server thread binding).
+      if (meta.mcp_bridge === true && !isCodexAppServerDeliveryMeta(meta)) {
         this.clearPendingTracking(subscriber);
         continue;
       }
@@ -588,7 +766,55 @@ class DeliveryScheduler {
     return subscribers;
   }
 
+  async recoverPendingCodexResumes() {
+    const now = this.now();
+    for (const [subscriber, entry] of Array.from(this.codexResumePending.entries())) {
+      if (now < entry.nextRetryAtMs) continue;
+      const { meta } = this.getAgentMeta(subscriber);
+      if (!meta || meta.status === "inactive" || !isCodexAppServerDeliveryMeta(meta)) {
+        this.codexResumePending.delete(subscriber);
+        continue;
+      }
+      try {
+        // Retry ONLY thread/resume (or state check) — never re-submit thread/queue/add.
+        // eslint-disable-next-line no-await-in-loop
+        const result = await this.retryCodexResume({
+          threadId: entry.threadId,
+          clientMessageId: entry.clientMessageId,
+        });
+        if (result && result.ok && result.wake_state !== "resume_failed") {
+          this.codexResumePending.delete(subscriber);
+          try {
+            recordHostAccepted(this.projectRoot, subscriber, entry.seq, {
+              wakeState: result.wake_state || "resume_requested",
+              nowMs: this.now(),
+            });
+          } catch {
+            // ignore
+          }
+          this.updateAgentHealth(subscriber, {
+            native_delivery_ready: true,
+            native_delivery_resume_failed: false,
+            native_delivery_diagnostic: "",
+            native_delivery_checked_at: new Date(this.now()).toISOString(),
+          });
+        } else {
+          entry.attempts += 1;
+          const delay = Math.min(this.forceRetryMaxMs, this.forceRetryBaseMs * (2 ** Math.min(entry.attempts - 1, 5)));
+          entry.nextRetryAtMs = this.now() + delay;
+          entry.lastError = String(result?.resumeError || "codex_resume_failed");
+        }
+      } catch (err) {
+        entry.attempts += 1;
+        const delay = Math.min(this.forceRetryMaxMs, this.forceRetryBaseMs * (2 ** Math.min(entry.attempts - 1, 5)));
+        entry.nextRetryAtMs = this.now() + delay;
+        entry.lastError = err && err.message ? err.message : String(err || "resume retry failed");
+      }
+    }
+  }
+
   async tick() {
+    await this.recoverPendingCodexResumes();
     const subscribers = this.listPendingSubscribers();
     return this.deliverTargets(subscribers);
   }

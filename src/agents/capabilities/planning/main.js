@@ -1,5 +1,7 @@
 "use strict";
 
+const { newContextTool } = require("./contextWindow");
+const { taskNoteTool } = require("./taskNote");
 const { buildCoreToolSpecs } = require("../../../code/tools/specs");
 const { runCoreToolAsync } = require("../../../code/tools/executor");
 const { getPendingUserInteraction } = require("../../../code/context/userInteraction");
@@ -9,7 +11,7 @@ function createMainPlanningCapability() {
   const { function: tool } = buildCoreToolSpecs().find((spec) => spec.function.name === "ask_user");
   return { id: "planning", version: "1", requires: { providerFeatures: ["deferred_tools"] }, requestedPermissions: ["interaction.request"],
     promptSections: ["For each Mission step record an objective and verifiable acceptance criteria. Check existing dispatches before assigning work. Use a supplied report to review the result, then inspect only the evidence still needed."],
-    tools: [{ name: tool.name, description: tool.description, inputSchema: tool.parameters,
+    tools: [taskNoteTool, newContextTool, { name: tool.name, description: tool.description, inputSchema: tool.parameters,
       permissions: ["interaction.request"], deferable: true,
       handler: (args, context) => runCoreToolAsync({ ...context, tool: tool.name, args }) }],
     policy: {

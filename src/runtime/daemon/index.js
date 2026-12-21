@@ -1209,9 +1209,19 @@ function startDaemon({
     onMessage: (event) => mainAgentHost.receiveWorkerMessage(event),
   });
   projectRuntime.own("busBridge", busBridge);
+  let deliveryScheduler = null;
   mainAgentHost = projectRuntime.own("agentHost", createAgentHost({ projectRoot, provider, model, log,
     ports: { processManager, handleOps: handleRuntimeOps,
-      dispatchMessages: (root, messages) => dispatchMessages(root, messages, { strict: true }),
+      dispatchMessages: async (root, messages) => {
+        const receipts = await dispatchMessages(root, messages, { strict: true });
+        const targets = receipts.flatMap((receipt) => (Array.isArray(receipt?.targets) ? receipt.targets : []));
+        if (targets.length > 0 && deliveryScheduler) {
+          deliveryScheduler.deliverTargets(targets).catch((err) => {
+            log(`delivery scheduler dispatch trigger failed error=${err.message || String(err)}`);
+          });
+        }
+        return receipts;
+      },
       ackBus: async (root, subscriber) => new EventBus(root).ack(subscriber),
       markPending: (target) => busBridge.markPending(target), groups: daemonGroupOrchestrator,
       onMissionTerminal: (mission) => {
@@ -1280,7 +1290,7 @@ function startDaemon({
     && !mainAgentHost.snapshot().sessions.some((session) => session.tasks.some((task) => ["queued", "running"].includes(task.status)))
     && !mainAgentHost.snapshot().children.some((task) => ["queued", "running"].includes(task.status))
     && !(groupRoundCoordinator && groupRoundCoordinator.hasActiveRounds());
-  const deliveryScheduler = new DeliveryScheduler(projectRoot, {
+  deliveryScheduler = new DeliveryScheduler(projectRoot, {
     log,
     emitDelivery: async ({ subscriber, event, status, error, errorCode } = {}) => {
       mainAgentHost.management.delivery({ subscriber, event, status, errorCode });

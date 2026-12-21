@@ -21,23 +21,48 @@ function resolveCodexConstructor(sdk) {
   return Codex;
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function deepMergeConfigObjects(base = {}, override = {}) {
+  const result = { ...(isPlainObject(base) ? base : {}) };
+  for (const [key, val] of Object.entries(isPlainObject(override) ? override : {})) {
+    if (isPlainObject(val) && isPlainObject(result[key])) {
+      result[key] = deepMergeConfigObjects(result[key], val);
+    } else {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
 function buildCodexOptions({ codexOptions = {}, mcpConfig = null } = {}) {
   const next = { ...codexOptions };
   if (mcpConfig && typeof mcpConfig === "object") {
-    const existingConfig = next.config && typeof next.config === "object" ? next.config : {};
-    const existingServers = existingConfig.mcp_servers && typeof existingConfig.mcp_servers === "object"
+    const existingConfig = isPlainObject(next.config) ? next.config : {};
+    const existingServers = isPlainObject(existingConfig.mcp_servers)
       ? existingConfig.mcp_servers
       : {};
-    const injectedServers = mcpConfig.mcp_servers && typeof mcpConfig.mcp_servers === "object"
+    const injectedServers = isPlainObject(mcpConfig.mcp_servers)
       ? mcpConfig.mcp_servers
       : {};
+    const mergedServers = {};
+    for (const serverId of new Set([...Object.keys(existingServers), ...Object.keys(injectedServers)])) {
+      const existingEntry = isPlainObject(existingServers[serverId]) ? existingServers[serverId] : {};
+      const injectedEntry = isPlainObject(injectedServers[serverId]) ? injectedServers[serverId] : {};
+      // For the managed `ufoo` MCP server, Ufoo-injected endpoint, auth headers,
+      // and disabled_tools take precedence so external config cannot clobber them.
+      // For third-party servers, preserve existing transport/tool settings while
+      // deep-merging nested `tools` overrides (such as user-level read-only approvals).
+      mergedServers[serverId] = serverId === "ufoo"
+        ? deepMergeConfigObjects(existingEntry, injectedEntry)
+        : deepMergeConfigObjects(injectedEntry, existingEntry);
+    }
     next.config = {
       ...mcpConfig,
       ...existingConfig,
-      mcp_servers: {
-        ...injectedServers,
-        ...existingServers,
-      },
+      mcp_servers: mergedServers,
     };
   }
   return next;

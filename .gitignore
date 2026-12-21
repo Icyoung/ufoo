@@ -17,6 +17,9 @@ dist/
 landing.claude/commands/
 landing/
 scripts/*
+!scripts/tool-catalog*.js
+!scripts/continuity-ab.js
+!scripts/continuity-repo.js
 !scripts/migrate-agent-identities.js
 !scripts/migrate-to-user-home.js
 !scripts/postinstall.js
@@ -35,6 +38,12 @@ apps/desktop/*.tsbuildinfo
 !/docs/OBSERVABILITY.md
 !/docs/coordination-evaluation.md
 !/docs/product-optimization-plan.md
+!/docs/agent-continuity-plan.md
+!/docs/tool-catalog.md
+!/docs/agent-tool-redesign-plan.md
+!/docs/continuity-ab.csv
+!/docs/continuity-ab-round2.csv
+!/docs/continuity-repo.csv
 !/docs/provider-prompt-caching-plan.md
 !/docs/skills-system-plan.md
 !/docs/archive/

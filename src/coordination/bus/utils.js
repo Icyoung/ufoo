@@ -345,15 +345,24 @@ function logError(message) {
  */
 const HEARTBEAT_TIMEOUT_MS = 30 * 1000; // notifier 每 2s 心跳，15 次余量
 
-function isMetaActive(meta) {
+function isMetaActive(meta, options = {}) {
   if (!meta) return false;
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
 
-  // 1. 显式标记为 inactive
+  // 1. Explicitly marked inactive, revoked, or superseded
   if (meta.status === "inactive") return false;
+  if (meta.mcp_revoked_at || meta.mcp_superseded_by) return false;
 
   // A wake registration has no local process. Liveness is the saved adapter,
   // not a pid or a 30s heartbeat.
   if (meta.launch_mode === "wake" && meta.wake_adapter) return true;
+
+  // 1.5. External MCP bridge registrations are processless and governed by
+  // their server-issued MCP lease, never by a daemon PID.
+  if (meta.mcp_bridge === true && meta.mcp_agent_handle_hash) {
+    const expiresAtMs = Date.parse(String(meta.mcp_lease_expires_at || ""));
+    return Number.isFinite(expiresAtMs) && expiresAtMs > nowMs;
+  }
 
   // 2. PID 存活（最可靠）
   if (meta.pid && isAgentPidAlive(meta.pid)) return true;
@@ -375,7 +384,7 @@ function isMetaActive(meta) {
       }
       // 无 tty_shell_pid，用 last_seen 超时兜底
       if (meta.last_seen) {
-        const age = Date.now() - new Date(meta.last_seen).getTime();
+        const age = nowMs - new Date(meta.last_seen).getTime();
         return age <= HEARTBEAT_TIMEOUT_MS;
       }
       return true;
@@ -384,14 +393,14 @@ function isMetaActive(meta) {
 
   // 5. 无 PID 无 TTY agent，用 last_seen 心跳超时兜底
   if (meta.status === "active" && meta.last_seen) {
-    const age = Date.now() - new Date(meta.last_seen).getTime();
+    const age = nowMs - new Date(meta.last_seen).getTime();
     return age <= HEARTBEAT_TIMEOUT_MS;
   }
 
   // 6. status=active 但无任何可靠信息 → 超时后判定离线
   if (meta.status === "active") {
     if (meta.joined_at) {
-      const age = Date.now() - new Date(meta.joined_at).getTime();
+      const age = nowMs - new Date(meta.joined_at).getTime();
       return age <= HEARTBEAT_TIMEOUT_MS;
     }
     return true;

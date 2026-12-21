@@ -1,6 +1,8 @@
 "use strict";
 
 const { readWakeKeyFile } = require("../../coordination/bus/wakeEndpoint");
+const { formatWaitOutput, runBusWait } = require("../../coordination/bus/waitClient");
+const { findOrphanQueues, drainOrphanQueue } = require("../../coordination/bus/orphanQueues");
 
 function parseJoinArgs(cmdArgs = []) {
   const positionals = [];
@@ -196,6 +198,116 @@ function resolveAckArgs(cmdArgs = []) {
   return { subscriber, throughSeq };
 }
 
+function resolveWaitArgs(cmdArgs = [], env = process.env) {
+  let subscriber = "";
+  let tokenFile = "";
+  let afterSeq = 0;
+  let timeoutSeconds = 0;
+  let limit = 50;
+  let replace = false;
+  let json = false;
+  let local = false;
+  let projectRoot = "";
+
+  for (let index = 0; index < cmdArgs.length; index += 1) {
+    const arg = String(cmdArgs[index] || "");
+    if (arg === "--token" || arg.startsWith("--token=") || arg === "--agent-handle" || arg.startsWith("--agent-handle=")) {
+      throw new Error("wait refuses secrets in argv; pass --token-file <path> or UFOO_WAIT_TOKEN_FILE");
+    }
+    if (arg === "--token-file") {
+      tokenFile = String(cmdArgs[index + 1] || "").trim();
+      if (!tokenFile || tokenFile.startsWith("--")) throw new Error("wait --token-file requires <path>");
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--token-file=")) {
+      tokenFile = arg.slice("--token-file=".length).trim();
+      continue;
+    }
+    if (arg === "--after-seq") {
+      afterSeq = Number(cmdArgs[index + 1]);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--after-seq=")) {
+      afterSeq = Number(arg.slice("--after-seq=".length));
+      continue;
+    }
+    if (arg === "--timeout") {
+      timeoutSeconds = Number(cmdArgs[index + 1]);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--timeout=")) {
+      timeoutSeconds = Number(arg.slice("--timeout=".length));
+      continue;
+    }
+    if (arg === "--limit") {
+      limit = Number(cmdArgs[index + 1]);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--limit=")) {
+      limit = Number(arg.slice("--limit=".length));
+      continue;
+    }
+    if (arg === "--project") {
+      projectRoot = String(cmdArgs[index + 1] || "").trim();
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--project=")) {
+      projectRoot = arg.slice("--project=".length).trim();
+      continue;
+    }
+    if (arg === "--replace") {
+      replace = true;
+      continue;
+    }
+    if (arg === "--json") {
+      json = true;
+      continue;
+    }
+    if (arg === "--local") {
+      local = true;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      throw new Error(`Unknown wait option: ${arg}`);
+    }
+    if (subscriber) {
+      throw new Error("wait accepts at most one <subscriber>");
+    }
+    subscriber = arg.trim();
+  }
+
+  subscriber = String(subscriber || env.UFOO_SUBSCRIBER_ID || "").trim();
+  if (!subscriber && !tokenFile) {
+    throw new Error("wait requires <subscriber> or --token-file <path>");
+  }
+  if (!Number.isInteger(afterSeq) || afterSeq < 0) {
+    throw new Error("wait --after-seq must be a non-negative integer");
+  }
+  if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) {
+    throw new Error("wait --timeout must be 0 or a positive number of seconds");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("wait --limit must be an integer between 1 and 100");
+  }
+
+  return {
+    subscriber,
+    tokenFile,
+    afterSeq,
+    timeoutSeconds,
+    limit,
+    replace,
+    json,
+    local,
+    projectRoot,
+  };
+}
+
 async function runBusCoreCommand(eventBus, cmd, cmdArgs = []) {
   switch (cmd) {
     case "deliveries": {
@@ -271,8 +383,69 @@ async function runBusCoreCommand(eventBus, cmd, cmdArgs = []) {
     case "consume":
       await eventBus.consume(cmdArgs[0], cmdArgs.includes("--from-beginning"));
       return {};
+    case "wait":
+      {
+        const parsed = resolveWaitArgs(cmdArgs);
+        const abortController = new AbortController();
+        const onSig = () => abortController.abort();
+        process.once("SIGINT", onSig);
+        process.once("SIGTERM", onSig);
+        try {
+          const outcome = await runBusWait({
+            projectRoot: parsed.projectRoot || eventBus.projectRoot,
+            subscriber: parsed.subscriber,
+            tokenFile: parsed.tokenFile,
+            afterSeq: parsed.afterSeq,
+            timeoutSeconds: parsed.timeoutSeconds,
+            limit: parsed.limit,
+            replace: parsed.replace,
+            local: parsed.local,
+            signal: abortController.signal,
+          });
+          process.stdout.write(formatWaitOutput(outcome.payload, { json: parsed.json }));
+          if (outcome.exitCode !== 0) {
+            process.exitCode = outcome.exitCode;
+          }
+          return outcome;
+        } finally {
+          process.removeListener("SIGINT", onSig);
+          process.removeListener("SIGTERM", onSig);
+        }
+      }
+    case "orphans":
+      {
+        const json = cmdArgs.includes("--json");
+        const orphans = findOrphanQueues(eventBus.projectRoot);
+        if (json) {
+          console.log(JSON.stringify({ ok: true, count: orphans.length, orphaned_queues: orphans }, null, 2));
+        } else if (orphans.length === 0) {
+          console.log("No orphaned queues.");
+        } else {
+          for (const item of orphans) {
+            const sup = item.superseded_by ? ` -> superseded_by=${item.superseded_by}` : "";
+            console.log(`  ${item.subscriber}: pending=${item.pending_count} processing=${item.processing_count} state=${item.registration_state}${sup}`);
+          }
+        }
+        return { orphans };
+      }
+    case "drain":
+      {
+        const positionals = cmdArgs.filter((a) => !String(a).startsWith("--"));
+        const json = cmdArgs.includes("--json");
+        const [fromSub, toSub] = positionals;
+        if (!fromSub || !toSub) {
+          throw new Error("Usage: ufoo bus drain <from-subscriber> <to-subscriber> [--json]");
+        }
+        const res = drainOrphanQueue(eventBus.projectRoot, fromSub, toSub);
+        if (json) {
+          console.log(JSON.stringify(res, null, 2));
+        } else {
+          console.log(`Drained ${res.migrated} message(s) from ${res.from} -> ${res.to} (skipped duplicates: ${res.skipped_duplicates})`);
+        }
+        return res;
+      }
     case "status":
-      await eventBus.status();
+      await eventBus.status({ json: cmdArgs.includes("--json") });
       return {};
     case "resolve":
       await eventBus.resolve(cmdArgs[0], cmdArgs[1]);
@@ -291,5 +464,6 @@ async function runBusCoreCommand(eventBus, cmd, cmdArgs = []) {
 module.exports = {
   resolveAckArgs,
   resolvePollSubscriber,
+  resolveWaitArgs,
   runBusCoreCommand,
 };

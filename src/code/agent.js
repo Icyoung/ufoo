@@ -387,6 +387,7 @@ function normalizeToolLogEvent(event = {}) {
   return {
     type: "tool",
     tool,
+    ...(event.logicalName && { logicalName: event.logicalName }),
     phase: normalizedPhase,
     args,
     error,
@@ -683,6 +684,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
     }
     return state.contextMeter;
   };
+  const taskDeadlineMs = Date.now() + timeoutMs;
   const invokeNative = (sessionIdValue = "", timeoutOverrideMs = timeoutMs) => {
     toolEventsThisAttempt = 0;
     const historyMessages = assembled.messages;
@@ -702,6 +704,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
       messages: historyMessages,
       sessionId: String(sessionIdValue || state.sessionId || ""),
       timeoutMs: timeoutOverrideMs,
+      taskDeadlineMs,
       maxToolCalls: state.maxToolCalls,
       onStreamDelta: onStream,
       onThinkingDelta,

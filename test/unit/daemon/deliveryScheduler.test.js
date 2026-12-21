@@ -793,4 +793,103 @@ describe("DeliveryScheduler", () => {
       fs.rmSync(projectRoot, { recursive: true, force: true });
     }
   });
+
+  test("delivers to an MCP-registered Codex Desktop thread bound with codex_app_server when wait_for_message is not active", async () => {
+    const threadId = "01a287f2-bf78-7a92-92aa-945856e59e40";
+    const event = {
+      seq: 19,
+      event: "message",
+      publisher: "ufoo-agent",
+      data: { message: "Review PR [MARKER-19]" },
+    };
+    const queue = makeQueue(event);
+    const injector = { inject: jest.fn() };
+    const deliverCodexAppServer = jest.fn().mockResolvedValue({ queued: true, resumed: true, thread_id: threadId });
+    const emitDelivery = jest.fn().mockResolvedValue(undefined);
+    const markWorking = jest.fn();
+    let pollActive = false;
+
+    const scheduler = new DeliveryScheduler("/tmp/project", {
+      injector,
+      deliverCodexAppServer,
+      isPollLeaseActive: () => pollActive,
+      queueFactory: () => queue,
+      readAgents: () => ({
+        agents: {
+          "codex:desktop1": {
+            status: "active",
+            activity_state: "ready",
+            launch_mode: "mcp",
+            mcp_bridge: true,
+            provider_session_id: threadId,
+            native_delivery: "codex_app_server",
+            native_delivery_ready: true,
+          },
+        },
+      }),
+      emitDelivery,
+      markWorking,
+    });
+
+    // Scheduled in tick sweep even though mcp_bridge === true
+    expect(scheduler.listPendingSubscribers()).toEqual(["codex:desktop1"]);
+
+    // While wait_for_message holds the poll lease, do not enqueue a duplicate turn
+    pollActive = true;
+    const deferred = await scheduler.deliverSubscriber("codex:desktop1");
+    expect(deferred).toMatchObject({ ok: true, delivered: 0, deferred: true, reason: "wait_for_message_active" });
+    expect(deliverCodexAppServer).not.toHaveBeenCalled();
+
+    // Once the turn ends and wait_for_message is not active, deliver directly via codex_app_server
+    pollActive = false;
+    const delivered = await scheduler.deliverSubscriber("codex:desktop1");
+    expect(delivered).toMatchObject({ ok: true, delivered: 1 });
+    expect(injector.inject).not.toHaveBeenCalled();
+    expect(deliverCodexAppServer).toHaveBeenCalledTimes(1);
+    expect(deliverCodexAppServer).toHaveBeenCalledWith(expect.objectContaining({
+      projectRoot: "/tmp/project",
+      subscriber: "codex:desktop1",
+      threadId,
+      command: "[ufoo]<from:ufoo-agent>\nReview PR [MARKER-19]",
+      deliveryId: "codex:desktop1:seq:19",
+      through_seq: 19,
+    }));
+    expect(queue.completeClaim).toHaveBeenCalledWith(queue.claim);
+    // Codex app-server handoff confirms host queue + resume RPC, never forging working before real turn/report evidence.
+    expect(markWorking).not.toHaveBeenCalled();
+    expect(emitDelivery).toHaveBeenCalledWith(expect.objectContaining({
+      subscriber: "codex:desktop1",
+      status: "ok",
+      host_accepted: true,
+      wake_state: "resume_requested",
+    }));
+  });
+
+  test("defers bound codex_app_server MCP subscriber when native_delivery_ready is false", async () => {
+    const queue = makeQueue({ seq: 20, event: "message", data: { message: "wait until ready" } });
+    const deliverCodexAppServer = jest.fn();
+    const scheduler = new DeliveryScheduler("/tmp/project", {
+      deliverCodexAppServer,
+      isPollLeaseActive: () => false,
+      queueFactory: () => queue,
+      readAgents: () => ({
+        agents: {
+          "codex:desktop2": {
+            status: "active",
+            activity_state: "ready",
+            launch_mode: "mcp",
+            mcp_bridge: true,
+            provider_session_id: "01a287f2-bf78-7a92-92aa-945856e59e40",
+            native_delivery: "codex_app_server",
+            native_delivery_ready: false,
+          },
+        },
+      }),
+    });
+
+    const result = await scheduler.deliverSubscriber("codex:desktop2");
+    expect(result).toMatchObject({ ok: true, delivered: 0, deferred: true, reason: "native_not_ready" });
+    expect(deliverCodexAppServer).not.toHaveBeenCalled();
+    expect(queue.claimNext).not.toHaveBeenCalled();
+  });
 });

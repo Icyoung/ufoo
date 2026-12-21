@@ -105,13 +105,12 @@ describe("recoverable tool failure protection", () => {
     expect(historyUnits(result.messages).every((u) => u.complete)).toBe(true);
   });
 
-  test("legacy tool commands obey the same limit and cannot execute in the closing response", async () => {
-    const fixture = setup({ policies: [{ legacyCommand: () => ({ tool: "probe", args: {}, resultType: "probe_result" }) }] });
-    fixture.runTurn.mockImplementation(async ({ tools }) => ({ text: tools.length ? "legacy command" : "stopped", toolCalls: [] }));
-    const result = await fixture.run();
-    expect(fixture.execute).toHaveBeenCalledTimes(5);
-    expect(result.finalText).toBe("stopped");
-    expect(result.stopReason).toBe("tool_error_budget_exceeded");
+  test("assistant text cannot execute tool commands", async () => {
+    const fixture = setup({ policies: [{ legacyCommand: () => ({ tool: "probe", args: {} }) }] });
+    fixture.runTurn.mockResolvedValue({ text: "legacy command", toolCalls: [] });
+    await fixture.run();
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.runTurn).toHaveBeenCalledTimes(1);
   });
 
   test("fatal tool exceptions remain fatal without executing a closing request", async () => {

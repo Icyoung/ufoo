@@ -79,11 +79,11 @@ function createOpenAiChatTransport(deps = {}) {
         });
       }
     },
-    prepareToolCalls({ messages, turnResult, toolCalls }) {
+    prepareToolCalls({ messages, turnResult, toolCalls, exactNames = false }) {
       const assistantToolCalls = [];
       for (const call of toolCalls) {
         const callId = String(call.id || `call_${randomUUID()}`);
-        const name = normalizeToolName(call.function.name || "");
+        const name = exactNames ? call.function.name : normalizeToolName(call.function.name || "");
         const args = normalizeToolCallArgs(call.function.arguments || "");
 
         assistantToolCalls.push({
@@ -105,7 +105,8 @@ function createOpenAiChatTransport(deps = {}) {
         tool_calls: assistantToolCalls,
       });
 
-      return assistantToolCalls.map((toolCall) => ({
+      return assistantToolCalls.map((toolCall, index) => ({
+        ...(exactNames && { rawArguments: toolCalls[index].function?.arguments }),
         name: toolCall.function.name,
         args: normalizeToolCallArgs(toolCall.function.arguments),
         source: toolCall,

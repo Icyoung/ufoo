@@ -8,7 +8,7 @@ const { normalizeTopic } = require("./turnIndexStore");
 
 const WRITE_TOOLS = new Set([
   "write",
-  "write_file",
+  "write_file", "files__append",
   "edit",
   "edit_file",
   "multi_edit",
@@ -22,7 +22,7 @@ const WRITE_TOOLS = new Set([
 const READ_TOOLS = new Set([
   "read",
   "read_file",
-  "read_image",
+  "read_image", "view_image", "history__read_tool_output",
   "view_file",
   "grep",
   "search",

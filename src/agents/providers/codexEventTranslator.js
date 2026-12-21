@@ -21,6 +21,41 @@ function getTextFromItem(item) {
   return "";
 }
 
+const MCP_APPROVAL_ERROR_PATTERNS = [
+  /interactive approval is unavailable in exec mode/i,
+  /MCP tool call requires approval,\s*but approval policy is never/i,
+  /MCP tool call blocked by app configuration/i,
+];
+
+function extractErrorMessage(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  if (typeof err.message === "string") return err.message;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
+function classifyCodexApprovalError(err, { server = "", tool = "" } = {}) {
+  const message = extractErrorMessage(err);
+  if (!message) return null;
+  if (!MCP_APPROVAL_ERROR_PATTERNS.some((re) => re.test(message))) return null;
+  const cleanServer = String(server || "").trim();
+  const cleanTool = String(tool || "").trim();
+  const targetLabel = cleanServer && cleanTool ? `${cleanServer}.${cleanTool}` : (cleanServer || cleanTool || "mcp tool");
+  return {
+    code: "mcp_interactive_approval_unavailable",
+    server: cleanServer,
+    tool: cleanTool,
+    retryable: false,
+    requires_policy_change: true,
+    remediation: `Non-interactive Codex worker cannot show interactive MCP approval for ${targetLabel}. Add an exact user-level read-only tool allowlist in ~/.ufoo/config.json (workerMcpApprovedTools) or ~/.codex/config.toml ([mcp_servers.<server>.tools.<tool>] approval_mode = "approve"). Write tools remain gated.`,
+    raw_error: message,
+  };
+}
+
 function createCodexEventState() {
   return { items: new Map(), finalText: "" };
 }
@@ -49,14 +84,25 @@ function normalizeCodexEvent(event = {}, state = createCodexEventState()) {
 
   if (type === "turn.failed") {
     const error = event.error || {};
+    const errText = typeof error.message === "string" ? error.message : String(error || "turn failed");
+    const classification = classifyCodexApprovalError(errText);
     return {
       type: "turn_failed",
       turnId: event.turn_id || event.turnId || "",
-      error: typeof error.message === "string" ? error.message : String(error || "turn failed"),
+      error: errText,
+      ...(classification ? { error_classification: classification } : {}),
     };
   }
 
-  if (type === "error") return { type: "turn_failed", error: String(event.message || "Codex stream failed") };
+  if (type === "error") {
+    const errText = String(event.message || "Codex stream failed");
+    const classification = classifyCodexApprovalError(errText);
+    return {
+      type: "turn_failed",
+      error: errText,
+      ...(classification ? { error_classification: classification } : {}),
+    };
+  }
 
   if (["item.started", "item.updated", "item.completed"].includes(type)) {
     const item = event.item || {};
@@ -110,14 +156,21 @@ function normalizeCodexEvent(event = {}, state = createCodexEventState()) {
         const output = itemType === "command_execution" ? String(item.aggregated_output || "") : item.result || item.error || "";
         const delta = typeof output === "string" && output.startsWith(previous.output || "")
           ? output.slice((previous.output || "").length) : output;
+        const classification = itemType === "mcp_tool_call" && (item.error || item.status === "failed")
+          ? classifyCodexApprovalError(item.error || output, {
+            server: item.server || previous.server || "",
+            tool: item.tool || previous.tool || "",
+          })
+          : null;
         remember({ output, completed: type === "item.completed" });
         if (!delta && type !== "item.completed") return null;
         return {
           type: "tool_result",
           toolCallId: key,
-          output: delta,
+          output: classification ? { ...classification, message: extractErrorMessage(item.error || delta) } : delta,
           ...(item.exit_code !== undefined ? { exitCode: item.exit_code } : {}),
           ...(item.status === "failed" || item.error ? { is_error: true } : {}),
+          ...(classification ? { error_classification: classification } : {}),
           status: item.status || "",
         };
       }
@@ -137,20 +190,27 @@ function normalizeCodexEvent(event = {}, state = createCodexEventState()) {
       };
       if (type === "item.completed" && ["command_execution", "mcp_tool_call"].includes(itemType)) {
         const output = itemType === "command_execution" ? String(item.aggregated_output || "") : item.result || item.error || "";
-        remember({ started: true, output, completed: true });
+        const classification = itemType === "mcp_tool_call" && (item.error || item.status === "failed")
+          ? classifyCodexApprovalError(item.error || output, {
+            server: item.server || "",
+            tool: item.tool || "",
+          })
+          : null;
+        remember({ started: true, output, completed: true, server: item.server || "", tool: item.tool || "" });
         return [
           started,
           {
             type: "tool_result",
             toolCallId: started.toolCallId,
-            output,
+            output: classification ? { ...classification, message: extractErrorMessage(item.error || output) } : output,
             ...(item.exit_code !== undefined ? { exitCode: item.exit_code } : {}),
             ...(item.status === "failed" || item.error ? { is_error: true } : {}),
+            ...(classification ? { error_classification: classification } : {}),
             status: item.status || "completed",
           },
         ];
       }
-      remember({ started: true, output: "" });
+      remember({ started: true, output: "", server: item.server || "", tool: item.tool || "" });
       return started;
     }
 
@@ -167,6 +227,7 @@ function normalizeCodexEvent(event = {}, state = createCodexEventState()) {
 }
 
 module.exports = {
+  classifyCodexApprovalError,
   createCodexEventState,
   normalizeCodexEvent,
 };

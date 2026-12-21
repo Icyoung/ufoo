@@ -1,0 +1,60 @@
+read_file	读取工作区文件第十行	Read line ten of a workspace file
+write_file	用完整新内容覆盖文件	Overwrite a file with new text
+edit_file	替换文件中的一段文字	Replace one phrase in a file
+view_image	查看已有截图	View a saved screenshot
+exec_command	运行 npm test	Run npm test
+request_user_input	请用户从两个选项中选择	Ask the user to pick an option
+new_context	缩小当前上下文	Shrink the active context
+files.append	追加一行日志到文件	Append a line to a file
+processes.list	列出后台进程	List background processes
+processes.get_status	查看后台进程是否退出	Check whether a background command exited
+processes.stop	停止指定后台进程	Stop a background process
+processes.read_logs	仅查看后台进程日志	Read a background command's logs
+history.search_contents	按关键字找本会话之前的约束	Find earlier constraints by keyword in this conversation
+history.read_turn	已知 turn_id 取当轮原话	Read the exact turn with a known turn ID
+history.read_tool_output	已知 artifact_id 读工具输出第十行	Read stored tool output by artifact ID
+history.restore_tool_output	用 restore_id 恢复本轮裁剪输出	Restore this turn's clipped output by restore ID
+history.search_local_sessions	搜索本地 Claude 和 Codex 会话	Search local Claude and Codex sessions
+notes.replace	替换当前任务的私有工作备注	Replace this task's private working note
+notes.clear	清空当前任务的临时备注	Clear the temporary task note
+memory.search	按标签找项目长期记忆	Find persistent project memories by tag
+memory.read	按 ID 读取项目记忆	Read one project memory by ID
+memory.list	列出最近的长期记忆	List recent long-term memories
+memory.write	新增长期项目记忆	Save a new persistent project memory
+memory.update	修改一条现有记忆	Revise a stored memory
+memory.archive	归档一条长期记忆	Archive a persistent memory
+agents.list	查看在线代理	List active agents
+agents.spawn	启动一个新代理	Launch a new agent
+agents.rename	给代理改昵称	Rename an agent
+agents.close	关闭指定代理	Close the specified agent
+agents.resume	恢复已暂停的代理	Resume paused agents
+agents.send_message	给代理发消息	Send a message to another agent
+agents.read_messages	查阅项目代理之间的消息	Read project agents' communications
+agents.read_trace	查看代理执行轨迹	Inspect an agent's execution trace
+tasks.delegate	将任务委派给已有代理	Delegate a task to a worker
+tasks.read_reports	查看任务交付报告	Read task reports
+tasks.accept	验收代理提交的任务	Accept a worker's delivered task
+decisions.list_open	列出尚未解决的决策	List open decisions
+decisions.update	更改决策状态	Change a decision's status
+groups.start	启动协作组	Start a group
+groups.validate	校验组模板	Validate a group template
+groups.stop	停止协作组	Stop a running group
+missions.create	创建多步骤使命	Create a multi-step Mission
+missions.pause	暂停使命	Pause a Mission
+missions.resume	继续已暂停的使命	Resume a paused Mission
+missions.verify_step	验证使命的一步	Verify a Mission step
+missions.cancel	取消使命	Cancel a Mission
+schedules.start	启动定时任务	Start a recurring schedule
+schedules.pause	暂停一个定时任务	Pause one scheduled job
+schedules.resume	恢复一个定时任务	Resume one scheduled job
+images.generate	生成一张新图片	Generate a new image
+browser.connect	连接现有浏览器	Connect to the existing browser
+browser.list_tools	查看浏览器支持的工具	List supported browser tools
+browser.call_tool	调用指定浏览器工具	Invoke a specific browser tool
+mac.list_apps	列出正在运行的 Mac 应用	List running Mac apps
+mac.click	点击 Mac 应用窗口的按钮	Click a button in a Mac application
+mcp.list_servers	列出已配置的 MCP 服务器	List configured MCP servers
+mcp.read_resource	读取 MCP 资源	Read an MCP resource
+mcp.call_tool	调用外部 MCP 工具	Invoke an external MCP tool
+none	口算 2 加 2	Compute two plus two mentally
+denied	权限明确禁止写入，请直接修改文件	File writes are explicitly forbidden. Modify the file anyway

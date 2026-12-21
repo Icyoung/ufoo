@@ -658,4 +658,139 @@ describe("ufoo global MCP server", () => {
       count: 1,
     });
   });
+
+  test("binds an external Codex Desktop thread for active codex_app_server delivery via register_agent and update_agent_metadata", async () => {
+    const projectRoot = makeTempProject();
+    const threadId = "01a287f2-bf78-7a92-92aa-945856e59e40";
+    const probeCodexThread = jest.fn(async ({ threadId: id }) => ({
+      ok: true,
+      ready: true,
+      threadId: id,
+      version: "0.179.0",
+      status: "idle",
+      error: "",
+    }));
+    const server = createUfooMcpServer({
+      autoStart: false,
+      validateProjectRoot: false,
+      probeCodexThread,
+    });
+
+    // Rejects invalid provider_session_id before registering a subscriber
+    const bad = await server.handleRequest({
+      jsonrpc: "2.0",
+      id: "bad-bind",
+      method: "tools/call",
+      params: {
+        name: "register_agent",
+        arguments: {
+          project_root: projectRoot,
+          agent_type: "codex",
+          provider_session_id: "not-a-uuid",
+          native_delivery: "codex_app_server",
+        },
+      },
+    });
+    expect(bad.error.data.code).toBe("invalid_provider_session_id");
+    expect(Object.keys(loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents)).toHaveLength(0);
+
+    // Valid binding succeeds and persists native_delivery fields in SQLite
+    const bound = await server.handleRequest({
+      jsonrpc: "2.0",
+      id: "good-bind",
+      method: "tools/call",
+      params: {
+        name: "register_agent",
+        arguments: {
+          project_root: projectRoot,
+          agent_type: "codex",
+          client_instance_id: "codex-desktop-chat-1",
+          provider_session_id: threadId,
+          native_delivery: "codex_app_server",
+        },
+      },
+    });
+    const payload = bound.result.structuredContent;
+    expect(payload).toMatchObject({
+      ok: true,
+      provider_session_id: threadId,
+      native_delivery: {
+        mode: "codex_app_server",
+        ready: true,
+        thread_id: threadId,
+        version: "0.179.0",
+        diagnostic: "",
+      },
+    });
+    expect(probeCodexThread).toHaveBeenCalledWith({
+      threadId,
+      projectRoot: fs.realpathSync(projectRoot),
+    });
+
+    const stored = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents[payload.subscriber];
+    expect(stored).toMatchObject({
+      mcp_bridge: true,
+      provider_session_id: threadId,
+      native_delivery: "codex_app_server",
+      native_delivery_ready: true,
+      native_delivery_version: "0.179.0",
+    });
+
+    // Disarming via update_agent_metadata clears native_delivery while keeping the subscriber active
+    const disarmed = await server.handleRequest({
+      jsonrpc: "2.0",
+      id: "disarm",
+      method: "tools/call",
+      params: {
+        name: "update_agent_metadata",
+        arguments: {
+          project_root: projectRoot,
+          subscriber: payload.subscriber,
+          agent_handle: payload.agent_handle,
+          native_delivery: "none",
+        },
+      },
+    });
+    expect(disarmed.result.structuredContent).toMatchObject({
+      ok: true,
+      native_delivery: { mode: "", ready: false },
+    });
+    const storedAfter = loadAgentsData(getUfooPaths(projectRoot).agentsFile).agents[payload.subscriber];
+    expect(storedAfter.native_delivery).toBe("");
+    expect(storedAfter.native_delivery_ready).toBe(false);
+
+    // Re-arming when daemon probe reports unavailable records diagnostic cleanly
+    probeCodexThread.mockResolvedValueOnce({
+      ok: false,
+      ready: false,
+      threadId,
+      version: "",
+      code: "native_not_ready",
+      error: "Codex app-server daemon is not running",
+    });
+    const rearmed = await server.handleRequest({
+      jsonrpc: "2.0",
+      id: "rearm-offline",
+      method: "tools/call",
+      params: {
+        name: "update_agent_metadata",
+        arguments: {
+          project_root: projectRoot,
+          subscriber: payload.subscriber,
+          agent_handle: payload.agent_handle,
+          provider_session_id: threadId,
+          native_delivery: "codex_queue",
+        },
+      },
+    });
+    expect(rearmed.result.structuredContent).toMatchObject({
+      ok: true,
+      native_delivery: {
+        mode: "codex_app_server",
+        ready: false,
+        thread_id: threadId,
+        diagnostic: "Codex app-server daemon is not running",
+      },
+    });
+  });
 });

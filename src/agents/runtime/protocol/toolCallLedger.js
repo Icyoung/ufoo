@@ -91,6 +91,7 @@ function declareCalls(ledger, calls = []) {
     ledger.calls[callId] = {
       callId,
       name,
+      ...entry.identity,
       argsDigest: digestValue(entry.args == null ? {} : entry.args),
       state: "declared",
       resultDigest: "",

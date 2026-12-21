@@ -93,7 +93,7 @@ function createInternalCodingThread(options = {}) {
         if (event.phase === "start") {
           const id = String(event.callId || event.toolCallId || event.id || `native-tool-${randomUUID()}`);
           stack.push(id); activeTools.set(key, stack);
-          push({ type: "tool_call", toolCallId: id, name: event.tool, args: event.args });
+          push({ type: "tool_call", toolCallId: id, name: event.tool, ...(event.logicalName && { logicalName: event.logicalName }), args: event.args });
         } else if (event.phase === "end" || event.phase === "error") {
           const id = stack.pop() || String(event.callId || event.toolCallId || event.id || `native-tool-${++toolSequence}`);
           if (!stack.length) activeTools.delete(key);

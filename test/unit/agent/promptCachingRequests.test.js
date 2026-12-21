@@ -97,7 +97,7 @@ describe("prompt caching across both native entry points", () => {
       calls.push(request);
       if (calls.length > 1) return responsesResult(request, "done");
       return new Response(JSON.stringify({ object: "response", status: "completed", model, output: [
-        { type: "function_call", call_id: "question", name: "ask_user",
+        { type: "function_call", call_id: "question", name: "request_user_input",
           arguments: JSON.stringify({ kind: "choice", prompt: "Which module?", options: ["parser", "lexer"] }) },
       ] }), { headers: { "content-type": "application/json" } });
     });
@@ -121,12 +121,13 @@ describe("prompt caching across both native entry points", () => {
     for (const req of requests.slice(0, 2)) {
       const tools = req.tools.map(tool => tool.name);
       expect(req.instructions).toContain("ufoo delegated assignment");
-      expect(tools).toEqual(expect.arrayContaining(["ask_user", "recall_turn", "bash", "edit"]));
-      expect(tools).not.toContain("task_run");
-      expect(tools).not.toContain("plan_graph");
+      expect(tools).toEqual(expect.arrayContaining(["request_user_input", "history__read_turn", "exec_command", "edit_file"]));
+      expect(tools).not.toContain("tasks__start");
+      expect(req.tools.find(t => t.name === "tools__search").parameters.properties.query.enum).not.toContain("plans");
     }
     expect(requests[2].instructions).not.toContain("ufoo delegated assignment");
-    expect(requests[2].tools.map(t => t.name)).toEqual(expect.arrayContaining(["plan_graph", "task_run"]));
+    expect(requests[2].tools.find(t => t.name === "tools__search").parameters.properties.query.enum).toContain("plans");
+    expect(requests[2].tools.map(t => t.name)).toEqual(expect.arrayContaining(["tools__search", "tasks__start"]));
   });
 
   test("empty native sessions skip shell checks and pick up a new legacy decision", async () => {
@@ -161,7 +162,7 @@ describe("prompt caching across both native entry points", () => {
         const filler = cacheStrategy === "stable-prefix" && calls.length <= 8 ? " more".repeat(2400) : "ok";
         if (!args) return responsesResult(request, calls.length === 1 ? "ordinary words ".repeat(360) + marker + " the rest".repeat(50) : filler);
         return new Response(JSON.stringify({ object: "response", status: "completed",
-          output: [{ type: "function_call", name: "recall_turn", call_id: "read-" + calls.length, arguments: JSON.stringify(args) }] }),
+          output: [{ type: "function_call", name: args.mode === "search" ? "history__search_contents" : "history__read_turn", call_id: "read-" + calls.length, arguments: JSON.stringify({ ...args, mode: undefined }) }] }),
         { headers: { "content-type": "application/json" } });
       });
       await run("Remember the Rivermill table.", "first");
@@ -324,9 +325,9 @@ describe("prompt caching across both native entry points", () => {
     const question = start === "codex"
       ? { object: "response", status: "completed", model, output: [
           { type: "reasoning", id: "prior", encrypted_content: "previous-cipher", summary: [] },
-          { type: "function_call", call_id: "question", name: "ask_user", arguments: JSON.stringify(input) },
+          { type: "function_call", call_id: "question", name: "request_user_input", arguments: JSON.stringify(input) },
         ] }
-      : { content: [{ type: "tool_use", id: "question", name: "ask_user", input }], usage: {} };
+      : { content: [{ type: "tool_use", id: "question", name: "request_user_input", input }], usage: {} };
     global.fetch = jest.fn().mockResolvedValueOnce(json(question)).mockResolvedValueOnce(next === "claude"
       ? json({ content: [{ type: "text", text: "Continuing." }], usage: {} })
       : responsesResult({ model }, "Continuing."));
@@ -339,13 +340,13 @@ describe("prompt caching across both native entry points", () => {
     const request = JSON.parse(global.fetch.mock.calls[1][1].body);
     if (next === "claude") {
       expect(request.messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "tool_use", id: "question", name: "ask_user" }),
+        expect.objectContaining({ type: "tool_use", id: "question", name: "request_user_input" }),
         expect.objectContaining({ type: "tool_result", tool_use_id: "question", content: expect.stringContaining("parser") }),
       ]));
       expect(JSON.stringify(request.messages)).not.toContain("previous-cipher");
     } else {
       expect(request.input).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "function_call", call_id: "question", name: "ask_user" }),
+        expect.objectContaining({ type: "function_call", call_id: "question", name: "request_user_input" }),
         expect.objectContaining({ type: "function_call_output", call_id: "question", output: expect.stringContaining("parser") }),
       ]));
     }
@@ -356,8 +357,8 @@ describe("prompt caching across both native entry points", () => {
     const captures = {};
     const createHost = () => createAgentHost({ projectRoot: root, provider: "codex", model,
       contextPolicy: { cacheStrategy: "stable-prefix", backgroundEnrich: false, enableModelSelector: false } });
-    const read = { type: "function_call", call_id: "read-one", name: "read", arguments: '{"path":"report.txt"}' };
-    const ask = { type: "function_call", call_id: "ask-one", name: "ask_user", arguments: '{"kind":"choice","prompt":"Which file?","options":["a","b"]}' };
+    const read = { type: "function_call", call_id: "read-one", name: "read_file", arguments: '{"path":"report.txt"}' };
+    const ask = { type: "function_call", call_id: "ask-one", name: "request_user_input", arguments: '{"kind":"choice","prompt":"Which file?","options":["a","b"]}' };
     fs.writeFileSync(path.join(root, "report.txt"), "review report");
     for (const restart of [false, true]) {
       const comparisonSession = restart ? "reopened" : "continuous";

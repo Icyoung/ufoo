@@ -35,12 +35,30 @@ capabilities from the Agent type or subscriber prefix.
   identity. That helper-local export does not change the already selected
   external delivery mode and must not be treated as wrapper evidence.
 - **Antigravity App (`agy app`)**: when no `UFOO_SUBSCRIBER_ID` is inherited,
-  use the Method A background exit-on-message waiter after MCP
-  `register_agent`: launch one background `run_command` loop that polls
-  `ufoo bus check "<subscriber-id>"` (without exposing `agent_handle`) and
-  exits `0` only when `[ufoo]` output appears. Idle loops emit nothing and
-  consume zero tokens; on exit-wakeup, handle the batch, acknowledge via MCP
-  `ack_bus` (`through_seq`), and re-arm one background waiter.
+  pass this conversation's stable ID (`$ANTIGRAVITY_CONVERSATION_ID`) as
+  `client_instance_id` on MCP `register_agent` so daemon restarts recover the
+  same subscriber and rotate `registration_generation` cleanly. Then launch one
+  background `run_command` running the authenticated first-class waiter using
+  the returned `wait_token_file` (never pass `agent_handle` or raw tokens in
+  argv/logs, and never use a `while true; ufoo bus check` loop):
+
+  ```bash
+  ufoo bus wait "<subscriber-id>" --replace --token-file "<wait-token-file>" --json
+  ```
+
+  The waiter survives transient daemon restarts automatically, consumes zero
+  tokens while idle, and exits with a structured JSON payload:
+  - Exit `0`: actionable message batch arrived (includes explicit `seq` and
+    `ack_through_seq`); handle the batch, call MCP `ack_bus` with
+    `through_seq`, and re-arm **one** `ufoo bus wait` with `--replace`.
+  - Exit `41` (`superseded`): identity was replaced by a newer registration —
+    **do not** re-arm a waiter for the old subscriber.
+  - Exit `42` (`inactive`/`expired`): re-register only if resident watching is
+    still requested.
+  - Exit `43` (`replaced`): another waiter already owns this session's lease —
+    **do not** re-arm a duplicate waiter.
+  Registration or message enqueue never implies the target has an armed wake
+  channel; verify `wake_state: "armed"` via `list_agents`.
 
 In the sections below, `<subscriber-id>` means the wrapper-provided
 `UFOO_SUBSCRIBER_ID` or the subscriber returned by MCP. `<agent-handle>` means

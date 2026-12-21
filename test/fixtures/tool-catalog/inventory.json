@@ -1,0 +1,877 @@
+{
+  "main": [
+    {
+      "name": "read",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "read_file"
+      ]
+    },
+    {
+      "name": "read_image",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "view_image"
+      ]
+    },
+    {
+      "name": "write",
+      "capability": "coding",
+      "permissions": [
+        "workspace.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "write_file",
+        "files.append"
+      ]
+    },
+    {
+      "name": "edit",
+      "capability": "coding",
+      "permissions": [
+        "workspace.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "edit_file"
+      ]
+    },
+    {
+      "name": "bash",
+      "capability": "coding",
+      "permissions": [
+        "workspace.execute"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "exec_command",
+        "processes.get_status",
+        "processes.list",
+        "processes.read_logs",
+        "processes.stop"
+      ]
+    },
+    {
+      "name": "artifact_read",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "history.read_tool_output"
+      ]
+    },
+    {
+      "name": "update_task_note",
+      "capability": "planning",
+      "permissions": [
+        "task.note"
+      ],
+      "binding": "update_task_note",
+      "deferable": false,
+      "alone": true,
+      "actions": [
+        "notes.clear",
+        "notes.replace"
+      ]
+    },
+    {
+      "name": "new_context",
+      "capability": "planning",
+      "permissions": [
+        "context.compact"
+      ],
+      "binding": "new_context",
+      "deferable": false,
+      "alone": true,
+      "actions": [
+        "new_context",
+        "history.restore_tool_output"
+      ]
+    },
+    {
+      "name": "ask_user",
+      "capability": "planning",
+      "permissions": [
+        "interaction.request"
+      ],
+      "deferable": true,
+      "alone": true,
+      "actions": [
+        "request_user_input"
+      ]
+    },
+    {
+      "name": "recall_turn",
+      "capability": "turn-recall",
+      "permissions": [],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "history.read_turn",
+        "history.search_contents"
+      ]
+    },
+    {
+      "name": "browser",
+      "capability": "browser",
+      "permissions": [
+        "browser.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "browser.call_tool",
+        "browser.connect",
+        "browser.disconnect",
+        "browser.list_tools",
+        "browser.status"
+      ]
+    },
+    {
+      "name": "mac_app",
+      "capability": "mac-app",
+      "permissions": [
+        "mac.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "mac.ax_action",
+        "mac.click",
+        "mac.double_click",
+        "mac.drag",
+        "mac.focus_app",
+        "mac.launch_app",
+        "mac.list_apps",
+        "mac.list_windows",
+        "mac.manage_window",
+        "mac.move",
+        "mac.press_key",
+        "mac.release",
+        "mac.resume_control",
+        "mac.right_click",
+        "mac.screenshot",
+        "mac.scroll",
+        "mac.snapshot",
+        "mac.status",
+        "mac.type",
+        "mac.wait"
+      ]
+    },
+    {
+      "name": "generate_image",
+      "capability": "image-generation",
+      "permissions": [
+        "workspace.read",
+        "workspace.write"
+      ],
+      "binding": "generate_image",
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "images.generate"
+      ]
+    },
+    {
+      "name": "mcp",
+      "capability": "mcp",
+      "permissions": [
+        "mcp.call"
+      ],
+      "binding": "mcp",
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "mcp.call_tool",
+        "mcp.disconnect",
+        "mcp.get_prompt",
+        "mcp.list_prompts",
+        "mcp.list_resources",
+        "mcp.list_servers",
+        "mcp.list_tools",
+        "mcp.read_resource"
+      ]
+    },
+    {
+      "name": "list_agents",
+      "capability": "agent-management",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.list"
+      ]
+    },
+    {
+      "name": "launch_agent",
+      "capability": "agent-management",
+      "permissions": [
+        "agents.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.spawn"
+      ]
+    },
+    {
+      "name": "rename_agent",
+      "capability": "agent-management",
+      "permissions": [
+        "agents.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.rename"
+      ]
+    },
+    {
+      "name": "close_agent",
+      "capability": "agent-management",
+      "permissions": [
+        "agents.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.close"
+      ]
+    },
+    {
+      "name": "delegate_task",
+      "capability": "agent-management",
+      "permissions": [
+        "agents.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "tasks.delegate"
+      ]
+    },
+    {
+      "name": "resume_agents",
+      "capability": "agent-management",
+      "permissions": [
+        "agents.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.inspect_resume",
+        "agents.resume"
+      ]
+    },
+    {
+      "name": "read_agent_history",
+      "capability": "agent-routing",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.read_messages"
+      ]
+    },
+    {
+      "name": "read_open_decisions",
+      "capability": "agent-routing",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "decisions.list_open"
+      ]
+    },
+    {
+      "name": "dispatch_message",
+      "capability": "agent-routing",
+      "permissions": [
+        "coordination.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.send_message"
+      ]
+    },
+    {
+      "name": "update_decision",
+      "capability": "agent-routing",
+      "permissions": [
+        "coordination.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "decisions.update"
+      ]
+    },
+    {
+      "name": "read_project_registry",
+      "capability": "project-discovery",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "projects.list"
+      ]
+    },
+    {
+      "name": "remember",
+      "capability": "shared-memory",
+      "permissions": [
+        "memory.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "memory.write"
+      ]
+    },
+    {
+      "name": "recall",
+      "capability": "shared-memory",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "memory.list",
+        "memory.read",
+        "memory.search"
+      ]
+    },
+    {
+      "name": "search_history",
+      "capability": "shared-memory",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "history.search_local_sessions"
+      ]
+    },
+    {
+      "name": "edit_memory",
+      "capability": "shared-memory",
+      "permissions": [
+        "memory.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "memory.update"
+      ]
+    },
+    {
+      "name": "forget",
+      "capability": "shared-memory",
+      "permissions": [
+        "memory.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "memory.archive"
+      ]
+    },
+    {
+      "name": "read_agent_trace",
+      "capability": "task-reports",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "agents.read_trace"
+      ]
+    },
+    {
+      "name": "read_task_reports",
+      "capability": "task-reports",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "tasks.read_reports"
+      ]
+    },
+    {
+      "name": "accept_task",
+      "capability": "task-reports",
+      "permissions": [
+        "tasks.accept"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "tasks.accept"
+      ]
+    },
+    {
+      "name": "manage_group",
+      "capability": "groups",
+      "permissions": [
+        "groups.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "groups.start",
+        "groups.status",
+        "groups.stop",
+        "groups.validate"
+      ]
+    },
+    {
+      "name": "manage_mission",
+      "capability": "missions",
+      "permissions": [
+        "missions.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "missions.advance",
+        "missions.cancel",
+        "missions.create",
+        "missions.get",
+        "missions.list",
+        "missions.pause",
+        "missions.replan",
+        "missions.resume",
+        "missions.status",
+        "missions.update_step",
+        "missions.verify_step"
+      ]
+    },
+    {
+      "name": "manage_cron",
+      "capability": "scheduling",
+      "permissions": [
+        "schedules.manage"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "schedules.list",
+        "schedules.pause",
+        "schedules.pause_all",
+        "schedules.resume",
+        "schedules.resume_all",
+        "schedules.start",
+        "schedules.stop"
+      ]
+    }
+  ],
+  "ucode": [
+    {
+      "name": "read",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "read_file"
+      ]
+    },
+    {
+      "name": "read_image",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "view_image"
+      ]
+    },
+    {
+      "name": "write",
+      "capability": "coding",
+      "permissions": [
+        "workspace.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "write_file",
+        "files.append"
+      ]
+    },
+    {
+      "name": "edit",
+      "capability": "coding",
+      "permissions": [
+        "workspace.write"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "edit_file"
+      ]
+    },
+    {
+      "name": "bash",
+      "capability": "coding",
+      "permissions": [
+        "workspace.execute"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "exec_command",
+        "processes.get_status",
+        "processes.list",
+        "processes.read_logs",
+        "processes.stop"
+      ]
+    },
+    {
+      "name": "artifact_read",
+      "capability": "coding",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "history.read_tool_output"
+      ]
+    },
+    {
+      "name": "update_task_note",
+      "capability": "planning",
+      "permissions": [
+        "task.note"
+      ],
+      "binding": "update_task_note",
+      "deferable": false,
+      "alone": true,
+      "actions": [
+        "notes.clear",
+        "notes.replace"
+      ]
+    },
+    {
+      "name": "new_context",
+      "capability": "planning",
+      "permissions": [
+        "context.compact"
+      ],
+      "binding": "new_context",
+      "deferable": false,
+      "alone": true,
+      "actions": [
+        "new_context",
+        "history.restore_tool_output"
+      ]
+    },
+    {
+      "name": "plan_graph",
+      "capability": "planning",
+      "permissions": [
+        "execution.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "plans.cancel_graph",
+        "plans.clear_graph",
+        "plans.control_graph",
+        "plans.create_graph",
+        "plans.patch_graph",
+        "plans.read_graph"
+      ]
+    },
+    {
+      "name": "task_run",
+      "capability": "planning",
+      "permissions": [
+        "execution.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "tasks.cancel",
+        "tasks.complete",
+        "tasks.fail",
+        "tasks.inspect",
+        "tasks.start"
+      ]
+    },
+    {
+      "name": "ask_user",
+      "capability": "planning",
+      "permissions": [
+        "interaction.request"
+      ],
+      "deferable": true,
+      "alone": true,
+      "actions": [
+        "request_user_input"
+      ]
+    },
+    {
+      "name": "recall_turn",
+      "capability": "turn-recall",
+      "permissions": [],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "history.read_turn",
+        "history.search_contents"
+      ]
+    },
+    {
+      "name": "browser",
+      "capability": "browser",
+      "permissions": [
+        "browser.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "browser.call_tool",
+        "browser.connect",
+        "browser.disconnect",
+        "browser.list_tools",
+        "browser.status"
+      ]
+    },
+    {
+      "name": "mac_app",
+      "capability": "mac-app",
+      "permissions": [
+        "mac.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "mac.ax_action",
+        "mac.click",
+        "mac.double_click",
+        "mac.drag",
+        "mac.focus_app",
+        "mac.launch_app",
+        "mac.list_apps",
+        "mac.list_windows",
+        "mac.manage_window",
+        "mac.move",
+        "mac.press_key",
+        "mac.release",
+        "mac.resume_control",
+        "mac.right_click",
+        "mac.screenshot",
+        "mac.scroll",
+        "mac.snapshot",
+        "mac.status",
+        "mac.type",
+        "mac.wait"
+      ]
+    },
+    {
+      "name": "generate_image",
+      "capability": "image-generation",
+      "permissions": [
+        "workspace.read",
+        "workspace.write"
+      ],
+      "binding": "generate_image",
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "images.generate"
+      ]
+    },
+    {
+      "name": "mcp",
+      "capability": "mcp",
+      "permissions": [
+        "mcp.call"
+      ],
+      "binding": "mcp",
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "mcp.call_tool",
+        "mcp.disconnect",
+        "mcp.get_prompt",
+        "mcp.list_prompts",
+        "mcp.list_resources",
+        "mcp.list_servers",
+        "mcp.list_tools",
+        "mcp.read_resource"
+      ]
+    }
+  ],
+  "global-router": [
+    {
+      "name": "read_project_registry",
+      "capability": "project-discovery",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "projects.list"
+      ]
+    },
+    {
+      "name": "read_portfolio_status",
+      "capability": "global-routing",
+      "permissions": [
+        "coordination.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "projects.read_status"
+      ]
+    },
+    {
+      "name": "control_project_automation",
+      "capability": "global-routing",
+      "permissions": [
+        "portfolio.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "projects.cancel_mission",
+        "projects.pause_automations",
+        "projects.pause_cron",
+        "projects.pause_mission",
+        "projects.resume_automations",
+        "projects.resume_cron",
+        "projects.resume_mission",
+        "projects.stop_cron"
+      ]
+    },
+    {
+      "name": "dispatch_to_project",
+      "capability": "global-routing",
+      "permissions": [
+        "portfolio.control"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "projects.dispatch"
+      ]
+    }
+  ],
+  "review": [
+    {
+      "name": "review_page",
+      "capability": "review-commit",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "review_page"
+      ]
+    },
+    {
+      "name": "review_index",
+      "capability": "review-commit",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "review_index"
+      ]
+    },
+    {
+      "name": "read_snapshot",
+      "capability": "review-commit",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "read_snapshot"
+      ]
+    },
+    {
+      "name": "search_snapshot",
+      "capability": "review-commit",
+      "permissions": [
+        "workspace.read"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "search_snapshot"
+      ]
+    },
+    {
+      "name": "finish_review",
+      "capability": "review-commit",
+      "permissions": [
+        "review.report"
+      ],
+      "deferable": false,
+      "alone": false,
+      "actions": [
+        "finish_review"
+      ]
+    }
+  ],
+  "sharedOnly": [
+    "ack_bus",
+    "read_agent_metrics",
+    "read_bus_summary",
+    "read_prompt_history",
+    "route_agent",
+    "search_memory"
+  ],
+  "candidates": [
+    "apply_patch",
+    "write_stdin",
+    "update_plan",
+    "notes.read",
+    "notes.append"
+  ]
+}

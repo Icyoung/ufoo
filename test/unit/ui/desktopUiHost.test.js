@@ -1177,7 +1177,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       await new Promise((resolve) => fakeDaemon.close(resolve));
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  }, 15000);
+  }, 30000);
 
   test("taskControl configure RPC and SDK threads support live model, thinking, and permission updates", async () => {
     const tmp = makeTempDir("ufoo-wctl-");

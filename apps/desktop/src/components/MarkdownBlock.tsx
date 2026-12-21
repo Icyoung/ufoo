@@ -352,7 +352,7 @@ function CodeFence({ lang, code }: { lang: string; code: string }) {
   };
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-white/[0.08] bg-ui-canvas shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <div className="my-2.5 min-w-0 max-w-full overflow-hidden rounded-xl border border-white/[0.08] bg-ui-canvas shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-[11px] text-zinc-400">
         <span className="font-mono lowercase tracking-wide">{lang || "code"}</span>
         <button
@@ -493,7 +493,7 @@ export function MarkdownBlock({ text, onOpenFile, renderImage }: MarkdownBlockPr
           className="my-1.5 space-y-1 pl-5 list-decimal marker:text-zinc-500"
         >
           {items.map((item, idx) => (
-            <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 selectable-text">
+            <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 [overflow-wrap:anywhere] selectable-text">
               {inline(item, `oli-${i}-${idx}`)}
             </li>
           ))}
@@ -511,7 +511,7 @@ export function MarkdownBlock({ text, onOpenFile, renderImage }: MarkdownBlockPr
       blocks.push(
         <ul key={`ul-${i}`} className="my-1.5 space-y-1 pl-4 list-disc marker:text-zinc-500">
           {items.map((item, idx) => (
-            <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 selectable-text">
+            <li key={idx} className="text-[13.5px] leading-[1.6] text-zinc-200 [overflow-wrap:anywhere] selectable-text">
               {inline(item, `li-${i}-${idx}`)}
             </li>
           ))}
@@ -529,7 +529,7 @@ export function MarkdownBlock({ text, onOpenFile, renderImage }: MarkdownBlockPr
       blocks.push(
         <blockquote
           key={`q-${i}`}
-          className="my-2 border-l-2 border-white/[0.22] bg-white/[0.02] py-1.5 pl-3 pr-2 text-[13px] text-zinc-300 rounded-r-lg selectable-text"
+          className="my-2 border-l-2 border-white/[0.22] bg-white/[0.02] py-1.5 pl-3 pr-2 text-[13px] text-zinc-300 [overflow-wrap:anywhere] rounded-r-lg selectable-text"
         >
           {inline(quoteLines.join(" "), `q-${i}`)}
         </blockquote>
@@ -556,7 +556,7 @@ export function MarkdownBlock({ text, onOpenFile, renderImage }: MarkdownBlockPr
       i += 1;
     }
     blocks.push(
-      <p key={`p-${i}`} className="my-1.5 text-[13.5px] leading-[1.62] text-zinc-200 selectable-text">
+      <p key={`p-${i}`} className="my-1.5 text-[13.5px] leading-[1.62] text-zinc-200 [overflow-wrap:anywhere] selectable-text">
         {paraLines.map((pl, idx) => (
           <React.Fragment key={idx}>
             {idx > 0 && <br />}

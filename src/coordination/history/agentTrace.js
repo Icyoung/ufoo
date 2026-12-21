@@ -5,6 +5,7 @@ const path = require("path");
 const { getUfooPaths } = require("../state/paths");
 const { loadAgentsData } = require("../state/agentsStore");
 const { redactSecrets } = require("../../runtime/privacy/redactor");
+const { withoutTaskNotes } = require("../../agents/runtime/context/taskNotes");
 const { normalizeTraceContext } = require("../../agents/runtime/protocol/traceContext");
 const { observationFingerprint } = require("../../agents/runtime/protocol/runObservation");
 const { describeRead } = require("../../agents/runtime/protocol/historyObservation");
@@ -106,7 +107,9 @@ function readAgentTrace(projectRoot, options = {}) {
       ...(event.warning ? { warning: event.warning } : {}),
       ...(event.error ? { error: event.error } : {}),
       ...(String(event.type || "").startsWith("context.select") ? { mode: event.mode, activeTopics: event.activeTopics, selectedTurnIds: event.selectedTurnIds, latencyMs: event.latencyMs, cached: event.cached } : {}),
-      ...(String(event.type || "").startsWith("context.window") ? { evictionLevel: event.evictionLevel, rawTurnCount: event.rawTurnCount, totalTurns: event.totalTurns, offWindowCount: event.offWindowCount, estimatedTokens: event.estimatedTokens } : {}),
+      ...(String(event.type || "").startsWith("context.window") ? { evictionLevel: event.evictionLevel, rawTurnCount: event.rawTurnCount, totalTurns: event.totalTurns, offWindowCount: event.offWindowCount, estimatedTokens: event.estimatedTokens,
+        recoveryTokens: event.recoveryTokens, windowSavedTokens: event.windowSavedTokens,
+        remainingInputTokens: event.remainingInputTokens, taskDeadlineMs: event.taskDeadlineMs } : {}),
       ...(event.type === "context.turn_indexed" || event.type === "context.turn_enriched" ? { turnId: event.turnId, topic: event.topic, turnKind: event.turnKind, outcome: event.outcome } : {}) };
   }
   for (const record of records) {
@@ -133,7 +136,7 @@ function readAgentTrace(projectRoot, options = {}) {
       }
       continue;
     }
-    const normalized = normalize(e);
+    const normalized = normalize(withoutTaskNotes(e));
     // Admission and some queued cancellation events predate the runtime's
     // metadata wrapper. Retain them under a session filter as well.
     if (!normalized.sessionId) normalized.sessionId = path.basename(path.dirname(record.source));

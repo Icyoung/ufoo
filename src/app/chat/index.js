@@ -1,5 +1,13 @@
 async function runChat(projectRoot, options = {}) {
-  const { resolveTuiLaunchPlan } = require("../../ui/tuiLauncher");
+  const { assertInteractiveTty, resolveTuiLaunchPlan } = require("../../ui/tuiLauncher");
+  if (options.allowNonTty !== true && typeof assertInteractiveTty === "function") {
+    assertInteractiveTty({
+      surface: "chat",
+      stdin: options.stdin,
+      stdout: options.stdout,
+      env: options.env,
+    });
+  }
   const plan = resolveTuiLaunchPlan({
     mode: options.tuiMode || process.env.UFOO_TUI,
   });

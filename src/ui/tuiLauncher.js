@@ -95,8 +95,38 @@ function resolveTuiLaunchPlan({
   };
 }
 
+function assertInteractiveTty({
+  surface = "chat",
+  stdin = process.stdin,
+  stdout = process.stdout,
+  env = process.env,
+} = {}) {
+  const hasStdinTty = Boolean(stdin && stdin.isTTY);
+  const hasStdoutTty = Boolean(stdout && stdout.isTTY);
+  const dumbTerm = String(env?.TERM || "").trim().toLowerCase() === "dumb";
+  if (hasStdinTty && hasStdoutTty && !dumbTerm) {
+    return { ok: true };
+  }
+  const commandName = surface === "ucode" ? "ucode" : "ufoo chat";
+  const alternatives = surface === "ucode"
+    ? "Use `ucode --acp`, `ucode --print <prompt>`, or run inside an interactive terminal."
+    : "Use non-interactive commands (`ufoo status`, `ufoo bus status --json`, `ufoo bus wait`, `ufoo mcp`, `ufoo acp`) or run inside an interactive terminal.";
+  const reason = dumbTerm
+    ? "TERM=dumb does not support interactive terminal UI"
+    : (!hasStdinTty && !hasStdoutTty
+      ? "stdin and stdout are not attached to a TTY"
+      : (!hasStdinTty ? "stdin is not a TTY" : "stdout is not a TTY"));
+  const err = new Error(
+    `${commandName} requires an interactive TTY (${reason}). ${alternatives}`
+  );
+  err.code = "UFOO_TTY_REQUIRED";
+  err.surface = surface;
+  throw err;
+}
+
 module.exports = {
   PROTOCOL,
+  assertInteractiveTty,
   normalizeTuiMode,
   resolveUfooTuiBinary,
   probeBinaryVersion,

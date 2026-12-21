@@ -472,7 +472,7 @@ function ActivityStepRow({
           )}
         </button>
         {open && preview && (
-          <div className="ml-4 mt-1 mb-1.5 rounded-lg border border-white/[0.05] bg-black/25 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-zinc-400 whitespace-pre-wrap selectable-text">
+          <div className="ml-4 mt-1 mb-1.5 rounded-lg border border-white/[0.05] bg-black/25 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-zinc-400 whitespace-pre-wrap [overflow-wrap:anywhere] selectable-text">
             {stripAnsi(entry.text || "")}
           </div>
         )}
@@ -746,14 +746,14 @@ function TurnFooterBar({
   };
 
   return (
-    <div className="flex items-center gap-2 pt-0.5 pl-0.5 text-[11px] text-zinc-500 select-none">
+    <div className="flex items-center gap-0.5 pt-0.5 text-[11px] text-zinc-500 select-none">
       {copyText && (
         <button
           type="button"
           onClick={() => void handleCopy()}
           title={copied ? t("Copied") : t("Copy reply")}
           aria-label={copied ? t("Copied") : t("Copy reply")}
-          className="inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200 transition-colors cursor-pointer"
+          className="-ml-1 inline-flex h-5 w-5 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200 transition-colors cursor-pointer"
         >
           {copied ? <Check size={12} /> : <Copy size={12} />}
         </button>
@@ -1018,14 +1018,14 @@ function PeerAgentStackCard({
     const brand = resolveSpeakerBrand(only.rawSpeaker, only.senderType);
     const color = resolveSpeakerColor(only.rawSpeaker, only.senderId);
     return (
-      <div className="pt-1">
+      <div className="min-w-0 pt-1">
         <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
           <BrandIcon brand={brand} color={color} size={14} />
           <span>{only.speakerLabel}</span>
           {only.streaming && <DotGridLoader size="xs" />}
         </div>
         {only.bodyText && (
-          <div className="pl-0.5">
+          <div className="min-w-0 pl-0.5">
             <MarkdownBlock text={only.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
           </div>
         )}
@@ -1075,7 +1075,7 @@ function PeerAgentStackCard({
 
   return (
     <div
-      className={`my-1.5 overflow-hidden rounded-2xl border transition-colors ${
+      className={`my-1.5 min-w-0 max-w-full overflow-hidden rounded-2xl border transition-colors ${
         expanded
           ? "border-white/[0.11] bg-ui-panel/95 shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
           : "border-white/[0.08] bg-white/[0.025] hover:border-white/[0.13] hover:bg-white/[0.035]"
@@ -1150,7 +1150,7 @@ function PeerAgentStackCard({
           className="px-3.5 py-3 animate-peer-content-swap cursor-pointer"
         >
           {latest.bodyText && (
-            <div className="text-[13px] leading-relaxed">
+            <div className="min-w-0 text-[13px] leading-relaxed">
               <MarkdownBlock text={latest.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
             </div>
           )}
@@ -1176,7 +1176,7 @@ function PeerAgentStackCard({
                   {item.streaming && <DotGridLoader size="xs" />}
                 </div>
                 {item.bodyText && (
-                  <div className="pl-7 text-[13px] leading-relaxed">
+                  <div className="min-w-0 pl-7 text-[13px] leading-relaxed">
                     <MarkdownBlock text={item.bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
                   </div>
                 )}
@@ -1700,7 +1700,7 @@ export function TranscriptStream({
       onScroll={(event) => {
         if (event.currentTarget.scrollTop !== followedTop.current || resumeTimer.current !== null) pauseFollowing();
       }}
-      className={`flex-1 overflow-y-auto ${isEmpty ? "flex flex-col" : ""}`}
+      className={`flex-1 min-w-0 overflow-y-auto overflow-x-hidden ${isEmpty ? "flex flex-col" : ""}`}
     >
       {isEmpty ? (
         <div
@@ -1725,7 +1725,7 @@ export function TranscriptStream({
           </p>
         </div>
       ) : (
-        <div className={`mx-auto ${compact ? "px-3.5 py-3" : "max-w-3xl px-6 py-5"} space-y-4`}>
+        <div className={`mx-auto w-full max-w-3xl ${compact ? "px-3.5 py-3" : "px-6 py-5"} space-y-4`}>
           {turns.map((turn, turnIndex) => {
             const isLastTurn = turnIndex === turns.length - 1;
             const turnIsLive = isLastTurn && busy;
@@ -1739,7 +1739,7 @@ export function TranscriptStream({
             } : undefined;
 
             return (
-              <div key={turn.id} className="space-y-3">
+              <div key={turn.id} className="min-w-0 space-y-3">
                 {turn.userEntry && (() => {
                   const raw = stripAnsi(turn.userEntry.text || "");
                   const senderKind = turn.userEntry.sender_kind || "user";
@@ -1776,13 +1776,13 @@ export function TranscriptStream({
                     );
                     const senderColor = resolveSpeakerColor(rawSenderLabel, turn.userEntry.sender_id);
                     return (
-                      <div className="pt-1">
+                      <div className="min-w-0 pt-1">
                         <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
                           <BrandIcon brand={senderBrand} color={senderColor} size={14} />
                           <span>{senderLabel}</span>
                         </div>
                         {bodyText && (
-                          <div className="pl-0.5">
+                          <div className="min-w-0 pl-0.5">
                             <MarkdownBlock text={bodyText} onOpenFile={onOpenFile} renderImage={renderImage} />
                           </div>
                         )}
@@ -1841,7 +1841,7 @@ export function TranscriptStream({
                           <span className="text-zinc-300">{directTargetLabel}</span>
                         </div>
                       )}
-                      <div className="max-w-[85%] rounded-2xl rounded-br-md border border-white/[0.08] bg-zinc-800/85 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] selectable-text">
+                      <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-white/[0.08] bg-zinc-800/85 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] selectable-text">
                         {parsedSkills.length > 0 && (
                           <div className={`flex flex-wrap items-center gap-1.5 ${displayTextWithoutSkills ? "mb-2" : ""}`}>
                             {parsedSkills.map((skill) => (
@@ -1859,7 +1859,7 @@ export function TranscriptStream({
                           </div>
                         )}
                         {displayTextWithoutSkills && (
-                          <div className="whitespace-pre-wrap">{displayTextWithoutSkills}</div>
+                          <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{displayTextWithoutSkills}</div>
                         )}
                         {parsedAtts.length > 0 && (
                           <div className={`flex flex-wrap gap-1.5 ${displayTextWithoutSkills || parsedSkills.length > 0 ? "mt-2" : ""}`}>
@@ -1962,9 +1962,9 @@ export function TranscriptStream({
                             return (
                               <div
                                 key={entry.id}
-                                className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-ui-rose-300 selectable-text"
+                                className="min-w-0 rounded-xl border border-rose-500/25 bg-rose-500/[0.07] px-3.5 py-2.5 text-[12.5px] text-ui-rose-300 selectable-text"
                               >
-                                <div className="whitespace-pre-wrap">{cleanText}</div>
+                                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{cleanText}</div>
                               </div>
                             );
                           }
@@ -1976,12 +1976,12 @@ export function TranscriptStream({
                               const speakerBrand = resolveSpeakerBrand(attributed.speaker, entry.sender_type);
                               const speakerColor = resolveSpeakerColor(attributed.speaker, entry.sender_id);
                               return (
-                                <div key={entry.id} className="pt-1">
+                                <div key={entry.id} className="min-w-0 pt-1">
                                   <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
                                     <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
                                     <span>{speakerLabel}</span>
                                   </div>
-                                  <div className="pl-0.5">
+                                  <div className="min-w-0 pl-0.5">
                                     <MarkdownBlock text={attributed.body} onOpenFile={onOpenFile} renderImage={renderImage} />
                                   </div>
                                 </div>
@@ -1990,9 +1990,9 @@ export function TranscriptStream({
                             return (
                               <div
                                 key={entry.id}
-                                className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-1.5 text-[12px] text-zinc-400 selectable-text"
+                                className="min-w-0 rounded-lg border border-white/[0.05] bg-white/[0.015] px-3 py-1.5 text-[12px] text-zinc-400 selectable-text"
                               >
-                                <span className="font-mono whitespace-pre-wrap">{cleanText}</span>
+                                <span className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{cleanText}</span>
                               </div>
                             );
                           }
@@ -2009,7 +2009,7 @@ export function TranscriptStream({
                             rawSpeaker === defaultSpeaker ? defaultSpeakerColor : ""
                           );
                           return (
-                            <div key={entry.id} className="pt-1">
+                            <div key={entry.id} className="min-w-0 pt-1">
                               {speakerLabel && (
                                 <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-400">
                                   <BrandIcon brand={speakerBrand} color={speakerColor} size={14} />
@@ -2017,7 +2017,7 @@ export function TranscriptStream({
                                   {entry.streaming && <DotGridLoader size="xs" />}
                                 </div>
                               )}
-                              <div className="pl-0.5">
+                              <div className="min-w-0 pl-0.5">
                                 <MarkdownBlock text={displayBody} onOpenFile={onOpenFile} renderImage={renderImage} />
                               </div>
                             </div>

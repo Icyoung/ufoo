@@ -125,6 +125,7 @@ function deleteProcess(projectId, sessionId, options = {}) {
 
 function reconcileDeadProcesses(isPidAliveFn, options = {}) {
   const db = options.db || getDb(options);
+  const nowMs = typeof options.now === "function" ? options.now() : Date.now();
   const projectId = options.projectId ? String(options.projectId) : "";
   const rows = projectId
     ? db.prepare("SELECT * FROM agent_processes WHERE project_id = ? AND runtime_status != 'offline'").all(projectId)
@@ -132,6 +133,32 @@ function reconcileDeadProcesses(isPidAliveFn, options = {}) {
   let updated = 0;
   for (const row of rows) {
     if (row.launch_mode === "wake" && row.wake_adapter) continue;
+    const extra = parseJsonSafe(row.extra_json, {});
+    const isExternalMcp = extra.mcp_bridge === true
+      || (row.launch_mode === "mcp" && Boolean(row.agent_handle_hash));
+    if (isExternalMcp) {
+      const revoked = Boolean(extra.mcp_revoked_at || extra.mcp_superseded_by);
+      const expiresAtMs = Date.parse(String(extra.mcp_lease_expires_at || ""));
+      const leaseValid = !revoked && Number.isFinite(expiresAtMs) && expiresAtMs > nowMs;
+      if (leaseValid) {
+        // Legacy v5.2.0 rows persisted the global daemon's PID on MCP bridge
+        // registrations. Heal dead legacy PIDs to NULL instead of taking a
+        // live MCP lease offline across daemon restarts.
+        const pid = Number(row.pid);
+        if (Number.isInteger(pid) && pid > 0 && !isPidAliveFn(pid)) {
+          db.prepare("UPDATE agent_processes SET pid = NULL WHERE session_uid = ?")
+            .run(row.session_uid);
+        }
+        continue;
+      }
+      db.prepare(`
+        UPDATE agent_processes
+        SET runtime_status = 'offline', activity_state = '', activity_detail = '', pid = NULL
+        WHERE session_uid = ?
+      `).run(row.session_uid);
+      updated += 1;
+      continue;
+    }
     const pid = Number(row.pid);
     if (Number.isInteger(pid) && pid > 0) {
       if (!isPidAliveFn(pid)) {

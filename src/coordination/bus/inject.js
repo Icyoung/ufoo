@@ -5,6 +5,11 @@ const path = require("path");
 const { loadAgentsData } = require("../state/agentsStore");
 const { subscriberToSafeName, isValidTty } = require("./utils");
 const { createTerminalAdapterRouter } = require("../../runtime/terminal/adapterRouter");
+const {
+  CODEX_APP_SERVER_DELIVERY,
+  deliverToCodexAppServer,
+  resolveCodexThreadId,
+} = require("./codexAppServerDelivery");
 
 const SHOULD_LOG_INJECT = process.env.UFOO_INJECT_DEBUG === "1";
 const logInject = (message) => {
@@ -475,6 +480,21 @@ class Injector {
     }
 
     const meta = this.getAgentMeta(subscriber) || {};
+    if (meta.native_delivery === CODEX_APP_SERVER_DELIVERY) {
+      if (delivery && delivery.projectRoot) {
+        return deliverToCodexAppServer({
+          projectRoot: delivery.projectRoot,
+          subscriber,
+          threadId: resolveCodexThreadId(meta),
+          command,
+          deliveryId: delivery.deliveryId,
+        });
+      }
+      throw Object.assign(
+        new Error(`Codex app-server native delivery requires DeliveryScheduler context for ${subscriber}`),
+        { code: "native_not_ready" }
+      );
+    }
     if (meta.native_delivery) {
       // A native write may already be accepted. Never fall back to keystrokes
       // after a native failure; the scheduler retains the queued work.

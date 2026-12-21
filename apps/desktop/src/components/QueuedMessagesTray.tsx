@@ -41,9 +41,7 @@ export function QueuedMessagesTray({
 
   return (
     <div
-      className={`${
-        compact ? "mx-2" : "mx-auto max-w-3xl px-2.5"
-      } animate-peer-content-swap`}
+      className={`mx-auto w-full max-w-3xl ${compact ? "px-2" : "px-2.5"} animate-peer-content-swap`}
     >
       <div className="max-h-32 overflow-y-auto rounded-t-xl border border-b-0 border-white/[0.09] bg-zinc-900/65 divide-y divide-white/[0.05]">
         {items.map((item, idx) => {

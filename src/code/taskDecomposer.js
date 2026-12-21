@@ -242,6 +242,7 @@ async function runDecomposedTask({
         messages: stepMessages,
         sessionId,
         timeoutMs: remainingMs,
+        taskDeadlineMs: deadline,
         maxToolCalls: state ? state.maxToolCalls : undefined,
         executionState: state?.executionState || null,
         onToolEvent,

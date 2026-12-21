@@ -38,7 +38,15 @@ const {
 } = fmt;
 
 function runUcodeTui(props = {}) {
-  const { resolveTuiLaunchPlan } = require("../ui/tuiLauncher");
+  const { assertInteractiveTty, resolveTuiLaunchPlan } = require("../ui/tuiLauncher");
+  if (props.allowNonTty !== true && typeof assertInteractiveTty === "function") {
+    assertInteractiveTty({
+      surface: "ucode",
+      stdin: props.stdin,
+      stdout: props.stdout,
+      env: props.env,
+    });
+  }
   const plan = resolveTuiLaunchPlan({
     mode: props.tuiMode || process.env.UFOO_TUI,
     surface: "ucode",

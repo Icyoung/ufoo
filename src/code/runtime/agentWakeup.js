@@ -91,7 +91,7 @@ function shouldAutoContinueForTaskWake(executionState = null) {
   return hasPendingAgentMailbox(executionState) || shouldWakeAgentForTaskRuns(executionState);
 }
 
-function buildTaskRunWakeReminder(executionState = null) {
+function buildTaskRunWakeReminder(executionState = null, renderHint) {
   const runs = listTaskRunsAwaitingModel(executionState);
   if (runs.length === 0 && !hasPendingAgentMailbox(executionState)) return "";
   const graphs = executionState && executionState.graphs && typeof executionState.graphs === "object"
@@ -122,7 +122,7 @@ function buildTaskRunWakeReminder(executionState = null) {
       `- taskRunId=${run.id} phase=${run.phase || ""} status=${run.status || ""}`
       + (run.childGraphId ? ` childGraphId=${run.childGraphId}` : "")
       + (label ? ` — ${String(label).slice(0, 120)}` : "")
-      + actionHint
+      + (renderHint ? renderHint(actionHint) : actionHint)
     );
   }
   return lines.join("\n");

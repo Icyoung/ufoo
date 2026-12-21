@@ -1,6 +1,7 @@
 "use strict";
 
 const { composeCapabilities } = require("./composeCapabilities");
+const { withoutTaskNotes } = require("./context/taskNotes");
 const { runAgentLoop } = require("./core/agentLoop");
 const { assertTransport } = require("../providers/transports/transportContract");
 const { randomUUID, createHash } = require("crypto");
@@ -64,7 +65,7 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
     const state = snapshot || store.read();
     for (const [id, listeners] of waiters) {
       const task = state.tasks[id];
-      if (task && terminal.has(task.status)) { listeners.forEach((resolve) => resolve(task)); waiters.delete(id); }
+      if (task && terminal.has(task.status)) { listeners.forEach((resolve) => resolve(withoutTaskNotes(task))); waiters.delete(id); }
     }
   };
   let interruptedTasks = [];
@@ -131,7 +132,7 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
         traceId: task?.request.traceId || task?.request.taskId || event.taskRunId || "",
         parentTaskRunId: task?.request.parentTaskRunId || "", parentSessionId: task?.request.parentSessionId || "", ...event }];
     });
-    const committed = store.events({ after: sequence - 1 }).find((entry) => entry.sequence === sequence);
+    const committed = withoutTaskNotes(store.events({ after: sequence - 1 }).find((entry) => entry.sequence === sequence));
     notify(snapshot);
     if (host.eventSink) {
       try { await host.eventSink(committed); }
@@ -290,6 +291,7 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
         activeRun = runAgentLoop({
           ...defaults, ...input, transport: activeTransport,
           runtimeHooks: restricted ? null : hooks,
+          catalog: restricted ? null : input.catalog,
           tools, policies: restricted ? [] : composition.policies,
           signal: runController.signal,
         });
@@ -397,13 +399,18 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       notify();
       return { taskRunId: targetId, status: activeTask === targetId ? "cancelling" : "cancelled" };
     },
-    snapshot() { return store ? store.read() : { running, closed }; },
-    events(input) { requireStore(); return store.events(input); },
+    snapshot() {
+      if (!store) return { running, closed };
+      const snapshot = store.read();
+      const tasks = Object.fromEntries(Object.entries(snapshot.tasks).map(([id, task]) => [id, withoutTaskNotes(task)]));
+      return { ...snapshot, tasks };
+    },
+    events(input) { requireStore(); return store.events(input).map(withoutTaskNotes); },
     wait(taskRunId) {
       requireStore();
       const task = store.read().tasks[taskRunId];
       if (!task) return Promise.reject(new Error("task not found"));
-      if (terminal.has(task.status)) return Promise.resolve(task);
+      if (terminal.has(task.status)) return Promise.resolve(withoutTaskNotes(task));
       return new Promise((resolve) => { const listeners = waiters.get(taskRunId) || []; listeners.push(resolve); waiters.set(taskRunId, listeners); });
     },
     async close() {

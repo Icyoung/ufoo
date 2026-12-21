@@ -142,7 +142,7 @@ function shouldAutoContinuePlan(executionState = null) {
  * plan is still waiting on a task. Must NOT reuse the User reminder label —
  * that is reserved for real mid-run user text and pollutes transcript/TUI.
  */
-function buildPlanAutoContinueReminder(executionState = null) {
+function buildPlanAutoContinueReminder(executionState = null, renderHint) {
   const waiting = executionState
     && executionState.planGraph
     && executionState.planGraph.waitingFor
@@ -152,7 +152,8 @@ function buildPlanAutoContinueReminder(executionState = null) {
   const label = waiting.title || waiting.objective || waiting.reason || waiting.id;
   const lines = [
     "Runtime wake (not a user message): active plan is still waiting.",
-    "Continue serving it now via plan_graph "
+    renderHint ? renderHint("Continue serving it now via plan_graph operation=patch with expand_node or plan_graph operation=control with start_task or complete_task. Do not stop while waiting.")
+      : "Continue serving it now via plan_graph "
       + "(expand_node, control.start_task, or control.complete_task as appropriate). "
       + "Do not end the turn with text only while this node is waiting.",
     `Prefer serving the current waiting ${waiting.type || "node"}: ${waiting.id}`

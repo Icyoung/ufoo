@@ -27,6 +27,12 @@ const {
   releasePollLease,
   runPendingPoll,
 } = require("./poll");
+const {
+  acquireListenerLease,
+  heartbeatListenerLease,
+  releaseListenerLease,
+  resolveRegistrationState,
+} = require("./listenerLease");
 
 /**
  * Event Bus - 项目级 Agent 事件总线
@@ -383,9 +389,12 @@ class EventBus {
     this.ensureBus();
     this.loadBusData();
 
-    // 更新心跳
-    this.subscriberManager.updateLastSeen(subscriber);
-    this.saveBusData();
+    // Read-only CLI checks must never extend MCP leases or refresh revoked/superseded/inactive identities.
+    const meta = this.subscriberManager.getSubscriber(subscriber);
+    if (meta && meta.mcp_bridge !== true && meta.status === "active" && !meta.mcp_revoked_at && !meta.mcp_superseded_by) {
+      this.subscriberManager.updateLastSeen(subscriber);
+      this.saveBusData();
+    }
 
     const pending = await this.messageManager.check(subscriber);
 
@@ -402,6 +411,9 @@ class EventBus {
       const nick = publisherMeta?.nickname;
       const fromLabel = nick ? `${event.publisher}(${nick})` : event.publisher;
       console.log(`  ${colors.yellow}[ufoo]<from:${fromLabel}>${colors.reset}`);
+      if (Number.isInteger(Number(event.seq)) && Number(event.seq) > 0) {
+        console.log(`  Seq: ${event.seq}`);
+      }
       console.log(`  Type: ${event.type}/${event.event}`);
       console.log(`  Content: ${JSON.stringify(event.data)}`);
       console.log();
@@ -410,7 +422,9 @@ class EventBus {
     if (this.messageManager.isRunnerManaged(subscriber)) {
       console.log(`${colors.cyan}Internal runner confirms completed tasks automatically; queued messages are retained.${colors.reset}`);
     } else {
-      console.log(`${colors.cyan}After handling, run: ufoo bus ack ${subscriber}${colors.reset}`);
+      const seqs = pending.map((e) => Number(e && e.seq)).filter((n) => Number.isInteger(n) && n > 0);
+      const suffix = seqs.length === pending.length && seqs.length > 0 ? ` --through ${Math.max(...seqs)}` : "";
+      console.log(`${colors.cyan}After handling, run: ufoo bus ack ${subscriber}${suffix}${colors.reset}`);
     }
 
     if (autoAck) {
@@ -442,53 +456,115 @@ class EventBus {
       throw new Error(`poll --follow requires a joined subscriber: ${target}`);
     }
 
+    const regState = resolveRegistrationState(meta);
+    if (meta.mcp_bridge === true && regState !== "active") {
+      const detail = regState === "superseded" && meta.mcp_superseded_by
+        ? `superseded by ${meta.mcp_superseded_by}`
+        : regState;
+      throw new Error(`poll --follow rejected for ${target}: registration is ${detail}`);
+    }
+
     const intervalSeconds = Number(options.intervalSeconds);
     const intervalMs = Math.max(
       250,
       Number.isFinite(intervalSeconds) ? intervalSeconds * 1000 : 2000
     );
-    const pollPidFile = path.join(
-      this.busDir,
-      "pids",
-      `poll-${subscriberToSafeName(target)}.pid`
-    );
-    const lease = acquirePollLease(pollPidFile, { isAlive: isPidAlive });
-    const cleanupLease = () => releasePollLease(lease);
+    const isMcp = meta.mcp_bridge === true;
+    let listenerLease = null;
+    let pollLease = null;
+
+    if (isMcp) {
+      listenerLease = acquireListenerLease(this.agentsFile, {
+        subscriber: target,
+        mode: "cli_poll",
+        replace: options.replace === true,
+        ownerPid: process.pid,
+      });
+    } else {
+      const pollPidFile = path.join(
+        this.busDir,
+        "pids",
+        `poll-${subscriberToSafeName(target)}.pid`
+      );
+      pollLease = acquirePollLease(pollPidFile, { isAlive: isPidAlive });
+    }
+
+    const cleanupLease = () => {
+      if (listenerLease) {
+        releaseListenerLease(this.agentsFile, {
+          subscriber: target,
+          listenerId: listenerLease.listener_id,
+          listenerEpoch: listenerLease.listener_epoch,
+        });
+      }
+      if (pollLease) releasePollLease(pollLease);
+    };
     process.once("exit", cleanupLease);
 
     try {
-      // The resident poll process owns liveness for this explicitly opted-in
-      // subscriber. No notifier/injector state is touched.
-      meta.status = "active";
-      meta.pid = process.pid;
-      this.subscriberManager.updateLastSeen(target);
-      this.saveBusData();
+      if (!isMcp) {
+        // Legacy non-MCP poll owns liveness for this explicitly opted-in subscriber.
+        meta.status = "active";
+        meta.pid = process.pid;
+        this.subscriberManager.updateLastSeen(target);
+        this.saveBusData();
+      }
 
-      return await runPendingPoll({
-        intervalMs,
-        signal: options.signal,
-        sleep: options.sleep,
-        maxIterations: options.maxIterations,
-        readPending: () => this.queueManager.peekPending(target),
-        onEvents: async (events) => {
-          for (const event of events) {
-            const publisherMeta = this.busData.agents?.[event.publisher];
-            const nick = publisherMeta?.nickname;
-            const fromLabel = nick ? `${event.publisher}(${nick})` : event.publisher;
-            console.log(`[ufoo]<from:${fromLabel || "unknown"}>`);
-            console.log(`Type: ${event.type}/${event.event}`);
-            console.log(`Content: ${JSON.stringify(event.data)}`);
-          }
-          const sequenced = events
-            .map((event) => Number(event && event.seq))
-            .filter((seq) => Number.isFinite(seq) && seq > 0);
-          const throughSeq = sequenced.length === events.length
-            ? Math.max(...sequenced)
-            : 0;
-          const ackSuffix = throughSeq > 0 ? ` --through ${throughSeq}` : "";
-          console.log(`After handling, run: ufoo bus ack ${target}${ackSuffix}`);
-        },
-      });
+      const abortController = new AbortController();
+      const externalSignal = options.signal || null;
+      const forwardAbort = () => abortController.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) abortController.abort();
+        else externalSignal.addEventListener("abort", forwardAbort, { once: true });
+      }
+
+      try {
+        return await runPendingPoll({
+          intervalMs,
+          signal: abortController.signal,
+          sleep: options.sleep,
+          maxIterations: options.maxIterations,
+          readPending: async () => {
+            if (listenerLease) {
+              const hb = heartbeatListenerLease(this.agentsFile, {
+                subscriber: target,
+                listenerId: listenerLease.listener_id,
+                listenerEpoch: listenerLease.listener_epoch,
+                registrationGeneration: listenerLease.registration_generation,
+                extendMcpLease: false,
+              });
+              if (!hb || hb.ok !== true) {
+                abortController.abort();
+                return [];
+              }
+            }
+            return this.queueManager.peekPending(target);
+          },
+          onEvents: async (events) => {
+            for (const event of events) {
+              const publisherMeta = this.busData.agents?.[event.publisher];
+              const nick = publisherMeta?.nickname;
+              const fromLabel = nick ? `${event.publisher}(${nick})` : event.publisher;
+              console.log(`[ufoo]<from:${fromLabel || "unknown"}>`);
+              if (Number.isInteger(Number(event.seq)) && Number(event.seq) > 0) {
+                console.log(`Seq: ${event.seq}`);
+              }
+              console.log(`Type: ${event.type}/${event.event}`);
+              console.log(`Content: ${JSON.stringify(event.data)}`);
+            }
+            const sequenced = events
+              .map((event) => Number(event && event.seq))
+              .filter((seq) => Number.isFinite(seq) && seq > 0);
+            const throughSeq = sequenced.length === events.length
+              ? Math.max(...sequenced)
+              : 0;
+            const ackSuffix = throughSeq > 0 ? ` --through ${throughSeq}` : "";
+            console.log(`After handling, run: ufoo bus ack ${target}${ackSuffix}`);
+          },
+        });
+      } finally {
+        if (externalSignal) externalSignal.removeEventListener("abort", forwardAbort);
+      }
     } finally {
       process.removeListener("exit", cleanupLease);
       cleanupLease();
@@ -554,20 +630,35 @@ class EventBus {
   }
 
   /**
-   * 查看总线状态
+   * 查看总线状态（只读投影，不再复活失活/撤销或 MCP 订阅者）
    */
-  async status() {
+  async status(options = {}) {
+    if (options && options.json === true) {
+      const { buildStatus } = require("../../runtime/daemon/status");
+      const snapshot = buildStatus(this.projectRoot);
+      console.log(JSON.stringify(snapshot, null, 2));
+      return snapshot;
+    }
+
     this.ensureBus();
     this.loadBusData();
 
     // 清理不活跃的订阅者
     this.subscriberManager.cleanupInactive();
 
-    // 尝试获取当前 subscriber 并更新 last_seen + 重新激活（保持心跳）
+    // 仅对活跃的非 MCP 本地终端订阅者刷新 last_seen，绝不复活 inactive/revoked/superseded
     const currentSubscriber = this.getCurrentSubscriber();
-    if (currentSubscriber && this.busData.agents && this.busData.agents[currentSubscriber]) {
+    const currentMeta = currentSubscriber && this.busData.agents
+      ? this.busData.agents[currentSubscriber]
+      : null;
+    if (
+      currentMeta
+      && currentMeta.mcp_bridge !== true
+      && currentMeta.status === "active"
+      && !currentMeta.mcp_revoked_at
+      && !currentMeta.mcp_superseded_by
+    ) {
       this.subscriberManager.updateLastSeen(currentSubscriber);
-      this.busData.agents[currentSubscriber].status = "active";
       this.saveBusData();
     }
 

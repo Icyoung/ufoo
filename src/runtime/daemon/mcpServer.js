@@ -67,6 +67,15 @@ const CUSTOM_TOOL_DEFINITIONS = Object.freeze([
           type: "string",
           description: "Stable host-local instance id used to recover the same registration after transport restarts.",
         },
+        provider_session_id: {
+          type: "string",
+          description: "Optional existing host session/thread UUID (for example, a Codex Desktop thread UUID) to bind to this subscriber.",
+        },
+        native_delivery: {
+          type: "string",
+          enum: ["", "none", "codex_app_server", "codex_queue"],
+          description: "Optional active delivery mode for waking an external session across turns when wait_for_message is not pending. Use codex_app_server together with provider_session_id for Codex Desktop.",
+        },
       },
       additionalProperties: false,
     },
@@ -116,6 +125,15 @@ const CUSTOM_TOOL_DEFINITIONS = Object.freeze([
         subscriber: { type: "string" },
         agent_handle: { type: "string" },
         metadata: { type: "object", additionalProperties: true },
+        provider_session_id: {
+          type: "string",
+          description: "Optional existing host session/thread UUID (for example, a Codex Desktop thread UUID) to bind or update on this subscriber.",
+        },
+        native_delivery: {
+          type: "string",
+          enum: ["", "none", "codex_app_server", "codex_queue"],
+          description: "Optional active delivery mode (use codex_app_server to wake a bound Codex Desktop thread across turns, or none/empty to disarm).",
+        },
       },
       additionalProperties: false,
     },
@@ -166,6 +184,11 @@ const CUSTOM_TOOL_DEFINITIONS = Object.freeze([
           description: "Use 0 to wait until a message arrives or the call is cancelled. Positive values enable a bounded diagnostic wait.",
         },
         limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+        replace: {
+          type: "boolean",
+          default: false,
+          description: "Cooperatively replace an existing active listener lease for this subscriber/client instance.",
+        },
       },
       additionalProperties: false,
     },
@@ -569,6 +592,7 @@ class UfooMcpServer {
         // temporary project. The production stdio bridge uses the global HTTP
         // server and does not rely on this local gateway.
         notifyDaemonRefresh: autoStart,
+        ...(typeof options.probeCodexThread === "function" ? { probeCodexThread: options.probeCodexThread } : {}),
       }),
     };
     this.initialized = false;

@@ -2,8 +2,6 @@
 
 // This file runs in the isolated checkout. The only transport is a narrow
 // IPC pipe. Neither this process nor its shell commands have a credential.
-const fs = require("node:fs");
-const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const runtime = require("./src/agents/providers/runtimeConfig");
@@ -38,6 +36,7 @@ const { getUfooPaths } = require("./src/coordination/state/paths");
 const { buildMessageData } = require("./src/coordination/bus/messageMeta");
 const { appendReport, updateReportState, appendControllerInboxEntry } = require("./src/coordination/report/store");
 const QueueManager = require("./src/coordination/bus/queue");
+const { updateAgentsData } = require("./src/coordination/state/agentsStore");
 const paths = getUfooPaths(projectRoot);
 const queues = new QueueManager(paths.busDir);
 const agents = {}, running = new Set(), threads = new Map();
@@ -58,8 +57,9 @@ function makeThread() {
       canUse(call) && !["task", "spawn_agent", "delegate_task", "launch_agent"].includes(call.name) });
 }
 function persistAgents() {
-  fs.mkdirSync(path.dirname(paths.agentsFile), { recursive: true });
-  fs.writeFileSync(paths.agentsFile, JSON.stringify({ agents }));
+  updateAgentsData(paths.agentsFile, data => {
+    Object.assign(data.agents, structuredClone(agents));
+  });
 }
 async function pump(id) {
   const agent = agents[id];

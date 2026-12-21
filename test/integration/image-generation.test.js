@@ -53,7 +53,7 @@ describe("native image generation", () => {
       }
       if (!body.tools?.length) return done();
       requests.push(body);
-      if (requests.length === 1) return responses([{ type: "function_call", call_id: "draw", name: "generate_image",
+      if (requests.length === 1) return responses([{ type: "function_call", call_id: "draw", name: "images__generate",
         arguments: JSON.stringify({ prompt: "A monochrome landscape", size: "1536x864" }) }]);
       return done();
     });
@@ -61,7 +61,7 @@ describe("native image generation", () => {
     const runtime = host.getSession();
     const task = await runtime.wait(runtime.submit({ requestId: "art", text: "Draw a mountain wallpaper." }).taskRunId);
     expect(task.status).toBe("completed");
-    expect(requests[0].tools.find(tool => tool.name === "generate_image")).toMatchObject({ type: "function",
+    expect(requests[0].tools.find(tool => tool.name === "images__generate")).toMatchObject({ type: "function",
       parameters: { required: ["prompt"], additionalProperties: false } });
     expect(images).toEqual([expect.objectContaining({
       url: "https://chatgpt.com/backend-api/codex/images/generations",
@@ -91,7 +91,7 @@ describe("native image generation", () => {
       if (body.tools?.length) {
         requests.push(body);
         if (requests.length === 1) return json({ choices: [{ message: { content: "", tool_calls: [
-          { type: "function", id: "edit", function: { name: "generate_image", arguments: JSON.stringify({
+          { type: "function", id: "edit", function: { name: "images__generate", arguments: JSON.stringify({
             prompt: "Keep the subject, change to winter", path: "assets/winter.png", reference_images: ["original.png"],
           }) } },
         ] } }] });
@@ -100,7 +100,7 @@ describe("native image generation", () => {
     });
     thread = createInternalCodingThread({ workspaceRoot: root, modelProvider: "openai", model: "gpt-6.2-sol" });
     for await (const event of thread.runStreamed("Make a winter version of original.png.")) events.push(event);
-    expect(requests[0].tools.some(tool => tool.function?.name === "generate_image")).toBe(true);
+    expect(requests[0].tools.some(tool => tool.function?.name === "images__generate")).toBe(true);
     expect(images).toEqual([expect.objectContaining({
       url: "https://api.openai.com/v1/images/edits",
       headers: expect.objectContaining({ authorization: "Bearer worker-image-key" }),
@@ -136,7 +136,7 @@ describe("native image generation", () => {
       }
       if (body.tools?.length) {
         chats.push({ url, body, headers: options.headers });
-        if (chats.length === 1) return json({ content: [{ type: "tool_use", name: "generate_image", id: "art",
+        if (chats.length === 1) return json({ content: [{ type: "tool_use", name: "images__generate", id: "art",
           input: { prompt: "Mountains in the snow", path: "asset.png" } }], stop_reason: "tool_use" });
       }
       return json({ content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" });
@@ -149,7 +149,7 @@ describe("native image generation", () => {
     const session = host.getSession();
     const ask = text => session.wait(session.submit({ requestId: text, text }).taskRunId);
     expect((await ask("chat-only-context")).status).toBe("completed");
-    expect(chats[0].body.tools.find(t => t.name === "generate_image").description).toContain("Codex");
+    expect(chats[0].body.tools.find(t => t.name === "images__generate").description).toContain("Codex");
     expect(renders).toHaveLength(1);
     expect(renders[0]).toMatchObject({ url: "https://chatgpt.com/backend-api/codex/images/generations",
       headers: { authorization: "Bearer test-image-token" }, body: { prompt: "Mountains in the snow" } });
@@ -159,7 +159,7 @@ describe("native image generation", () => {
     expect(fs.readFileSync(path.join(root, "asset.png"), "base64")).toBe(png);
     saveGlobalImageProvider("off");
     await ask("no-generation");
-    expect(chats[2].body.tools.some(t => t.name === "generate_image")).toBe(false);
+    expect(chats[2].body.tools.some(t => t.name === "images__generate")).toBe(false);
   });
 
   test("an active session will not reuse an image binding after switching to a text-only model", async () => {
@@ -170,7 +170,7 @@ describe("native image generation", () => {
       if (!request.tools?.length) return done();
       requests.push(request);
       // Even an unadvertised call from stale model context must fail closed.
-      if (requests.length === 2) return responses([{ type: "function_call", name: "generate_image",
+      if (requests.length === 2) return responses([{ type: "function_call", name: "images__generate",
         call_id: "stale", arguments: JSON.stringify({ prompt: "an old request" }) }]);
       return done();
     });
@@ -183,7 +183,7 @@ describe("native image generation", () => {
     await ask("one");
     currentModel = "gpt-5.3-codex-spark";
     await ask("two");
-    expect(requests.map(body => body.tools.some(tool => tool.name === "generate_image"))).toEqual([true, false, false]);
+    expect(requests.map(body => body.tools.some(tool => tool.name === "images__generate"))).toEqual([true, false, false]);
     expect(requests[2].input.find(item => item.call_id === "stale" && item.type === "function_call_output").output).toContain("unsupported_tool");
     expect(global.fetch.mock.calls.some(([url]) => url.includes("/images/"))).toBe(false);
   });
@@ -202,7 +202,7 @@ describe("native image generation", () => {
       if (body.tools?.length) {
         chats.push({ url, body, headers: options.headers });
         if (chats.length === 1) return json({ choices: [{ message: { content: "", tool_calls: [
-          { type: "function", id: "art", function: { name: "generate_image", arguments: JSON.stringify({
+          { type: "function", id: "art", function: { name: "images__generate", arguments: JSON.stringify({
             prompt: "Blue mountains", path: "blue.png",
           }) } },
         ] } }] });
@@ -212,7 +212,7 @@ describe("native image generation", () => {
     thread = createInternalCodingThread({ workspaceRoot: root, modelProvider: "kimi", model: "k3" });
     const events = [];
     for await (const event of thread.runStreamed("Draw an image. Kimi-private-context.")) events.push(event);
-    expect(chats[0].body.tools.find(t => t.function.name === "generate_image").function.description).toContain("Gemini");
+    expect(chats[0].body.tools.find(t => t.function.name === "images__generate").function.description).toContain("Gemini");
     expect(renders).toHaveLength(1);
     expect(renders[0]).toMatchObject({ headers: { "x-goog-api-key": "gemini-fixture-key" } });
     expect(JSON.stringify(renders)).not.toMatch(/kimi-fixture-key|Kimi-private-context/);

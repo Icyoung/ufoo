@@ -1302,7 +1302,11 @@ function createThreadRuntime({
         extraArgs,
         tools: toolRuntime.tools,
         permissionMode: currentPermission,
-        mcpConfig: buildCodexMcpConfig({ projectRoot, subscriber }),
+        mcpConfig: buildCodexMcpConfig({
+          projectRoot,
+          subscriber,
+          profile: String(process.env.UFOO_AGENT_NICKNAME || engineKey || "codex"),
+        }),
         codexOptions: activeCodexOptions,
         threadOptions: { modelReasoningEffort: currentThinking },
       });

@@ -52,10 +52,25 @@ eligible because the Agent's inherited environment—not its name—selected thi
 delivery mode. A variable exported later inside a dedicated helper terminal
 does not reclassify the host Agent as wrapper-managed.
 
-## Use Codex App pending MCP wait
+## Use Codex App active thread binding or pending MCP wait
 
-Codex App does not resume the current task when a background shell or PTY later
-prints stdout. Keep the wait inside one foreground MCP tool call instead:
+Codex App does not resume the current task when a background shell or PTY later prints stdout. Choose one of two supported receive paths:
+
+### Option A (Preferred for cross-turn wake): Bind existing Codex thread via `codex_app_server`
+
+When the local `codex app-server daemon` is running and this Codex Desktop chat should wake and start a new turn after the current turn has ended (with no pending `wait_for_message`):
+
+1. Obtain this chat's Codex thread UUID (for example from `$CODEX_THREAD_ID`).
+2. Bind it via MCP `register_agent` (or `update_agent_metadata` on an existing registration) with:
+   - `provider_session_id`: `<codex-thread-uuid>`
+   - `native_delivery`: `"codex_app_server"`
+3. Confirm the response reports `native_delivery.ready === true`.
+4. You may end the turn normally without leaving `wait_for_message` pending. When ufoo enqueues a new task for this subscriber, `DeliveryScheduler` reconciles against Codex's `thread/queue/list` and `thread/read` (preventing duplicate execution on retries), queues the message with a deterministic `clientUserMessageId`, and resumes the thread to start a new turn.
+5. Disarm active delivery at any time via `update_agent_metadata` with `native_delivery: "none"`.
+
+### Option B (In-turn fallback): Pending MCP `wait_for_message`
+
+If `native_delivery.ready` is `false` (for example when no local `codex app-server daemon` is available) or you want to wake within the current turn, keep the wait inside one foreground MCP tool call instead:
 
 1. When active work is complete and the inbox should remain armed, call MCP
    `wait_for_message` with:
@@ -122,31 +137,54 @@ host task state and the single-subscriber lease.
 This process wakes only its own Cursor session. A peer that must react while
 unattended needs its own armed poll or another real wake channel.
 
-## Use Antigravity App (`agy app`) exit-on-message background wait
+## Use Antigravity App (`agy app`) authenticated exit-on-message wait
 
-Antigravity App (`agy app`) wakes the session automatically when a background
-`run_command` exits (reactive wakeup), while foreground MCP `wait_for_message`
-would block the active chat turn and Cursor's `notify_on_output` is not
-available:
+Antigravity App (`agy app`) wakes the open session automatically when a
+background `run_command` exits (reactive wakeup), while foreground MCP
+`wait_for_message` blocks the active turn and Antigravity's documented
+`ConversationService` does not provide an external push-into-existing-turn RPC.
+Use the authenticated `ufoo bus wait` command instead of shell polling loops:
 
-1. After MCP `register_agent`, launch one background `run_command`
-   (`WaitMsBeforeAsync: 500`) using the caller-owned `<subscriber-id>` (never
-   pass or print `agent_handle` in the shell command):
+1. Obtain the conversation's stable local ID (`$ANTIGRAVITY_CONVERSATION_ID`)
+   and pass it as `client_instance_id` on MCP `register_agent` (for example
+   `agent_type: "agy"`). Retain the returned `subscriber`, `agent_handle`,
+   `registration_generation`, and `wait_token_file` (mode `0600`, scoped
+   exclusively to wait/lease operations — never place `agent_handle` or raw
+   tokens in shell arguments or logs).
+2. Launch **one** background `run_command` (`WaitMsBeforeAsync: 500`):
 
    ```bash
-   bash -lc 'while true; do out=$(ufoo bus check "<subscriber-id>" 2>/dev/null || true); if printf "%s" "$out" | grep -q "\[ufoo\]"; then printf "%s\n" "$out"; exit 0; fi; sleep 5; done'
+   ufoo bus wait "<subscriber-id>" --replace --token-file "<wait-token-file>" --json
    ```
 
-2. End the turn without polling; while the waiter sleeps in the background, it
-   emits nothing and consumes zero model tokens, and the user can still message
-   the session normally.
-3. When a `[ufoo]` event arrives, the command prints the batch and exits `0`,
-   waking the session. Read the pending messages (or verify via MCP `poll_inbox`
-   to obtain exact `seq`), execute actionable work, and acknowledge via MCP
-   `ack_bus` (`through_seq`, with session-local `agent_handle`).
-4. After handling and any active work completes, re-arm one new background
-   exit-on-message waiter. Stop only when the user asks to stop (kill the
-   background task via `manage_task` and do not re-arm).
+   - `--replace` atomically advances the daemon-authoritative `listener_epoch`
+     so any older waiter for the same subscriber or `client_instance_id`
+     cooperatively exits (`43`) without sending `SIGTERM` to any PID.
+   - While idle, `ufoo bus wait` emits nothing, consumes zero model tokens,
+     maintains a verifiable listener lease (`wake_state: "armed"` in
+     `list_agents`), and automatically reconnects across transient Ufoo daemon
+     restarts.
+3. End the turn without polling. When `ufoo bus wait` exits and wakes the
+   session, inspect the JSON output and exit code strictly before acting:
+   - **Exit `0` (`status: "message"`)**: process every event in `messages`,
+     call MCP `ack_bus` with `through_seq: <ack_through_seq>` (preserving later
+     arrivals), and after active work finishes, re-arm **one** new
+     `ufoo bus wait` with `--replace --after-seq <ack_through_seq>`.
+   - **Exit `41` (`status: "superseded"`)**: this subscriber or generation was
+     replaced by a newer registration (`superseded_by`). **Stop and do not
+     re-arm** a waiter for the old subscriber.
+   - **Exit `42` (`status: "inactive" | "expired"`)**: registration is no longer
+     active. Re-register via MCP `register_agent` only if resident watching is
+     still required; otherwise stay stopped.
+   - **Exit `43` (`status: "replaced"`)**: a newer waiter already owns this
+     session's listener lease. **Stop immediately and do not re-arm**, to avoid
+     duplicate waiter spin loops.
+4. **Host boundary**: if Antigravity App itself restarts and drops background
+   tasks, or if a woken turn finishes without re-arming `ufoo bus wait`, the
+   listener lease expires and Ufoo surfaces `wake_state: "stale"` / `"unarmed"`
+   plus `queued_unarmed` warnings on dispatch (never claiming residency when no
+   waiter is active). Stop watching on user request by killing the tracked task
+   via `manage_task` and not re-arming.
 
 ## Handle delivered batches
 

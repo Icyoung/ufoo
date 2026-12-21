@@ -388,7 +388,7 @@ function WorkerComposer({
             void attachFileList(e.dataTransfer.files);
           }
         }}
-        className={`relative ${compact ? "" : "mx-auto max-w-3xl"} rounded-2xl border ${composerRingClass} bg-zinc-900/90 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-colors`}
+        className={`relative mx-auto w-full max-w-3xl rounded-2xl border ${composerRingClass} bg-zinc-900/90 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-colors`}
       >
         <DropFilesOverlay visible={isTauriDragging || htmlDragging} />
         <input
@@ -985,7 +985,7 @@ function MainComposer({
           onOpenFile={(filePath) => void openDocInInspector(filePath)}
         />
       )}
-      <div ref={composerBoxRef} className="relative mx-auto max-w-3xl">
+      <div ref={composerBoxRef} className="relative mx-auto w-full max-w-3xl">
         {/* Friendly Desktop Command & @Mention Palette */}
         <ComposerCommandMenu
           menu={menu}
@@ -1835,7 +1835,7 @@ export function CenterStage() {
 
         {/* Primary Column Body */}
         {isWorkerSingle ? (
-          <div key={JSON.stringify([state.activeRoot, state.stageTarget.agentId])} className="flex flex-1 min-h-0 flex-col">
+          <div key={JSON.stringify([state.activeRoot, state.stageTarget.agentId])} className="flex flex-1 min-h-0 min-w-0 flex-col">
             <TranscriptStream
               entries={state.workerSingleFrame?.entries || []}
               imageRoot={state.workerSingleFrame?.worktree_root || state.workerSingleFrame?.project_root || state.activeRoot}
@@ -1888,7 +1888,7 @@ export function CenterStage() {
             />
           </div>
         ) : (
-          <div key={JSON.stringify([state.scope, state.activeRoot])} className="flex flex-1 min-h-0 flex-col">
+          <div key={JSON.stringify([state.scope, state.activeRoot])} className="flex flex-1 min-h-0 min-w-0 flex-col">
             <TranscriptStream
               entries={state.entries}
               imageRoot={state.scope === "project" ? state.activeRoot : undefined}
@@ -1979,7 +1979,7 @@ export function CenterStage() {
           </div>
 
           {activeSideWorker ? (
-            <div className="flex flex-1 min-h-0 flex-col">
+            <div className="flex flex-1 min-h-0 min-w-0 flex-col">
               <TranscriptStream
                 entries={activeSideFrame?.entries || []}
                 imageRoot={activeSideWorker.worktree_root || state.activeRoot}

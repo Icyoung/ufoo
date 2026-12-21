@@ -42,6 +42,8 @@ Published binaries are defined in `package.json`.
 | `ufoo` | `bin/ufoo.js` | Main CLI, chat dashboard, Desktop App launcher, ACP Server (`ufoo acp`), daemons, global MCP server/proxy, project commands, bus/context/memory/report/group/online commands. |
 | `ucode` | `bin/ucode.js` | Native ufoo coding-agent CLI/TUI and standalone ACP Server (`ucode --acp`). |
 
+The [native tool catalog](tool-catalog.md) publishes only new action names. Main and ucode discover modules on demand. The global router loads project actions directly. Business mappings live in `src/agents/capabilities/toolCatalog.js` and request snapshots in `src/agents/runtime/tools/catalog.js`. External MCP names, caller tiers and CLI commands retain their existing contracts.
+
 ### v5 Three-Layer Agent Interop (SDK + ACP + MCP)
 
 PTY CLI wrappers (`uclaude`, `ucodex`, `uagy`, `ugrok`, `ukimi`) and `node-pty` have been removed. Agent interoperability now follows a clean three-layer contract:
@@ -62,6 +64,9 @@ shared capability-composed loop alongside the project main agent. The project
 main agent can code, delegate tasks to workers,
 and use group/cron services; the global profile only selects projects. The
 document records implemented APIs and conservative recovery boundaries.
+
+The [agent tool redesign plan](agent-tool-redesign-plan.md) describes proposed
+core names, module namespaces, compatibility and rollout gates.
 
 The main agent and native `ucode` share execution
 budgets from `src/agents/runtime/core/executionBudget.js`. Model rounds and tool
@@ -171,6 +176,43 @@ tight budgets use a deterministic Level 1–3 eviction ladder instead of inline
 tool-less LLM summarization calls, and the `turn-recall` capability
 (`src/agents/capabilities/turnRecall/`, `recall_turn`) lets `main` and `ucode`
 search off-window turns or paginate the retained transcript on demand.
+
+[Recovery summaries](agent-continuity-plan.md) are enabled by default for
+main and native ucode. Set `context.workingContext` to `false` to opt out.
+On scoped resume, a linked background wake, TaskFocus
+isolation or eviction, the runtime can attach a temporary `<working_context>`
+to the current request. It uses up to 512 estimated tokens of free space after
+eviction. The projection event reports `recoveryTokens` when included.
+This does not restart interrupted actions or authorize retries.
+
+With both `context.workingContext` and `context.taskNotes` enabled, the native
+planning capability exposes `update_task_note` to main and ucode. The host
+selects the current request or isolated TaskFocus attempt. Pass
+`expected_version` (initially 0) and a replacement containing `failure`,
+`hypothesis`, or `next`. Use `clear: true` with the version to clear it.
+The runtime may suggest a note once per scope before a pause or compaction
+after a large result, consecutive failures or high input utilization.
+The note shares the recovery budget and has its own 180 estimated token limit.
+It follows the execution checkpoint and stays out of shared memory, sync logs,
+tool history and public traces. Historical pause checkpoints remain subject to
+normal session retention. The tool is unavailable to global routing and review.
+
+Three optional workspace settings control long runs on main and native ucode.
+Each defaults to false and works independently of working notes.
+
+- `context.persistentBudget` checkpoints an absolute local deadline. Waiting
+  for input consumes time. A larger retry or provider budget cannot extend
+  the deadline. A saved limit still applies if the setting is later disabled.
+- `context.windowHints` shows estimated input headroom at 80% utilization or higher.
+- `context.activeWindow` includes hints and exposes the standalone
+  `new_context` tool. After the tool batch commits, the next projection may
+  keep less history and shorten previous tool outputs. It must save more
+  than 512 estimated tokens before optional hints and recovery summaries.
+  Repeated rows may be folded. Pass the restore ID from a clipped result
+  to `new_context` to expand it in place within the current turn and budget.
+  See [P2 rollout and limits](agent-continuity-plan.md#p2-长时执行和主动换窗).
+
+
 Local selection ranks the current session's index snapshot. Under a tight
 budget, the highest-priority references survive first, then appear in turn
 order. Repeated tool requests reuse the saved projection and skip unchanged

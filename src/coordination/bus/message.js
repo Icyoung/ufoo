@@ -17,6 +17,7 @@ const { buildProjectId } = require("../../runtime/projects/projectId");
 const { QUEUE_TYPES, normalizeQueueEnvelope } = require("./deliveryQueue");
 const { isInternalAgentMeta } = require("../../runtime/contracts/agentMode");
 const { isWakeMeta } = require("./wakeEndpoint");
+const { resolveRegistrationState } = require("./listenerLease");
 const { touchSessionActivity } = require("../../storage/repositories/sessionRepo");
 const { touchProjectActivity } = require("../../storage/repositories/projectRepo");
 
@@ -393,6 +394,43 @@ class MessageManager {
   }
 
   /**
+   * 派单准入检查（与目标解析分离，避免全局破坏离线留言/可恢复 worker）
+   */
+  validateDispatchAdmission(target, targets = [], options = {}) {
+    const subscribers = this.busData.agents || {};
+    const strictAdmission = options.strictAdmission === true;
+    const allowOffline = options.allowOffline === true;
+    const isWildcard = target === "*";
+    const exactId = typeof target === "string" ? target : (target && typeof target === "object" ? target.subscriber_id : "");
+
+    for (const sub of targets) {
+      const meta = subscribers[sub];
+      // Explicitly superseded targets must always be rejected with replacement guidance.
+      if (meta && meta.mcp_superseded_by) {
+        const err = new Error(`Target "${sub}" was superseded by ${meta.mcp_superseded_by}`);
+        err.code = "target_superseded";
+        err.superseded_by = meta.mcp_superseded_by;
+        throw err;
+      }
+      if (!strictAdmission || isWildcard) continue;
+      if (!meta && exactId && exactId !== "ufoo-agent" && exactId.includes(":")) {
+        const err = new Error(`Target "${sub}" not found`);
+        err.code = "invalid_target";
+        throw err;
+      }
+      if (meta && meta.mcp_bridge === true && !allowOffline) {
+        const regState = resolveRegistrationState(meta);
+        if (regState === "expired" || regState === "revoked" || regState === "inactive") {
+          const err = new Error(`Target "${sub}" registration is ${regState}; pass allow_offline=true to queue anyway`);
+          err.code = regState === "expired" ? "target_expired" : "target_inactive";
+          err.registration_state = regState;
+          throw err;
+        }
+      }
+    }
+  }
+
+  /**
    * 发送消息
    */
   async send(target, message, publisher = "unknown", options = {}) {
@@ -405,6 +443,7 @@ class MessageManager {
     if (targets.length === 0) {
       throw new Error(`Target "${target}" not found`);
     }
+    this.validateDispatchAdmission(target, targets, options);
 
     const warnings = await this.runPreSendHooks({
       publisher,
@@ -440,12 +479,19 @@ class MessageManager {
     const eventFile = path.join(this.eventsDir, `${date}.jsonl`);
     appendJSONL(eventFile, queueEvent);
 
-    // 为每个目标订阅者添加到待处理队列
+    // 为每个目标订阅者添加到待处理队列（写入前二次校验未在并发窗口中被 supersede）
     for (const targetSubscriber of targets) {
+      const latestMeta = this.busData.agents?.[targetSubscriber];
+      if (latestMeta && latestMeta.mcp_superseded_by) {
+        const err = new Error(`Target "${targetSubscriber}" was superseded by ${latestMeta.mcp_superseded_by}`);
+        err.code = "target_superseded";
+        err.superseded_by = latestMeta.mcp_superseded_by;
+        throw err;
+      }
       // 检查订阅者的 offset，如果已经消费过这个 seq，不再添加
       const offset = await this.queueManager.getOffset(targetSubscriber);
       if (seq > offset) {
-        const wakeTarget = isWakeMeta(this.busData.agents?.[targetSubscriber]);
+        const wakeTarget = isWakeMeta(latestMeta);
         const queued = wakeTarget
           ? normalizeQueueEnvelope(event, {
             queueType: QUEUE_TYPES.AGENT_MESSAGE,

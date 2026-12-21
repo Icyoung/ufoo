@@ -40,15 +40,19 @@ function writeReceipt(file, receipt) {
   writeFileAtomic(file, JSON.stringify({ ...receipt, updated_at: new Date().toISOString() }), { mode: 0o600 });
 }
 
-function resolveNativeReceipt(projectRoot, subscriber, id, resolution) {
+function resolveNativeReceipt(projectRoot, subscriber, id, resolution, options = {}) {
   if (!["accepted", "retry"].includes(resolution)) throw new Error("Resolution must be accepted or retry");
   const file = receiptFile(projectRoot, subscriber, id);
   return withFileLock(file, () => {
     const receipt = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!["unknown", "inflight"].includes(receipt.state)) throw new Error("Only uncertain receipts can be resolved");
     if (receipt.state === "inflight" && isPidAlive(receipt.owner_pid)) throw new Error("Delivery is still in flight; wait for its response");
+    const resolvedBy = String(options.resolvedBy || "operator");
+    const resolvedResult = options.result && typeof options.result === "object"
+      ? { queued: true, resolved_by: resolvedBy, ...options.result }
+      : { queued: true, resolved_by: resolvedBy };
     const next = { ...receipt, state: resolution === "accepted" ? "accepted" : "retry_allowed",
-      resolution, resolved_at: new Date().toISOString(), result: resolution === "accepted" ? { queued: true, resolved_by: "operator" } : undefined };
+      resolution, resolved_at: new Date().toISOString(), result: resolution === "accepted" ? resolvedResult : undefined };
     writeReceipt(file, next);
     return next;
   });

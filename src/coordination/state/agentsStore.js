@@ -219,6 +219,7 @@ function rowToAgentMeta(row) {
     ...(prevIds.length > 0 ? { previous_subscriber_id: prevIds[prevIds.length - 1], previous_subscriber_ids: prevIds } : {}),
     joined_at: row.created_at || "",
     last_seen: row.proc_last_seen_at || row.last_active_at || row.updated_at || "",
+    ...(row.last_active_at ? { last_active_at: row.last_active_at } : {}),
     pinned: Boolean(row.pinned),
     ...(row.pinned_at ? { pinned_at: row.pinned_at } : {}),
   };
@@ -395,11 +396,13 @@ function writeAgentsToDb(db, projectId, currentDb, merged, options = {}) {
       nextActivityState !== prevActivityState
       || (meta.activity_since && meta.activity_since !== prevMeta?.activity_since)
     );
+    const explicitLastActive = meta.last_active_at && meta.last_active_at !== prevMeta?.last_active_at
+      ? String(meta.last_active_at)
+      : "";
     const sessionLastActiveAt = !prevSessionRow
       ? String(meta.last_active_at || meta.joined_at || meta.created_at || getTimestamp())
-      : (meta.last_active_at
-        ? String(meta.last_active_at)
-        : (activityAdvanced ? String(meta.activity_since || getTimestamp()) : ""));
+      : (explicitLastActive
+        || (activityAdvanced ? String(meta.activity_since || getTimestamp()) : ""));
     upsertSession(projectId, id, {
       role: isCtrl ? "main" : "worker",
       engine: String(meta.agent_type || meta.type || (id.includes(":") ? id.split(":")[0] : "worker")),

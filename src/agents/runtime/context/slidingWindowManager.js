@@ -3,6 +3,7 @@
 const { createHash } = require("crypto");
 const { isDeepStrictEqual } = require("util");
 const { estimateTextTokens, estimateMessagesTokens, historyUnits, userInstruction } = require("./contextBudget");
+const { MAX_WORKING_CONTEXT_TOKENS } = require("./workingContext");
 const { resolveModelContextLimit, resolveModelInputLimits } = require("./contextWindow");
 const { createTopicSelector, queryFocusTerms } = require("./topicSelector");
 const { normalizeTopic } = require("./turnIndexStore");
@@ -70,28 +71,57 @@ function attachTurnContextToMessage(msg, turnContextXml) {
   return base;
 }
 
-function clampString(text, maxChars) {
+// Prefer a run count to dropping the middle of repetitive logs. Only apply
+// this to a projection, and only when all distinct lines fit the limit.
+function foldRepeatedLines(text, maxChars) {
+  if (text.length > 250000) return null;
+  // Transports may already have clipped the JSON envelope. Work on
+  // serialized runs so the original truncation marker survives as well.
+  const separator = text.startsWith("{") && text.includes("\\n") ? "\\n" : "\n";
+  const lines = text.split(separator);
+  const parts = [];
+  let length = 0;
+  for (let i = 0; i < lines.length;) {
+    let end = i + 1;
+    while (end < lines.length && lines[end] === lines[i]) end++;
+    const part = end - i > 2 ? "[repeated " + (end - i) + " times] " + lines[i] : lines.slice(i, end).join(separator);
+    length += part.length + separator.length;
+    if (length > maxChars + separator.length) return null;
+    parts.push(part);
+    i = end;
+  }
+  return parts.join(separator);
+}
+
+function clampString(text, maxChars, ref) {
   const s = String(text || "");
   if (s.length <= maxChars) return s;
-  const marker = "\n...[truncated; re-read source or recall earlier turns]...\n";
+  if (ref) {
+    const folded = foldRepeatedLines(s, maxChars);
+    if (folded) return folded;
+  }
+  const marker = ref?.restore_id
+    ? '\n...[clipped. For missing evidence call history__restore_tool_output(' + JSON.stringify(ref) + ') without rerunning the source tool]...\n'
+    : ref ? '\n...[clipped. For missing evidence call new_context({"restore":"' + ref + '"}) without rerunning the source tool]...\n'
+    : "\n...[truncated; re-read source or recall earlier turns]...\n";
   const remaining = Math.max(0, maxChars - marker.length);
   const head = Math.floor(remaining * 0.6);
   const tail = remaining - head;
   return `${s.slice(0, head)}${marker}${tail ? s.slice(-tail) : ""}`;
 }
 
-function truncateToolResultsInMessage(msg, maxChars) {
+function truncateToolResultsInMessage(msg, maxChars, ref) {
   if (!msg || typeof msg !== "object") return msg;
   if (msg.role === "tool") {
     if (typeof msg.content === "string" && msg.content.length > maxChars) {
-      return copyOwnSymbols(msg, { ...msg, content: clampString(msg.content, maxChars) });
+      return copyOwnSymbols(msg, { ...msg, content: clampString(msg.content, maxChars, ref) });
     }
     if (Array.isArray(msg.content)) {
       let changed = false;
       const next = msg.content.map((part) => {
         if (part && part.type === "text" && typeof part.text === "string" && part.text.length > maxChars) {
           changed = true;
-          return { ...part, text: clampString(part.text, maxChars) };
+          return { ...part, text: clampString(part.text, maxChars, ref) };
         }
         return part;
       });
@@ -105,14 +135,14 @@ function truncateToolResultsInMessage(msg, maxChars) {
       if (part && part.type === "tool_result") {
         if (typeof part.content === "string" && part.content.length > maxChars) {
           changed = true;
-          return { ...part, content: clampString(part.content, maxChars) };
+          return { ...part, content: clampString(part.content, maxChars, ref) };
         }
         if (Array.isArray(part.content)) {
           let innerChanged = false;
           const inner = part.content.map((sub) => {
             if (sub && sub.type === "text" && typeof sub.text === "string" && sub.text.length > maxChars) {
               innerChanged = true;
-              return { ...sub, text: clampString(sub.text, maxChars) };
+              return { ...sub, text: clampString(sub.text, maxChars, ref) };
             }
             return sub;
           });
@@ -129,7 +159,7 @@ function truncateToolResultsInMessage(msg, maxChars) {
   return msg;
 }
 
-function buildTopicMapBlock(offWindowTurns = [], maxTopics = 16) {
+function buildTopicMapBlock(offWindowTurns = [], maxTopics = 16, catalog) {
   if (!offWindowTurns.length) return "";
   const byTopic = new Map();
   for (const turn of offWindowTurns) {
@@ -159,7 +189,8 @@ function buildTopicMapBlock(offWindowTurns = [], maxTopics = 16) {
   return [
     `<topic_map off_window_turns="${offWindowTurns.length}">`,
     ...rows,
-    "Note: Use recall_turn(query/topic/turn_id) to inspect older turn details not shown verbatim below.",
+    catalog ? (catalog.has("history__read_turn") ? "Use history__search_contents or history__read_turn for older evidence." : "") :
+      "Note: Use recall_turn(query/topic/turn_id) to inspect older turn details not shown verbatim below.",
     "</topic_map>",
   ].join("\n");
 }
@@ -226,11 +257,11 @@ function buildTurnContextXml({
   maxTopics = 16,
   maxSelected = 5,
   maxCharsPerTurn = 480,
-  focusTerms = [],
+  focusTerms = [], catalog,
 } = {}) {
   if (!offWindowTurns.length) return "";
   const sections = [];
-  const topicMap = buildTopicMapBlock(offWindowTurns, maxTopics);
+  const topicMap = buildTopicMapBlock(offWindowTurns, maxTopics, catalog);
   if (topicMap) sections.push(topicMap);
   const l2 = buildSelectedTurnsBlock(selectedTurns.slice(0, maxSelected), maxCharsPerTurn, focusTerms);
   if (l2) sections.push(l2);
@@ -483,6 +514,17 @@ function createSlidingWindowManager({
     turnId = "",
     resume = false,
     isolated = false,
+    projectRecovery = null,
+    hasTaskNote = false,
+    requestWindow = false,
+    activeWindow = false,
+    restore = "", catalog,
+    suggestNote = false,
+    consecutiveErrors = 0,
+    isolatedLimits = null,
+    windowHints = false,
+    hardDeadlineMs = null,
+    wakeTurnId = "",
     lastUsage = 0,
     lastEstimate = 0,
     force = false,
@@ -608,13 +650,14 @@ function createSlidingWindowManager({
       const selectedTurns = turns.filter(t => retained.has(t.turnId));
       includedTurnIds = selectedTurns.map(t => t.turnId);
       const focusTerms = resume || requestKind !== "user" ? [] : queryFocusTerms(currentQueryText);
-      return buildTurnContextXml({ ...options, selectedTurns, focusTerms });
+      return buildTurnContextXml({ ...options, selectedTurns, focusTerms, catalog });
     };
     const canReuseCachedContext = Boolean(
       !force
       && windowState
       && windowState.cachedTurnContext
       && effectiveTurnId
+      && windowState.cachedTurnContext.catalogDigest === catalog?.metrics.digest
       && windowState.cachedTurnContext.turnId === effectiveTurnId
       && JSON.stringify(windowState.keptTurnIds) === JSON.stringify(keptUnits.map((u) => u.turnId))
     );
@@ -672,11 +715,28 @@ function createSlidingWindowManager({
 
     let evictionLevel = Math.max(sameTurnState?.evictionLevel || 0, force ? 1 : 0);
     const currentToolLimits = { ...(sameTurnState?.currentToolLimits || {}) };
+    if (isolatedLimits) cleanedCurrent.forEach((msg, idx) => {
+      if (isolatedLimits.has(msg)) currentToolLimits[idx] = isolatedLimits.get(msg);
+    });
+    // References resolve only against the current, already scoped projection.
+    // No global lookup or secondary copy of the original result is needed.
+    const refs = new Map();
+    function resultRef(idx) {
+      if (!activeWindow) return undefined;
+      if (!refs.has(idx)) {
+        const msg = cleanedCurrent[idx];
+        refs.set(idx, createHash("sha256").update(JSON.stringify([effectiveTurnId, idx, msg.tool_call_id, sourceDigest(msg)]))
+          .digest("hex").slice(0, 12));
+      }
+      return refs.get(idx);
+    }
+    const markerRef = idx => !catalog ? resultRef(idx)
+      : activeWindow && catalog.has("history__restore_tool_output") ? { restore_id: resultRef(idx) } : undefined;
     let workingCurrent = cleanedCurrent.map((msg, idx) => currentToolLimits[idx]
-      ? truncateToolResultsInMessage(msg, currentToolLimits[idx]) : msg);
+      ? truncateToolResultsInMessage(msg, currentToolLimits[idx], markerRef(idx)) : msg);
     const truncateCurrent = (idx, maxChars) => {
       const before = workingCurrent[idx];
-      workingCurrent[idx] = truncateToolResultsInMessage(before, maxChars);
+      workingCurrent[idx] = truncateToolResultsInMessage(before, maxChars, markerRef(idx));
       if (workingCurrent[idx] !== before) currentToolLimits[idx] = maxChars;
     };
     const refreshTurnContext = async (compact = false) => {
@@ -821,14 +881,116 @@ function createSlidingWindowManager({
       supplementalData = "";
       assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
     }
+    // A voluntary window change is evaluated against the ordinary projection.
+    // Keep the latest history unit and every current call/result, including
+    // provider continuation items. Never force a provider-overflow retry here.
+    let windowSavedTokens = 0;
+    if (requestWindow && !force && assembled.estimatedTokens <= hardInputLimit) {
+      const previous = { keptUnits, windowTurnIds, offWindowTurns, selectionResult, turnContextXml, includedTurnIds };
+      const trimmed = workingCurrent.map((msg, index) => index > 0 && index < workingCurrent.length - 1
+        ? truncateToolResultsInMessage(msg, cfg.maxToolResultCharsLevel3, markerRef(index)) : msg);
+      if (keptUnits.length > 1) {
+        keptUnits = keptUnits.slice(-1);
+        await refreshTurnContext(true);
+      }
+      const candidate = assembleCandidate(keptUnits, trimmed, turnContextXml);
+      // Leave room for the recovery digest and avoid churning small windows.
+      if (assembled.estimatedTokens - candidate.estimatedTokens > MAX_WORKING_CONTEXT_TOKENS) {
+        windowSavedTokens = assembled.estimatedTokens - candidate.estimatedTokens;
+        evictionLevel = Math.max(1, evictionLevel);
+        trimmed.forEach((msg, index) => {
+          if (msg !== workingCurrent[index]) {
+            currentToolLimits[index] = cfg.maxToolResultCharsLevel3;
+            isolatedLimits?.set(cleanedCurrent[index], cfg.maxToolResultCharsLevel3);
+          }
+        });
+        workingCurrent = trimmed;
+        assembled = candidate;
+      } else {
+        ({ keptUnits, windowTurnIds, offWindowTurns, selectionResult, turnContextXml, includedTurnIds } = previous);
+      }
+    }
+    let restored = false;
+    if (activeWindow && restore && !force) {
+      const idx = cleanedCurrent.findIndex((_, i) => currentToolLimits[i] && resultRef(i) === restore);
+      if (idx >= 0) {
+        const expanded = workingCurrent.slice();
+        expanded[idx] = cleanedCurrent[idx];
+        const candidate = assembleCandidate(keptUnits, expanded, turnContextXml);
+        if (candidate.estimatedTokens <= hardInputLimit) {
+          assembled = candidate;
+          workingCurrent = expanded;
+          delete currentToolLimits[idx];
+          isolatedLimits?.delete(cleanedCurrent[idx]);
+          restored = true;
+        }
+      }
+    }
     const didShrink = assembled.estimatedTokens < initialTokens
       || keptUnits.length < initialKeptCount;
-    const compressionReason = force ? "provider_overflow" : didShrink ? "input_budget" : null;
+    const compressionReason = force ? "provider_overflow" : windowSavedTokens ? "requested_window" : didShrink ? "input_budget" : null;
     if (assembled.estimatedTokens > hardInputLimit || (force && !didShrink)) {
       throw Object.assign(
         new Error("context exceeds the configured input budget; original history retained"),
         { code: "context_budget_exceeded" },
       );
+    }
+
+    // Project after eviction, outside both caches. Never evict source evidence
+    // to make room for its summary or undo a provider-overflow reduction.
+    let recoveryTokens = 0;
+    let projectedXml = turnContextXml;
+    const parent = wakeTurnId && !isolated ? indexedTurns.find(turn => turn.turnId === wakeTurnId) : null;
+    if (projectRecovery && (resume || isolated || parent || hasTaskNote || force || evictionLevel > 0) && userInstruction(currentFirstMsg || {})) {
+      const ceiling = force ? Math.min(hardInputLimit, initialTokens - 1) : hardInputLimit;
+      const remaining = Math.min(MAX_WORKING_CONTEXT_TOKENS, ceiling - assembled.estimatedTokens);
+      if (remaining > 0) {
+        const progress = projectRecovery(cleanedCurrent, Math.floor(remaining / scaleFactor), parent);
+        if (progress) {
+          const candidate = assembleCandidate(keptUnits, workingCurrent, [turnContextXml, progress].filter(Boolean).join("\n\n"));
+          if (candidate.estimatedTokens <= assembled.estimatedTokens + remaining) {
+            projectedXml = [turnContextXml, progress].filter(Boolean).join("\n\n");
+            recoveryTokens = candidate.estimatedTokens - assembled.estimatedTokens;
+            assembled = candidate;
+          }
+        }
+      }
+    }
+
+    // Runtime hints are ephemeral. Do not write them into cached supplements.
+    const pressure = assembled.estimatedTokens >= hardInputLimit * 0.8;
+    const last = cleanedCurrent.at(-1);
+    const largeResult = suggestNote && (last?.role === "tool" ||
+      (Array.isArray(last?.content) && last.content.some(part => part.type === "tool_result")))
+      && estTokens([last]) >= 2000;
+    const promptNote = suggestNote && (consecutiveErrors >= 2 || largeResult || (pressure && cleanedCurrent.length > 1));
+    let noteSuggested = false;
+    if ((promptNote || (windowHints && (pressure || requestWindow)) || restore || hardDeadlineMs) && userInstruction(currentFirstMsg || {})) {
+      const ceiling = force ? Math.min(hardInputLimit, initialTokens - 1) : hardInputLimit;
+      const hints = [];
+      if (hardDeadlineMs) {
+        const remainingSeconds = Math.max(0, Math.floor((hardDeadlineMs - Date.now()) / 1000));
+        hints.push("Local task deadline UTC " + new Date(hardDeadlineMs).toISOString() + " (" + remainingSeconds + " seconds left)");
+      }
+      if (windowHints && pressure) {
+        hints.push("Estimated input tokens remaining before this hint " + (hardInputLimit - assembled.estimatedTokens));
+      }
+      if (requestWindow) {
+        hints.push(windowSavedTokens ? "Window reduced" : "Existing window retained");
+        if (windowSavedTokens && activeWindow && Object.keys(currentToolLimits).length) {
+          if (catalog?.has("history__restore_tool_output")) hints.push("Use history__restore_tool_output with restore_id for missing evidence");
+          else if (!catalog) hints.push("Use retained facts first. For missing text use new_context with the restore ID in the clipped result, not history search");
+        }
+      }
+      if (restore) hints.push(restored ? "Original result restored in place" : "Restore unavailable in this scope or budget. Do not repeat");
+      if (promptNote && catalog?.has("notes__replace")) hints.push("Consider notes__replace before a pause if evidence may be lost");
+      else if (promptNote && !catalog) hints.push("If evidence may be lost before a pause or compaction, consider update_task_note once with key facts and the next check. Skip for routine work");
+      const hint = "<runtime_budget>" + hints.join(". ") + "</runtime_budget>";
+      const candidate = assembleCandidate(keptUnits, workingCurrent, [projectedXml, hint].filter(Boolean).join("\n\n"));
+      if (candidate.estimatedTokens <= ceiling) {
+        assembled = candidate;
+        noteSuggested = promptNote;
+      }
     }
 
     const finalAnchorTurnId = (keptUnits.find((u) => u.turnKind !== "system_wake") || keptUnits[0])?.turnId || "";
@@ -878,6 +1040,7 @@ function createSlidingWindowManager({
           currentToolLimits,
           keptTurnIds: keptUnits.map((u) => u.turnId),
           cachedTurnContext: effectiveTurnId ? {
+            ...(catalog && { catalogDigest: catalog.metrics.digest }),
             turnId: effectiveTurnId,
             anchorTurnId: finalAnchorTurnId,
             xml: turnContextXml,
@@ -902,6 +1065,12 @@ function createSlidingWindowManager({
     if (typeof onEvent === "function") {
       try {
         await onEvent("context.window.projected", {
+          ...(noteSuggested && { noteSuggested }),
+          ...(restore && { restored }),
+          ...(recoveryTokens ? { recoveryTokens } : {}),
+          ...(requestWindow ? { windowSavedTokens } : {}),
+          ...(windowHints ? { remainingInputTokens: hardInputLimit - assembled.estimatedTokens } : {}),
+          ...(hardDeadlineMs ? { taskDeadlineMs: hardDeadlineMs } : {}),
           evictionLevel,
           rawTurnCount: keptUnits.length,
           totalTurns: indexedTurns.length,
@@ -931,6 +1100,9 @@ function createSlidingWindowManager({
         compressionReason,
         strategyVersion,
         contextWindow: modelLimit,
+        noteSuggested,
+        ...(restore && { restored }),
+        ...(requestWindow ? { windowSavedTokens } : {}),
         hardInputLimit,
         rawTurnCount: keptUnits.length,
         offWindowCount: offWindowTurns.length,

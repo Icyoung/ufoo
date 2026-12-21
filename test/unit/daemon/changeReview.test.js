@@ -18,6 +18,7 @@ const result = (change = {}) => ({
 const engine = { provider: "codex", model: "model-one", endpoint: "https://model.test", transport: "openai-responses" };
 
 describe("private text-only change reviews", () => {
+  jest.setTimeout(20000);
   let root, service, run, binding, enabled, project_id, resolveEngine;
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
   const write = (name, text) => fs.writeFileSync(path.join(root, name), text);

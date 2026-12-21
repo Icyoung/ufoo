@@ -63,8 +63,9 @@ async function summarize(dir) {
       workers: activity.filter(r => r.kind === "launch").length,
       dispatches: activity.filter(r => r.kind === "dispatch").length,
       done: activity.filter(r => r.kind === "report" && r.phase === "done").length,
-      reportCommands: tools.filter(t => t.name === "bash" && /\bufoo report\b/.test(t.args)).length,
-      statusReads: tools.filter(t => ["read_task_reports", "read_agent_history", "list_agents", "read_agent_trace", "read_bus_summary"].includes(t.name)
+      reportCommands: tools.filter(t => ["bash", "exec_command"].includes(t.name) && /\bufoo report\b/.test(t.args)).length,
+      statusReads: tools.filter(t => ["read_task_reports", "read_agent_history", "list_agents", "read_agent_trace", "read_bus_summary",
+        "tasks__read_reports", "agents__read_messages", "agents__list", "agents__read_trace", "missions__get", "missions__status"].includes(t.name)
         || (t.name === "manage_mission" && /"operation"\s*:\s*"(get|status)"/.test(t.args))).length,
       ...(offline && { takeoverMs: replacement ? replacement.at - offline.at : null }),
       ...(test.change && { changed: activity.some(r => r.kind === "change") }),

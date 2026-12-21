@@ -58,12 +58,14 @@ function pickPrimaryAwaitingRun(executionState = null) {
   return runs[0] || null;
 }
 
-function rebuildFocusText(executionState = null, run = null) {
-  if (run && String(run.lastFocusText || "").trim()) {
+function rebuildFocusText(executionState = null, run = null, refresh = false) {
+  if (!refresh && run && String(run.lastFocusText || "").trim()) {
     return String(run.lastFocusText).trim();
   }
-  const parent = executionState && executionState.planGraph;
+  const parent = refresh && run?.parentGraphId
+    ? getChildGraph(executionState, run.parentGraphId) : executionState && executionState.planGraph;
   const nodes = parent && Array.isArray(parent.nodes) ? parent.nodes : [];
+  const missingParent = refresh && run?.parentNodeId && !nodes.some(node => node.id === run.parentNodeId);
   const nodeId = (run && run.parentNodeId)
     || (waitingPlanNode(executionState) && waitingPlanNode(executionState).id)
     || "";
@@ -72,7 +74,7 @@ function rebuildFocusText(executionState = null, run = null) {
     currentNodeId: nodeId,
     taskRunsById: (executionState.taskRuns && executionState.taskRuns.byId) || {},
     recentlyChangedFiles: executionState.modifiedFiles || [],
-    standaloneTask: run && !run.parentNodeId
+    standaloneTask: run && (!run.parentNodeId || missingParent)
       ? {
         id: run.id,
         objective: run.objective || run.title || "",
@@ -113,14 +115,14 @@ function compactChildGraphHint(executionState = null, run = null) {
   return lines.join("\n");
 }
 
-function buildIsolationWakeText(executionState = null, mailboxEvents = []) {
+function buildIsolationWakeText(executionState = null, mailboxEvents = [], renderHint) {
   const parts = [];
   const mailText = formatAgentRuntimeEvents(mailboxEvents);
   if (mailText) parts.push(mailText);
-  const taskWake = buildTaskRunWakeReminder(executionState);
+  const taskWake = buildTaskRunWakeReminder(executionState, renderHint);
   if (taskWake) parts.push(taskWake);
   else if (shouldAutoContinuePlan(executionState)) {
-    const planWake = buildPlanAutoContinueReminder(executionState);
+    const planWake = buildPlanAutoContinueReminder(executionState, renderHint);
     if (planWake) parts.push(planWake);
   }
   return parts.join("\n\n").trim();
@@ -131,10 +133,10 @@ function buildIsolationWakeText(executionState = null, mailboxEvents = []) {
  */
 function buildIsolatedTaskFocusTurn(executionState = null, options = {}) {
   const run = pickPrimaryAwaitingRun(executionState);
-  const focusText = rebuildFocusText(executionState, run);
+  const focusText = rebuildFocusText(executionState, run, options.refreshFocus);
   const childHint = compactChildGraphHint(executionState, run);
   const wakeText = String(options.wakeText || "").trim()
-    || buildIsolationWakeText(executionState, options.mailboxEvents || []);
+    || buildIsolationWakeText(executionState, options.mailboxEvents || [], options.renderHint);
   const userNudge = String(options.userNudge || "").trim();
 
   const content = [
@@ -188,6 +190,7 @@ function sanitizeToolResultForModel(toolResult = null) {
 module.exports = {
   shouldIsolateTaskFocusTurn,
   pickPrimaryAwaitingRun,
+  getChildGraph,
   rebuildFocusText,
   compactChildGraphHint,
   buildIsolationWakeText,

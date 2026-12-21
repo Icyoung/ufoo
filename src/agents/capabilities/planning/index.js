@@ -1,10 +1,11 @@
 "use strict";
 
+const { newContextTool } = require("./contextWindow");
+const { taskNoteTool } = require("./taskNote");
 const { buildCoreToolSpecs } = require("../../../code/tools/specs");
 const { runCoreToolAsync } = require("../../../code/tools/executor");
 const { emptyExecutionState } = require("../../../code/context/executionSegment");
-const { parseStructuredSideEffects } = require("../../../code/context/stateCommit");
-const { normalizePlanGraphCommand, activePlanRequiresExpansion } = require("../../../code/context/planGraphService");
+const { activePlanRequiresExpansion } = require("../../../code/context/planGraphService");
 const { planModeBlocksDirectTool } = require("../../../code/context/planMode");
 const { drainUserPrompts, formatUserReminderMessage, ensurePendingUserPrompts, hasPendingUserPrompts, shouldAutoContinuePlan, buildPlanAutoContinueReminder } = require("../../../code/context/userNudge");
 const { drainAgentMailboxForTurn, shouldAutoContinueForTaskWake, listTaskRunsAwaitingModel } = require("../../../code/runtime/agentWakeup");
@@ -13,6 +14,7 @@ const {
   buildIsolatedTaskFocusTurn,
   sanitizeToolResultForModel,
   pickPrimaryAwaitingRun,
+  getChildGraph,
   waitingPlanNode,
 } = require("../../../code/runtime/taskFocusContext");
 const { hasPendingUserInteraction, getPendingUserInteraction } = require("../../../code/context/userInteraction");
@@ -61,24 +63,48 @@ function createPlanningPolicy() {
       return next;
     },
     hasPendingUserInput: hasPendingUserPrompts,
-    prepareTurn({ executionState: state, messages, loopGuard }) {
+    recoveryFocus(state) {
+      const run = pickPrimaryAwaitingRun(state);
+      const target = run || waitingPlanNode(state);
+      if (!target?.id || target.cancelRequested) return null;
+      const graph = getChildGraph(state, run?.childGraphId);
+      const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+      const succeeded = nodes.filter(node => node.status === "succeeded");
+      const blocked = nodes.find(node => ["blocked", "failed"].includes(node.status));
+      const open = nodes.filter(node => ["pending", "ready", "waiting_llm"].includes(node.status));
+      return {
+        scope: JSON.stringify([run?.parentGraphId || state.planGraph?.graphId, target.id, target.attempt, run?.childGraphId]),
+        id: target.id, objective: target.objective || target.title,
+        blocked: blocked?.id || (target.error ? "task_error" : undefined),
+        open: open.length ? open.slice(0, 5).map(node => node.id) : undefined,
+        next: graph?.waitingFor?.id || open.find(node => node.status === "ready")?.id,
+        succeeded: succeeded.length ? succeeded.slice(-3).map(node => node.id) : undefined,
+      };
+    },
+    prepareTurn({ executionState: state, messages, loopGuard, recovering, renderHint }) {
       if (shouldIsolateTaskFocusTurn(state)) {
         const drained = drainAgentMailboxForTurn(state);
         const nudge = userReminder(state, loopGuard);
         if (drained.events && drained.events.length) loopGuard.reset();
-        const focusKey = resolveFocusKey(state);
+        const active = recovering && pickPrimaryAwaitingRun(state);
+        const focusKey = active ? JSON.stringify([active.id, active.attempt, active.childGraphId]) : resolveFocusKey(state);
         const existing = isolatedEpisodes.get(messages);
         if (existing && existing.focusKey === focusKey && messages.length > existing.startOffset) {
           const extra = [drained.text, nudge].filter(Boolean).join("\n\n");
           if (extra) messages.push({ role: "user", content: extra });
-          return [existing.seedMessage, ...messages.slice(existing.startOffset)];
+          // Rebuild only the transient seed. Keep the original wake and any
+          // later tool exchanges intact as the child graph advances.
+          const seed = recovering ? buildIsolatedTaskFocusTurn(state, existing.seedOptions).messages[0] : existing.seedMessage;
+          return [seed, ...messages.slice(existing.startOffset)];
         }
-        const built = buildIsolatedTaskFocusTurn(state, { mailboxEvents: drained.events || [], userNudge: nudge });
+        const seedOptions = { renderHint, mailboxEvents: drained.events || [], userNudge: nudge, refreshFocus: recovering };
+        const built = buildIsolatedTaskFocusTurn(state, seedOptions);
         const seedMessage = built.messages[0];
         isolatedEpisodes.set(messages, {
           focusKey,
           startOffset: messages.length,
           seedMessage,
+          seedOptions,
         });
         return [seedMessage];
       }
@@ -89,7 +115,7 @@ function createPlanningPolicy() {
       return messages;
     },
     continuationKey: ({ executionState }) => continuationKey(executionState),
-    continueAfterFinal({ executionState: state, messages, loopGuard }) {
+    continueAfterFinal({ executionState: state, messages, loopGuard, renderHint }) {
       isolatedEpisodes.delete(messages);
       const nudge = userReminder(state, loopGuard);
       if (nudge) {
@@ -99,21 +125,13 @@ function createPlanningPolicy() {
       if (shouldIsolateTaskFocusTurn(state) || shouldAutoContinueForTaskWake(state)) return true;
       if (mailbox(state, messages, loopGuard)) return true;
       if (shouldAutoContinuePlan(state)) {
-        const reminder = buildPlanAutoContinueReminder(state);
+        const reminder = buildPlanAutoContinueReminder(state, renderHint);
         if (reminder) {
           messages.push({ role: "user", content: reminder });
           return true;
         }
       }
       return false;
-    },
-    legacyCommand(text) {
-      const sideEffects = parseStructuredSideEffects(text);
-      const args = sideEffects ? normalizePlanGraphCommand(sideEffects) : null;
-      return args ? {
-        tool: "plan_graph", args, resultType: "plan_graph_result",
-        origin: { kind: "legacy_side_effect", source: args.source || "legacy" },
-      } : null;
     },
     validateBatch(calls) {
       const names = calls.map((call) => String(call.name || "").toLowerCase());
@@ -152,13 +170,13 @@ function createPlanningPolicy() {
 function createPlanningCapability({ directStep = false } = {}) {
   return {
     id: "planning", version: "1.0", requires: { capabilities: ["coding"] },
-    tools: buildCoreToolSpecs().filter((spec) => spec.function.name === "ask_user"
+    tools: [taskNoteTool, newContextTool, ...buildCoreToolSpecs().filter((spec) => spec.function.name === "ask_user"
       || (!directStep && CONTROL_TOOLS.has(spec.function.name))).map(({ function: tool }) => ({
       name: tool.name, description: tool.description, inputSchema: tool.parameters,
       permissions: [tool.name === "ask_user" ? "interaction.request" : "execution.control"],
       deferable: tool.name === "ask_user", tight: tool.name === "plan_graph",
       handler: (args, context) => runCoreToolAsync({ ...context, tool: tool.name, args }),
-    })),
+    }))],
     policy: createPlanningPolicy(),
   };
 }

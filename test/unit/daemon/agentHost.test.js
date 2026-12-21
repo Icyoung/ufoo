@@ -16,6 +16,7 @@ const { closeDb } = require("../../../src/storage/db");
 
 const response = (content, toolCalls = []) => new Response(JSON.stringify({ choices: [{ message: { content, tool_calls: toolCalls } }] }), { headers: { "content-type": "application/json" } });
 const call = (id, name, args) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+const createArgs = ({ operation, ...args }) => args;
 const credentials = async () => ({ provider: "kimi", model: "test", transport: "openai-chat", baseUrl: "https://runtime.invalid/v1", auth: { apiKey: "isolated-vendor-key" } });
 
 describe("project main agent host", () => {
@@ -57,7 +58,7 @@ describe("project main agent host", () => {
   });
 
   test("unexpected tool calls cannot mutate the project during planning", async () => {
-    global.fetch = jest.fn(async () => response("", [call("bad", "bash", { command: "touch should-not-exist" })]));
+    global.fetch = jest.fn(async () => response("", [call("bad", "exec_command", { command: "touch should-not-exist" })]));
     host = make();
     const runtime = host.getSession();
     const req = reviewPlanRequest({ id: "review-commit-1", files: [], choices: [], failure: "worker_blocked" }, "en", 1);
@@ -143,10 +144,10 @@ describe("project main agent host", () => {
   });
   test("background exit automatically wakes the same main session without replaying bash", async () => {
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("background-build", "bash", { command: "sleep 0.1; exit 0", background: true, startupWaitMs: 0 })]))
+      .mockResolvedValueOnce(response(null, [call("background-build", "exec_command", { command: "sleep 0.1; exit 0", background: true, startup_wait_ms: 0 })]))
       .mockResolvedValueOnce(response("等待构建结果。"))
       .mockResolvedValue(response("构建已完成。"));
-    host = make();
+    host = make({ contextPolicy: { workingContext: true } });
     const first = await host.runPrompt({ prompt: "请构建，结束后告诉我", requestId: "background-build", sessionId: "build-session" });
     const runtime = host.getSession("build-session");
     expect(host.hasPendingHooks()).toBe(true);
@@ -160,14 +161,16 @@ describe("project main agent host", () => {
     expect((await runtime.wait(wake.taskRunId)).status).toBe("completed");
     expect(runtime.events().filter(event => event.type === "tool.started" && event.toolName === "bash")).toHaveLength(1);
     expect(global.fetch).toHaveBeenCalledTimes(3);
+    const wire = JSON.parse(global.fetch.mock.calls[2][1].body);
+    expect(wire.messages.some(m => m.content?.includes('parent_turn="' + wake.request.parentTaskRunId + '"'))).toBe(true);
     expect(runtime.events().find(event => event.type === "context.turn_indexed" && event.taskRunId === wake.taskRunId).turnKind).toBe("system_wake");
     expect(host.hasPendingHooks()).toBe(false);
   });
   test("main can inspect daily-browser status without shell execution or opening Chrome", async () => {
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("browser-status", "browser", { operation: "status" })]))
+      .mockResolvedValueOnce(response(null, [call("browser-status", "browser__status", {})]))
       .mockResolvedValueOnce(response("Browser connection is not started."));
-    host = make();
+    host = make({ contextPolicy: { toolCatalog: "v2" } });
     const result = await host.runPrompt({ prompt: "inspect browser status", requestId: "browser-status" });
     expect(result.ok).toBe(true);
     expect(host.getSession().tools.names()).toContain("browser");
@@ -183,8 +186,8 @@ describe("project main agent host", () => {
       return [{ action: "launch", ok: true, subscriber_ids: ["codex:worker"] }];
     }), dispatchMessages: jest.fn(async () => [{ seq: 10, targets: ["codex:worker"] }]) };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("bad", "delegate_task", { command_id: "job", agent: "codex", target: "new-worker", objective: "修复" })]))
-      .mockResolvedValueOnce(response(null, [call("good", "delegate_task", { command_id: "job", agent: "codex", nickname: "worker", objective: "修复" })]))
+      .mockResolvedValueOnce(response(null, [call("bad", "tasks__delegate", { command_id: "job", agent: "codex", target: "new-worker", objective: "修复" })]))
+      .mockResolvedValueOnce(response(null, [call("good", "tasks__delegate", { command_id: "job", agent: "codex", nickname: "worker", objective: "修复" })]))
       .mockResolvedValueOnce(response("已委派。"));
     host = make({ ports });
     const result = await host.runPrompt({ prompt: "请委派修复", requestId: "retry-delegate" });
@@ -204,10 +207,10 @@ describe("project main agent host", () => {
       dispatchMessages: jest.fn(async () => [{ seq: ports.dispatchMessages.mock.calls.length }]),
     };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response("先分别处理。", [call("assign", "manage_mission", plan())]))
-      .mockResolvedValueOnce(response(null, [call("reports", "read_task_reports", {})]))
+      .mockResolvedValueOnce(response("先分别处理。", [call("assign", "missions__create", createArgs(plan()))]))
+      .mockResolvedValueOnce(response(null, [call("reports", "tasks__read_reports", {})]))
       .mockResolvedValueOnce(response("还在处理中。"));
-    host = make({ ports, contextPolicy: { backgroundEnrich: false, enableModelSelector: false } });
+    host = make({ ports, contextPolicy: { toolCatalog: "v2", backgroundEnrich: false, enableModelSelector: false } });
     const sessionId = "orders";
     const first = await host.runPrompt({ prompt: "补齐接口和按钮。", sessionId });
     expect(first.ok).toBe(true);
@@ -236,9 +239,9 @@ describe("project main agent host", () => {
       dispatchMessages: jest.fn(async () => [{ seq: ports.dispatchMessages.mock.calls.length }]),
     };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("plan", "manage_mission", plan())]))
+      .mockResolvedValueOnce(response(null, [call("plan", "missions__create", createArgs(plan()))]))
       .mockResolvedValueOnce(response("接口与按钮分别交给两位同事。"));
-    host = make({ ports, contextPolicy: { backgroundEnrich: false, enableModelSelector: false } });
+    host = make({ ports, contextPolicy: { toolCatalog: "v2", backgroundEnrich: false, enableModelSelector: false } });
     const sessionId = "orders";
     const prompt = "按筛选条件导出订单，包含金额。不提交。";
     await host.runPrompt({ prompt, sessionId, requestId: "orders-1" });
@@ -253,11 +256,11 @@ describe("project main agent host", () => {
     }
     for (const id of ["ui", "api"]) {
       const task = tasks.find(item => item.stepId === id);
-      global.fetch.mockResolvedValueOnce(response(null, [call("accept-" + id, "accept_task",
+      global.fetch.mockResolvedValueOnce(response(null, [call("accept-" + id, "tasks__accept",
         { task_id: task.taskId, outcome: "accepted", reason: "核对工作区并运行规定检查" })]));
       if (id === "api") global.fetch.mockResolvedValueOnce(response("已核对。"))
-        .mockResolvedValueOnce(response(null, [call("integrate", "manage_mission", {
-        operation: "verify_step", mission_id: "csv", step_id: "combine",
+        .mockResolvedValueOnce(response(null, [call("integrate", "missions__verify_step", {
+        mission_id: "csv", step_id: "combine",
       })])).mockResolvedValueOnce(response("联调通过，未提交。"));
       await host.management.report({ task_id: task.taskId, agent_id: task.workerId, phase: "done", entry_id: "report-" + id, summary: id + " finished" });
       const resumed = Object.values(runtime.snapshot().tasks).find(t => t.request.requestMeta?.task_id === task.taskId);
@@ -290,7 +293,7 @@ describe("project main agent host", () => {
       global.fetch.mockResolvedValueOnce(response(null, [call(id, name, args)]));
       if (expectProgress) global.fetch.mockResolvedValueOnce(response("已记录进度。"));
     };
-    host = make({ ports, contextPolicy: { backgroundEnrich: false, enableModelSelector: false } });
+    host = make({ ports, contextPolicy: { toolCatalog: "v2", backgroundEnrich: false, enableModelSelector: false } });
     const sessionId = "csv-rework";
     const runtime = host.getSession(sessionId);
     const tasks = () => Object.values(host.management.snapshot().tasks);
@@ -305,10 +308,10 @@ describe("project main agent host", () => {
         entry_id: "done-" + task.taskId, summary: "Run the agreed check" });
       await waitFor(meta => meta.task_id === task.taskId);
     };
-    const accept = (task, expectProgress) => turn("check-" + task.taskId, "accept_task", {
+    const accept = (task, expectProgress) => turn("check-" + task.taskId, "tasks__accept", {
       task_id: task.taskId, outcome: "accepted", reason: "Verify against the required sample",
     }, expectProgress);
-    turn("create", "manage_mission", plan());
+    turn("create", "missions__create", createArgs(plan()));
     await host.runPrompt({ prompt: "开发导出功能，不提交。", sessionId, requestId: "work" });
     const first = tasks().find(task => task.stepId === "api");
     const ui = tasks().find(task => task.stepId === "ui");
@@ -316,7 +319,7 @@ describe("project main agent host", () => {
     fs.writeFileSync(path.join(root, "button.cjs"), button);
     fs.writeFileSync(path.join(root, "api.cjs"), 'module.exports = () => "order_id";');
     accept(first);
-    turn("retry", "manage_mission", { operation: "advance", mission_id: "csv" });
+    turn("retry", "missions__advance", { mission_id: "csv" });
     await report(first);
     await waitFor(meta => meta.kind === "rework");
     const second = tasks().find(task => task.stepId === "api" && task.missionAttempt === 1);
@@ -327,7 +330,7 @@ describe("project main agent host", () => {
     accept(second, false);
     await report(second);
     accept(ui);
-    turn("combine", "manage_mission", { operation: "verify_step", mission_id: "csv", step_id: "combine" });
+    turn("combine", "missions__verify_step", { mission_id: "csv", step_id: "combine" });
     await report(ui);
     await waitFor(meta => meta.step_id === "combine");
     expect(host.missions.get("csv").digest).toMatchObject({ status: "completed", progress: "3/3" });
@@ -348,7 +351,7 @@ describe("project main agent host", () => {
   });
   test("the final main reply excludes streamed progress and stays separate after durable replay", async () => {
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response("正在检查。", [call("read", "list_agents", {})]))
+      .mockResolvedValueOnce(response("正在检查。", [call("read", "agents__list", {})]))
       .mockResolvedValueOnce(response("检查完成。"));
     host = make();
     const result = await host.runPrompt({ prompt: "检查", requestId: "final-reply" });
@@ -361,7 +364,7 @@ describe("project main agent host", () => {
     const bus = new EventBus(root); await bus.init();
     await bus.join("worker", "codex", "worker", { launchMode: "internal", parentPid: process.pid });
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("delegate", "delegate_task", { command_id: "job", target: "codex:worker", objective: "验证" })]))
+      .mockResolvedValueOnce(response(null, [call("delegate", "tasks__delegate", { command_id: "job", target: "codex:worker", objective: "验证" })]))
       .mockResolvedValueOnce(response("已委派。"))
       .mockResolvedValueOnce(response("已核对失败报告。"));
     host = make({ ports: { dispatchMessages: async () => [{ seq: 10 }] } });
@@ -435,8 +438,8 @@ describe("project main agent host", () => {
     await bus.init();
     await bus.join("outside", "codex", "outside-wrapper", { launchMode: "terminal", parentPid: process.pid });
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("roster", "list_agents", {})]))
-      .mockResolvedValueOnce(response(null, [call("write", "write", { path: "managed.txt", content: "main work" })]))
+      .mockResolvedValueOnce(response(null, [call("roster", "agents__list", {})]))
+      .mockResolvedValueOnce(response(null, [call("write", "write_file", { path: "managed.txt", content: "main work" })]))
       .mockResolvedValueOnce(response("done"));
     host = make();
     expect((await host.runPrompt({ prompt: "list managed agents and write managed.txt", requestId: "internal-roster" })).ok).toBe(true);
@@ -459,11 +462,11 @@ describe("project main agent host", () => {
     updateAgentsData(getUfooPaths(root).agentsFile, (data) => { data.agents["codex:closed"].status = "inactive"; });
     const ports = { handleOps: jest.fn(), dispatchMessages: jest.fn(async (_root, messages) => messages.map((message) => ({ seq: 1, targets: [message.target] }))), markPending: jest.fn() };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("missing", "dispatch_message", { target: "codex:missing", message: "work" })]))
-      .mockResolvedValueOnce(response(null, [call("closed", "dispatch_message", { target: "codex:closed", message: "work" })]))
-      .mockResolvedValueOnce(response(null, [call("outside", "dispatch_message", { target: "codex:outside", message: "work" })]))
-      .mockResolvedValueOnce(response(null, [call("type", "dispatch_message", { target: "codex", message: "type work" })]))
-      .mockResolvedValueOnce(response(null, [call("broadcast", "dispatch_message", { target: "broadcast", message: "broadcast work" })]))
+      .mockResolvedValueOnce(response(null, [call("missing", "agents__send_message", { target: "codex:missing", message: "work" })]))
+      .mockResolvedValueOnce(response(null, [call("closed", "agents__send_message", { target: "codex:closed", message: "work" })]))
+      .mockResolvedValueOnce(response(null, [call("outside", "agents__send_message", { target: "codex:outside", message: "work" })]))
+      .mockResolvedValueOnce(response(null, [call("type", "agents__send_message", { target: "codex", message: "type work" })]))
+      .mockResolvedValueOnce(response(null, [call("broadcast", "agents__send_message", { target: "broadcast", message: "broadcast work" })]))
       .mockResolvedValueOnce(response("Only live internal children received work."));
     host = make({ ports });
     expect((await host.runPrompt({ prompt: "dispatch to live children", requestId: "live-dispatch" })).ok).toBe(true);
@@ -495,9 +498,9 @@ describe("project main agent host", () => {
     await bus.join("outside", "ucode", "outside", { launchMode: "terminal", parentPid: process.pid });
     const ports = { handleOps: jest.fn(), dispatchMessages: jest.fn(async () => [{ seq: 10, targets: ["ucode:outside"] }]) };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("delegate", "delegate_task", { command_id: "external-job", target: "outside", objective: "验证" })]))
-      .mockResolvedValueOnce(response(null, [call("shared-write", "write", { path: "main-side.txt", content: "non-overlapping work" })]))
-      .mockResolvedValueOnce(response(null, [call("close", "close_agent", { agent_id: "ucode:outside" })]))
+      .mockResolvedValueOnce(response(null, [call("delegate", "tasks__delegate", { command_id: "external-job", target: "outside", objective: "验证" })]))
+      .mockResolvedValueOnce(response(null, [call("shared-write", "write_file", { path: "main-side.txt", content: "non-overlapping work" })]))
+      .mockResolvedValueOnce(response(null, [call("close", "agents__close", { agent_id: "ucode:outside" })]))
       .mockResolvedValueOnce(response("等待外部验证。"))
       .mockResolvedValueOnce(response("验证已完成。"));
     host = make({ ports });
@@ -534,9 +537,9 @@ describe("project main agent host", () => {
     updateAgentsData(getUfooPaths(root).agentsFile, (data) => { data.agents["codex:member"].activity_state = "working"; });
     fs.writeFileSync(path.join(root, "existing.txt"), "existing work");
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("write-ok", "write", { path: "main-edit.txt", content: "shared ok" })]))
-      .mockResolvedValueOnce(response(null, [call("bash-ok", "bash", { command: "node -e 'process.exit(0)'" })]))
-      .mockResolvedValueOnce(response(null, [call("read", "read", { path: "existing.txt" }), call("launch", "launch_agent", { agent: "ucode" })]))
+      .mockResolvedValueOnce(response(null, [call("write-ok", "write_file", { path: "main-edit.txt", content: "shared ok" })]))
+      .mockResolvedValueOnce(response(null, [call("bash-ok", "exec_command", { command: "node -e 'process.exit(0)'" })]))
+      .mockResolvedValueOnce(response(null, [call("read", "read_file", { path: "existing.txt" }), call("launch", "agents__spawn", { agent: "ucode" })]))
       .mockResolvedValueOnce(response("Collaborated cleanly in the shared workspace."));
     const { runCoreToolAsync } = require("../../../src/code/tools/executor");
     const ports = { handleOps: jest.fn(async () => [{ ok: true, agent_id: "ucode:new" }]), dispatchMessages: jest.fn() };
@@ -579,8 +582,8 @@ describe("project main agent host", () => {
     `);
     global.fetch = jest.fn()
       .mockResolvedValueOnce(response(null, [
-        call("running", "bash", { command: "node wait.cjs" }),
-        call("stale", "write", { path: "stale.txt", content: "old" }),
+        call("running", "exec_command", { command: "node wait.cjs" }),
+        call("stale", "write_file", { path: "stale.txt", content: "old" }),
       ]))
       .mockResolvedValueOnce(response("Updated."))
       .mockResolvedValueOnce(response("Remembered."));
@@ -647,7 +650,7 @@ describe("project main agent host", () => {
     const receipt = await host.runPrompt({ prompt: "Read this before continuing", requestId: "nudge", requestMeta,
       attachments: tools ? [{ path: "preview.png" }] : [] });
     expect(receipt.payload.runtime.steering).toBe(true);
-    resolveModel(tools ? response(null, [call("stale", "write", { path: "never.txt", content: "no" })]) : response("Initial answer."));
+    resolveModel(tools ? response(null, [call("stale", "write_file", { path: "never.txt", content: "no" })]) : response("Initial answer."));
     expect((await run).payload.reply).toBe("Reconsidered.");
     expect(fs.existsSync(path.join(root, "never.txt"))).toBe(false);
     const correction = JSON.parse(global.fetch.mock.calls[1][1].body).messages.at(-1);
@@ -661,8 +664,8 @@ describe("project main agent host", () => {
 
   test("the main profile edits and verifies real workspace files through the shared HTTP loop", async () => {
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("write-1", "write", { path: "greeting.txt", content: "hello" })]))
-      .mockResolvedValueOnce(response(null, [call("test-1", "bash", { command: "node -e 'process.exit(require(\"fs\").readFileSync(\"greeting.txt\",\"utf8\")===\"hello\"?0:1)'" })]))
+      .mockResolvedValueOnce(response(null, [call("write-1", "write_file", { path: "greeting.txt", content: "hello" })]))
+      .mockResolvedValueOnce(response(null, [call("test-1", "exec_command", { command: "node -e 'process.exit(require(\"fs\").readFileSync(\"greeting.txt\",\"utf8\")===\"hello\"?0:1)'" })]))
       .mockResolvedValueOnce(response("Created greeting.txt and verified its content."));
     host = make();
     const result = await host.runPrompt({ prompt: "create and verify greeting.txt", requestId: "code-request" });
@@ -674,8 +677,8 @@ describe("project main agent host", () => {
     const system = JSON.parse(global.fetch.mock.calls[0][1].body).messages.find((message) => message.role === "system").content;
     expect(system).toContain("same natural language as the user's prompt");
     expect(system).toContain("no bus reply, no lifecycle report, and no final response text");
-    expect(tools).toEqual(expect.arrayContaining(["write", "bash", "delegate_task", "accept_task", "recall", "read_agent_history"]));
-    for (const removed of ["manage_tasks", "route_agent", "read_prompt_history", "read_bus_summary", "read_agent_metrics", "search_memory"]) {
+    expect(tools).toEqual(expect.arrayContaining(["write_file", "exec_command", "tasks__delegate", "tasks__accept", "memory__search", "agents__read_messages", "tools__search"]));
+    for (const removed of ["write", "bash", "delegate_task", "accept_task", "recall", "read_agent_history", "manage_tasks", "route_agent", "read_prompt_history", "read_bus_summary", "read_agent_metrics", "search_memory"]) {
       expect(tools).not.toContain(removed);
     }
     const runtime = host.getSession();
@@ -702,7 +705,7 @@ describe("project main agent host", () => {
         if (!JSON.parse(options.body).tools?.length) return response("已完成记录中的写入操作，继续当前任务并验证结果。");
         if (turn === 65) return response("Completed the long task.");
         const first = turn++ * 2;
-        return response(null, [first, first + 1].map((index) => call(`step-${index}`, "write", { path: "long-task.txt", content: String(index) })));
+        return response(null, [first, first + 1].map((index) => call(`step-${index}`, "write_file", { path: "long-task.txt", content: String(index) })));
       });
       host = make();
       const result = await host.runPrompt({ prompt: "complete long coding work", requestId: "long-budget" });
@@ -720,7 +723,7 @@ describe("project main agent host", () => {
     const previous = process.env.UFOO_UCODE_MAX_TOOL_CALLS;
     process.env.UFOO_UCODE_MAX_TOOL_CALLS = "2";
     try {
-      global.fetch = jest.fn(async () => response(null, [0, 1, 2].map((index) => call(`limited-${index}`, "write", { path: `limited-${index}.txt`, content: "work" }))));
+      global.fetch = jest.fn(async () => response(null, [0, 1, 2].map((index) => call(`limited-${index}`, "write_file", { path: `limited-${index}.txt`, content: "work" }))));
       host = make();
       const result = await host.runPrompt({ prompt: "work with an explicit budget", requestId: "limited-budget" });
       expect(result.ok).toBe(false);
@@ -785,7 +788,7 @@ describe("project main agent host", () => {
     process.env.UFOO_HOME = testUfooHome;
     const controllerRoot = resolveControllerRoot();
     try {
-      global.fetch = jest.fn().mockResolvedValueOnce(response(null, [call("forbidden-write", "write", { path: "escaped.txt", content: "bad" })]))
+      global.fetch = jest.fn().mockResolvedValueOnce(response(null, [call("forbidden-write", "write_file", { path: "escaped.txt", content: "bad" })]))
         .mockResolvedValueOnce(response(JSON.stringify({ reply: "Select a project", dispatch: [], ops: [] })));
       host = make({ projectRoot: controllerRoot });
       const result = await host.runPrompt({ prompt: "route the request", requestId: "global-request" });
@@ -824,10 +827,10 @@ describe("project main agent host", () => {
       },
     };
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("read-err", "manage_group", { operation: "status" })]))
-      .mockResolvedValueOnce(response(null, [call("write-err", "manage_group", { operation: "start", command_id: "grp-1", target: "dev" })]))
+      .mockResolvedValueOnce(response(null, [call("read-err", "groups__status", {})]))
+      .mockResolvedValueOnce(response(null, [call("write-err", "groups__start", { command_id: "grp-1", target: "dev" })]))
       .mockResolvedValueOnce(response("Recovered from both controller tool errors."));
-    host = make({ ports });
+    host = make({ ports, contextPolicy: { toolCatalog: "v2" } });
     const result = await host.runPrompt({ prompt: "check and start group", requestId: "recoverable-errors", sessionId: "err-session" });
     expect(result.ok).toBe(true);
     expect(result.payload.reply).toBe("Recovered from both controller tool errors.");
@@ -853,9 +856,130 @@ describe("project main agent host", () => {
     await host.runPrompt({ prompt: "new conversation", requestId: "binding-new", sessionId: "new-session" });
     expect(resolveProvider).toHaveBeenLastCalledWith({ projectRoot: fs.realpathSync(root), provider: "claude", model: "changed-model" });
   });
-  test("a paused interaction survives restart and invalid answers do not consume it", async () => {
+  test("main persists its original deadline through restart and refuses an expired resume", async () => {
+    const config = { contextPolicy: { persistentBudget: true, windowHints: true } };
+    global.fetch = jest.fn().mockResolvedValueOnce(response(null, [call("pause", "request_user_input",
+      { kind: "choice", prompt: "Which?", options: ["a", "b"] })]));
+    host = make(config);
+    const first = await host.runPrompt({ prompt: "ask before editing", requestId: "fixed-budget" });
+    const request = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(request.tools.some(t => t.function.name === "new_context")).toBe(false);
+    const hint = request.messages.find(m => m.content?.includes("<runtime_budget>")).content;
+    expect(hint).not.toContain("Estimated input tokens");
+    const cutoff = Date.parse(hint.match(/deadline UTC (\S+Z)/)[1]);
+    expect(cutoff).toBeGreaterThan(Date.now());
+    await host.close();
+    host = make(config);
+    await host.recover();
+    const runtime = host.getSession();
+    const now = jest.spyOn(Date, "now").mockReturnValue(cutoff + 1);
+    try {
+      const accepted = await runtime.resume({ interactionId: first.payload.runtime.interaction.id, answer: "1" });
+      const expired = await runtime.wait(accepted.taskRunId);
+      expect(expired.status).toBe("failed");
+      expect(expired.error).toContain("timeout");
+      const failure = runtime.events({ types: ["task.failed"] }).at(-1);
+      expect(failure.result.messages.filter(m => m.tool_call_id === "pause")).toHaveLength(1);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally { now.mockRestore(); }
+  });
+
+  test("main exposes voluntary window changes only with its own switch", async () => {
+    host = make({ contextPolicy: { activeWindow: true } });
+    global.fetch = jest.fn().mockResolvedValueOnce(response(null, [call("window", "new_context", {})]))
+      .mockResolvedValueOnce(response("done"));
+    const result = await host.runPrompt({ prompt: "check", requestId: "window" });
+    expect(result.payload.runtime.status).toBe("completed");
+    const request = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(request.tools.some(t => t.function.name === "new_context")).toBe(true);
+    expect(global.fetch.mock.calls[1][1].body).toContain("Existing window retained");
+    expect(global.fetch.mock.calls[1][1].body).not.toContain("Local task deadline");
+  });
+
+  test("a private note cannot be batched with a workspace change", async () => {
+    host = make({ contextPolicy: { workingContext: true, taskNotes: true } });
+    global.fetch = jest.fn().mockResolvedValueOnce(response(null, [
+      call("note", "notes__replace", { expected_version: 0, failure: "private-batch" }),
+      call("write", "exec_command", { command: "touch rejected-batch" }),
+    ])).mockResolvedValueOnce(response("stopped"));
+    await host.runPrompt({ prompt: "check", requestId: "mixed-note" });
+    expect(fs.existsSync(path.join(root, "rejected-batch"))).toBe(false);
+    expect(global.fetch.mock.calls[1][1].body).toContain("TASK_NOTE_MUST_BE_ALONE");
+    expect(global.fetch.mock.calls[1][1].body).not.toContain("private-batch");
+  });
+
+  test("default main rejects retired names, including when an obsolete setting is present", async () => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response(null, [call("stale", "write", { path: "old.txt", content: "obsolete" })]))
+      .mockResolvedValueOnce(response(null, [call("current", "write_file", { path: "new.txt", content: "current" })]))
+      .mockResolvedValueOnce(response("done"));
+    host = make({ contextPolicy: { toolCatalog: "legacy" } });
+    const result = await host.runPrompt({ prompt: "write", requestId: "retired-tools" });
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(path.join(root, "old.txt"))).toBe(false);
+    expect(fs.readFileSync(path.join(root, "new.txt"), "utf8")).toBe("current");
+    expect(global.fetch.mock.calls[1][1].body).toContain("unsupported_tool");
+  });
+
+  test.each([["discover", "v2"], ["v2", "discover"], ["discover", "discover"]])(
+    "tool catalog %s to %s pairs a paused call exactly once after restart", async (before, after) => {
+    const original = "request_user_input";
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response(null, [call("pause-id", original, { kind: "choice", prompt: "Pick", options: ["a", "b"] })]))
+      .mockResolvedValueOnce(response("done"));
+    host = make({ contextPolicy: { toolCatalog: before } });
+    const paused = await host.runPrompt({ prompt: "ask", requestId: "catalog-restart" });
+    expect(paused.payload.runtime.status).toBe("waiting_user");
+    await host.close();
+    host = make({ contextPolicy: { toolCatalog: after } });
+    await host.recover();
+    const runtime = host.getSession();
+    const interactionId = paused.payload.runtime.interaction.id;
+    const accepted = await runtime.resume({ interactionId, answer: "2" });
+    expect((await runtime.wait(accepted.taskRunId)).status).toBe("completed");
+    const request = JSON.parse(global.fetch.mock.calls[1][1].body);
+    expect(request.tools.map(t => t.function.name).filter(n => ["request_user_input", "ask_user"].includes(n))).toEqual(["request_user_input"]);
+    expect(request.messages.flatMap(m => m.tool_calls || []).filter(c => c.id === "pause-id").map(c => c.function.name)).toEqual([original]);
+    expect(request.messages.filter(m => m.tool_call_id === "pause-id")).toHaveLength(1);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test("private progress survives a main restart only for the original request", async () => {
+    const config = { contextPolicy: { workingContext: true, taskNotes: true, cacheStrategy: "stable-prefix" } };
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response(null, [call("note1", "notes__replace", {
+        expected_version: 0, failure: "unique-failed-route", hypothesis: "token=abcdefghijk", next: "check fixture" })]))
+      .mockResolvedValueOnce(response(null, [call("question", "request_user_input", { kind: "choice", prompt: "Which?", options: ["a", "b"] })]))
+      .mockResolvedValueOnce(response("done"))
+      .mockResolvedValueOnce(response("next"));
+    host = make(config);
+    const first = await host.runPrompt({ prompt: "test this", requestId: "note-request" });
+    expect(first.payload.runtime.status).toBe("waiting_user");
+    const payload = i => JSON.parse(global.fetch.mock.calls[i][1].body);
+    expect(payload(0).tools.some(t => t.function.name === "notes__replace")).toBe(true);
+    expect(JSON.stringify(payload(1))).toContain("unique-failed-route");
+    expect(JSON.stringify(payload(1))).not.toContain("abcdefghijk");
+    expect(JSON.stringify(first)).not.toContain("unique-failed-route");
+    const { readAgentTrace } = require("../../../src/coordination/history/agentTrace");
+    const trace = readAgentTrace(root, { details: true });
+    expect(trace.events.some(event => event.type === "task.paused")).toBe(true);
+    expect(JSON.stringify([trace, host.getSession().events(), host.getSession().snapshot()])).not.toContain("unique-failed-route");
+    await host.close();
+    host = make(config);
+    await host.recover();
+    const runtime = host.getSession();
+    const accepted = await runtime.resume({ interactionId: first.payload.runtime.interaction.id, answer: "1" });
+    expect((await runtime.wait(accepted.taskRunId)).status).toBe("completed");
+    expect(JSON.stringify(payload(2)).match(/unique-failed-route/g)).toHaveLength(1);
+    expect(JSON.stringify(runtime.events({ types: ["tool.started", "tool.completed", "task.completed"] }))).not.toContain("unique-failed-route");
+    await host.runPrompt({ prompt: "unrelated", requestId: "new-request" });
+    expect(JSON.stringify(payload(3))).not.toContain("unique-failed-route");
+    expect(global.fetch).toHaveBeenCalledTimes(4);
+  });
+
+  test.each([false, true, undefined])("a paused interaction survives restart and invalid answers do not consume it (workingContext=%s)", async workingContext => {
     global.fetch = jest.fn().mockResolvedValueOnce(response("Earlier task recorded."))
-      .mockResolvedValueOnce(response(null, [call("ask-1", "ask_user", { kind: "choice", prompt: "Which file?", options: ["a", "b"], allowFreeChat: false })]));
+      .mockResolvedValueOnce(response(null, [call("ask-1", "request_user_input", { kind: "choice", prompt: "Which file?", options: ["a", "b"], allow_free_chat: false })]));
     host = make();
     await host.runPrompt({ prompt: "Keep earlier_user_constraint", requestId: "earlier-task" });
     const result = await host.runPrompt({ prompt: "ask before editing", requestId: "question-request" });
@@ -863,27 +987,34 @@ describe("project main agent host", () => {
     const interactionId = result.payload.runtime.interaction.id;
     await expect(host.getSession().resume({ interactionId, answer: "invalid" })).rejects.toThrow("option");
     expect(host.getSession().snapshot().tasks[result.payload.runtime.taskRunId].status).toBe("waiting_user");
-    await host.close(); host = make(); await host.recover();
+    await host.close(); host = make({ contextPolicy: { workingContext } }); await host.recover();
     global.fetch.mockResolvedValueOnce(response("Selected a."));
     const accepted = await host.findRuntime({ interactionId }).resume({ interactionId, answer: "1" });
     const completed = await host.getSession().wait(accepted.taskRunId);
     expect(completed.status).toBe("completed");
     expect(completed.effects).toEqual({});
     const request = JSON.parse(global.fetch.mock.calls[2][1].body);
+    const recovery = request.messages.filter(m => m.content?.includes("<working_context>"));
+    expect(recovery).toHaveLength(workingContext !== false ? 1 : 0);
+    if (workingContext !== false) {
+      expect(recovery[0].content).toContain("question-request");
+      expect(recovery[0].content).not.toContain("earlier_user_constraint");
+    }
     expect(request.messages.find((message) => message.tool_call_id === "ask-1").content).toContain('"selected":"1"');
     await host.getSession().resume({ interactionId, answer: "1" });
     expect(global.fetch).toHaveBeenCalledTimes(3);
     global.fetch.mockResolvedValueOnce(response("Next task recorded."));
     await host.runPrompt({ prompt: "Continue after the interaction", requestId: "after-interaction" });
     const next = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
+    expect(JSON.stringify(next)).not.toContain("<working_context>");
     expect(next.messages.filter(message => message.content === "Keep earlier_user_constraint")).toHaveLength(1);
     expect(next.messages.some(message => message.content === "ask before editing")).toBe(true);
   });
   test("an insertion racing an approval waits through a restart and cannot supply the answer", async () => {
     let receipt;
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("approve", "ask_user", {
-        kind: "choice", prompt: "Which file?", options: ["a", "b"], allowFreeChat: false,
+      .mockResolvedValueOnce(response(null, [call("approve", "request_user_input", {
+        kind: "choice", prompt: "Which file?", options: ["a", "b"], allow_free_chat: false,
       })]))
       .mockResolvedValueOnce(response("Applied after the answer."));
     host = make({ onEvent: event => {
@@ -972,9 +1103,9 @@ describe("project main agent host", () => {
     await bus.join("worker", "ucode", "builder", { launchMode: "internal", parentPid: process.pid });
     fs.writeFileSync(path.join(root, "output.txt"), "verified content");
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("del-1", "delegate_task", { command_id: "job-read", target: "ucode:worker", objective: "produce output.txt" })]))
+      .mockResolvedValueOnce(response(null, [call("del-1", "tasks__delegate", { command_id: "job-read", target: "ucode:worker", objective: "produce output.txt" })]))
       .mockResolvedValueOnce(response("Delegated."))
-      .mockResolvedValueOnce(response(null, [call("read-check-1", "read", { path: "output.txt" })]))
+      .mockResolvedValueOnce(response(null, [call("read-check-1", "read_file", { path: "output.txt" })]))
       .mockResolvedValueOnce(response("Read output.txt."));
     host = make({ ports: { dispatchMessages: async () => [{ seq: 11, targets: ["ucode:worker"] }] } });
     await host.runPrompt({ prompt: "delegate output.txt", requestId: "req-del", sessionId: "accept-session" });
@@ -1064,7 +1195,7 @@ describe("project main agent host", () => {
   test("supervised permissionMode blocks mutating main tools while permitting reads", async () => {
     fs.writeFileSync(path.join(root, "notes.txt"), "safe content");
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response(null, [call("read-1", "read", { path: "notes.txt" }), call("write-1", "write", { path: "blocked.txt", content: "nope" })]))
+      .mockResolvedValueOnce(response(null, [call("read-1", "read_file", { path: "notes.txt" }), call("write-1", "write_file", { path: "blocked.txt", content: "nope" })]))
       .mockResolvedValueOnce(response("Read succeeded; write required approval."));
     host = make();
     expect(require("../../../src/ui/settingsBridge").applySettingsPatch(root, { permission_mode: "supervised" }).ok).toBe(true);

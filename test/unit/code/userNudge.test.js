@@ -201,14 +201,14 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                   id: "call_read",
                   type: "function",
                   function: {
-                    name: "read",
+                    name: "read_file",
                     arguments: '{"path":"a.txt"}',
                   },
                 }, {
                   index: 1,
                   id: "call_later",
                   type: "function",
-                  function: { name: "read", arguments: '{"path":"b.txt"}' },
+                  function: { name: "read_file", arguments: '{"path":"b.txt"}' },
                 }],
               },
             }],
@@ -400,7 +400,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                   id: "call_read",
                   type: "function",
                   function: {
-                    name: "read",
+                    name: "read_file",
                     arguments: '{"path":"a.txt"}',
                   },
                 }],
@@ -520,9 +520,8 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_create",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__create_graph",
                   arguments: JSON.stringify({
-                    operation: "create",
                     graph: {
                       objective: "Build 3D pelican page",
                       nodes: [{
@@ -550,9 +549,8 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_start",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__control_graph",
                   arguments: JSON.stringify({
-                    operation: "control",
                     actions: [{ op: "start_task", nodeId: "impl" }],
                   }),
                 },
@@ -579,14 +577,13 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_bad_patch",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__patch_graph",
                   arguments: JSON.stringify({
-                    operation: "patch",
-                    graphId: childGraphId,
+                    graph_id: childGraphId,
                     operations: [{
                       op: "expand_node",
                       nodeId: "root",
-                      children: [{ id: "w1", type: "tool", tool: "write", arguments: { path: "index.html", content: "<h1>Pelican</h1>" } }],
+                      children: [{ id: "w1", type: "tool", tool: "write_file", arguments: { path: "index.html", content: "<h1>Pelican</h1>" } }],
                     }],
                   }),
                 },
@@ -602,7 +599,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
         expect(String(msgs[0].content || "")).toMatch(/Isolated TaskFocus turn/);
         const lastTool = msgs.filter((m) => m.role === "tool").pop();
         expect(lastTool).toBeTruthy();
-        expect(String(lastTool.content || "")).toMatch(/rejected|args/i);
+        expect(String(lastTool.content || "")).toMatch(/invalid_tool_arguments/);
 
         return makeSseResponse([{
           choices: [{
@@ -612,14 +609,13 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_good_patch",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__patch_graph",
                   arguments: JSON.stringify({
-                    operation: "patch",
-                    graphId: childGraphId,
+                    graph_id: childGraphId,
                     operations: [{
                       op: "expand_node",
                       nodeId: "root",
-                      children: [{ id: "w1", type: "tool", tool: "write", args: { path: "index.html", content: "<h1>Pelican</h1>" } }],
+                      children: [{ id: "w1", type: "tool", tool: "write_file", args: { path: "index.html", content: "<h1>Pelican</h1>" } }],
                     }],
                   }),
                 },
@@ -644,9 +640,8 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_complete",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__control_graph",
                   arguments: JSON.stringify({
-                    operation: "control",
                     actions: [{
                       op: "complete_task",
                       taskRunId,
@@ -666,6 +661,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
     });
 
     const result = await runNativeAgentTask({
+      contextPolicy: { toolCatalog: "v2" },
       workspaceRoot,
       prompt: "实现一个鹈鹕骑自行车的 3D 网页",
       provider: "openai",
@@ -701,9 +697,8 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_plan_create",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__create_graph",
                   arguments: JSON.stringify({
-                    operation: "create",
                     graph: {
                       objective: "Inspect then finish",
                       nodes: [{ id: "t1", type: "task", title: "Review docs", execution: { kind: "inline_llm" } }],
@@ -725,13 +720,13 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                   index: 0,
                   id: "call_read_ok",
                   type: "function",
-                  function: { name: "read", arguments: JSON.stringify({ path: "README.md" }) },
+                  function: { name: "read_file", arguments: JSON.stringify({ path: "README.md" }) },
                 },
                 {
                   index: 1,
                   id: "call_write_blocked",
                   type: "function",
-                  function: { name: "write", arguments: JSON.stringify({ path: "x.txt", content: "no" }) },
+                  function: { name: "write_file", arguments: JSON.stringify({ path: "x.txt", content: "no" }) },
                 },
               ],
             },
@@ -753,9 +748,8 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
                 id: "call_done",
                 type: "function",
                 function: {
-                  name: "plan_graph",
+                  name: "plans__control_graph",
                   arguments: JSON.stringify({
-                    operation: "control",
                     actions: [{ op: "complete_task", nodeId: "t1", summary: "Reviewed" }],
                   }),
                 },
@@ -769,6 +763,7 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
     });
 
     const result = await runNativeAgentTask({
+      contextPolicy: { toolCatalog: "v2" },
       workspaceRoot,
       prompt: "review and complete",
       provider: "openai",

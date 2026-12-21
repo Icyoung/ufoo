@@ -2,13 +2,14 @@
 
 // These are observations of the native loop's tool protocol. No lookup,
 // extra provider call, search term or message body belongs in these records.
-const readKind = name => name === "recall_turn" || name === "artifact_read";
+const artifact = name => name === "artifact_read" || name === "history__read_tool_output";
+const readKind = name => artifact(name) || ["recall_turn", "history__read_turn", "history__search_contents"].includes(name);
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const id = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value) ? value : null;
 
 function describeRead(name, args, result, location) {
   if (!readKind(name)) return undefined;
-  if (name === "artifact_read") return { mode: "artifact", truncated: result?.truncated === true };
+  if (artifact(name)) return { mode: "artifact", truncated: result?.truncated === true };
   const mode = result?.mode || args?.mode || (args && ((args.turn_id || args.turnId) ? "detail" : "search"));
   if (mode === "search") {
     const hits = Array.isArray(result?.turns) ? result.turns : null;
@@ -40,7 +41,7 @@ function projectedReads(messages, start) {
     if (typeof content === "string") {
       try {
         const value = JSON.parse(content);
-        intact = value?.ok === true && (name === "artifact_read" || value.mode === "detail"
+        intact = value?.ok === true && (artifact(name) || value.mode === "detail"
           ? typeof value.content === "string" : value.mode === "search" && Array.isArray(value.turns));
       } catch { /* clipped result */ }
     }

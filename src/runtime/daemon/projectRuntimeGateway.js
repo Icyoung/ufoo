@@ -62,6 +62,7 @@ function createControlPlaneHandlers(service = null, options = {}) {
   const resolvedService = service || require("./controlPlaneService");
   const notificationOptions = {
     notifyDaemon: options.notifyDaemonRefresh !== false,
+    ...(typeof options.probeCodexThread === "function" ? { probeCodexThread: options.probeCodexThread } : {}),
   };
   return {
     register_agent: (projectRoot, args) =>
@@ -422,6 +423,7 @@ class SocketProjectRuntimeGateway {
         request_id: requestId,
         operation,
         project_id: buildProjectId(projectRoot),
+        project_root: projectRoot,
         arguments: args.subscriber ? { ...args, subscriber_id: args.subscriber } : args,
         tool_call_id: context.toolCallId,
       })}\n`);

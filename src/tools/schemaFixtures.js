@@ -27,16 +27,39 @@ const READ_BUS_SUMMARY_SCHEMA = Object.freeze({
           active_count: Object.freeze({ type: "integer" }),
           busy_count: Object.freeze({ type: "integer" }),
           ready_count: Object.freeze({ type: "integer" }),
+          unarmed_count: Object.freeze({ type: "integer" }),
           unread_total: Object.freeze({ type: "integer" }),
           decisions_open: Object.freeze({ type: "integer" }),
           reports_pending_total: Object.freeze({ type: "integer" }),
           controller_pending_total: Object.freeze({ type: "integer" }),
           cron_count: Object.freeze({ type: "integer" }),
           groups_active: Object.freeze({ type: "integer" }),
+          stalled_count: Object.freeze({ type: "integer" }),
+          orphaned_queue_count: Object.freeze({ type: "integer" }),
         }),
         additionalProperties: false,
       }),
       active_agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      inactive_agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      superseded_agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      orphaned_queues: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      stalled_deliveries: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      recent_deliveries: Object.freeze({
         type: "array",
         items: Object.freeze({ type: "object", additionalProperties: true }),
       }),
@@ -181,10 +204,12 @@ const LIST_AGENTS_SCHEMA = Object.freeze({
   name: "list_agents",
   tier: "tier0-read",
   allowed_tiers: CALLER_TIERS_READ_COORD,
-  description: "List active agents with nickname, status, and activity metadata.",
+  description: "List active agents with nickname, status, wake/listener health, unread counts, and activity metadata. Set include_inactive=true to also inspect inactive, superseded, and orphaned entries.",
   input_schema: Object.freeze({
     type: "object",
-    properties: Object.freeze({}),
+    properties: Object.freeze({
+      include_inactive: Object.freeze({ type: "boolean", default: false }),
+    }),
     additionalProperties: false,
   }),
   output_schema: Object.freeze({
@@ -193,6 +218,18 @@ const LIST_AGENTS_SCHEMA = Object.freeze({
     properties: Object.freeze({
       count: Object.freeze({ type: "integer" }),
       agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      inactive_agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      superseded_agents: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      orphaned_queues: Object.freeze({
         type: "array",
         items: Object.freeze({ type: "object", additionalProperties: true }),
       }),
@@ -288,6 +325,24 @@ const DISPATCH_MESSAGE_SCHEMA = Object.freeze({
         enum: Object.freeze(["immediate", "queued"]),
       }),
       source: Object.freeze({ type: "string" }),
+      idempotency_key: Object.freeze({
+        type: "string",
+        description: "Optional caller-supplied deduplication key to prevent duplicate business dispatches on retry.",
+      }),
+      task_id: Object.freeze({
+        type: "string",
+        description: "Optional task identifier to correlate this dispatch with report_agent_status and mission verification.",
+      }),
+      allow_offline: Object.freeze({
+        type: "boolean",
+        default: false,
+        description: "Allow queuing to an expired or inactive external registration.",
+      }),
+      requires_execution: Object.freeze({
+        type: "boolean",
+        default: true,
+        description: "Set false for informational notices/receipts that should not trigger stalled execution alerts.",
+      }),
     }),
     additionalProperties: false,
   }),
@@ -296,6 +351,7 @@ const DISPATCH_MESSAGE_SCHEMA = Object.freeze({
     required: ["ok"],
     properties: Object.freeze({
       ok: Object.freeze({ type: "boolean" }),
+      deduplicated: Object.freeze({ type: "boolean" }),
       delivered: Object.freeze({ type: "integer" }),
       queued: Object.freeze({ type: "integer" }),
       delivery_status: Object.freeze({ type: "string", enum: Object.freeze(["queued"]) }),
@@ -304,6 +360,18 @@ const DISPATCH_MESSAGE_SCHEMA = Object.freeze({
       mode: Object.freeze({ type: "string", enum: Object.freeze(["immediate", "queued"]) }),
       seq: Object.freeze({ type: "integer" }),
       targets: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "string" }),
+      }),
+      deliveries: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      target_states: Object.freeze({
+        type: "array",
+        items: Object.freeze({ type: "object", additionalProperties: true }),
+      }),
+      warnings: Object.freeze({
         type: "array",
         items: Object.freeze({ type: "string" }),
       }),

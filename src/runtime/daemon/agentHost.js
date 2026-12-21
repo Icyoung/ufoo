@@ -1,5 +1,7 @@
 "use strict";
 
+const { bindCatalog } = require("../../agents/capabilities/toolCatalog");
+
 const fs = require("fs");
 const path = require("path");
 const { createHash, randomUUID } = require("crypto");
@@ -9,6 +11,8 @@ const { createAgentRuntime, createRuntimeStore, createTaskScheduler } = require(
 const { createMainCapabilities, createGlobalCapabilities } = require("../../agents/capabilities");
 const { createExternalMcpManager } = require("../mcp");
 const { createExternalMcpBindings } = require("../../agents/capabilities/mcp");
+const { requestNewContext } = require("../../agents/capabilities/planning/contextWindow");
+const { updateTaskNote } = require("../../agents/capabilities/planning/taskNote");
 const { createImageBindings } = require("../../agents/providers/imageGeneration");
 const { createBackgroundHookSource } = require("../../agents/capabilities/coding/backgroundHooks");
 const { createAgentManagementService } = require("../../agents/capabilities/agentManagement/service");
@@ -61,7 +65,7 @@ const hash = (value) => createHash("sha256").update(value).digest("hex").slice(0
 const safeId = (value) => /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,100}$/.test(value || "");
 const isReviewPlan = request => request?.runtimeEvent === true && request.requestMeta?.source === "review_plan";
 const codedError = (code, message) => Object.assign(new Error(message), { code });
-const MAIN_GRANTS = ["workspace.read", "workspace.write", "workspace.execute", "interaction.request", "coordination.read", "coordination.write", "agents.manage", "memory.write", "tasks.accept", "groups.manage", "missions.manage", "schedules.manage", "browser.control", "mac.control", "mcp.call"];
+const MAIN_GRANTS = ["context.compact", "task.note", "workspace.read", "workspace.write", "workspace.execute", "interaction.request", "coordination.read", "coordination.write", "agents.manage", "memory.write", "tasks.accept", "groups.manage", "missions.manage", "schedules.manage", "browser.control", "mac.control", "mcp.call"];
 const SUPERVISED_MUTATING_PERMISSIONS = new Set(["workspace.write", "workspace.execute", "browser.control", "mac.control", "mcp.call"]);
 const WORKSPACE_EVIDENCE_TOOLS = new Set(["bash", "read", "read_image", "artifact_read", "browser", "mac_app"]);
 const VERIFICATION_EVIDENCE_TOOLS = new Set([
@@ -100,6 +104,7 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
         const detail = uiFmt.normalizeToolLogDetail(safe.toolName, safe.args || {}, {});
         const normalized = uiFmt.normalizeToolMergeEntry({ tool: safe.toolName, detail, isError: false });
         safe.toolSummary = uiFmt.buildUcodeToolRowText([normalized]);
+        if (safe.logicalName) safe.toolSummary = [safe.logicalName, safe.toolSummary].filter(Boolean).join(" · ");
       } catch {
         // ignore summary formatting errors
       }
@@ -385,6 +390,14 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
     stores.set(sessionId, store);
     let runtime;
     const prepare = async (request, task, resumedMessages = null) => {
+      const startedAt = Date.now();
+      const savedDeadline = task.result?.executionState?.taskDeadlineMs;
+      if (resumedMessages !== null && savedDeadline != null && savedDeadline <= startedAt) {
+        // Keep the already paired answer in history without replaying the tool.
+        throw Object.assign(codedError("timeout", "agent timeout: task deadline reached"), {
+          result: { messages: resumedMessages, historyOffset: task.result.historyOffset },
+        });
+      }
       if (!isCurrentWake(request.requestMeta)) throw codedError("cancelled", "Mission wake is no longer current");
       const currentConfig = loadConfig(root);
       const revision = Number(currentConfig.agentModelRevision) || 0;
@@ -493,11 +506,18 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
       const mcpBindings = global ? undefined : createExternalMcpBindings({
         workspaceRoot, manager: mcpManager ??= createExternalMcpManager(),
       });
-      const toolBindings = (imageBindings || mcpBindings)
-        ? { ...(imageBindings || {}), ...(mcpBindings || {}) }
+      const canRecover = !global && effectivePolicy.workingContext !== false
+        && (resumedMessages === null || Number.isInteger(task.result?.historyOffset));
+      const activeWindow = !global && effectivePolicy.activeWindow === true;
+      const taskNotes = canRecover && effectivePolicy.taskNotes === true;
+      const toolBindings = (imageBindings || mcpBindings || taskNotes || activeWindow)
+        ? { ...imageBindings, ...mcpBindings, ...(taskNotes && { update_task_note: updateTaskNote }),
+          ...(activeWindow && { new_context: requestNewContext }) }
         : undefined;
-      const toolNames = (toolBindings ? runtime.tools.withBindings(toolBindings) : runtime.tools).names();
-      const systemPrompt = buildMainAgentPrompt({ global, workspaceRoot, defaultWorkerAgent: resolveDefaultWorkerAgent(currentConfig), skillBlocks, toolNames,
+      const bound = toolBindings ? runtime.tools.withBindings(toolBindings) : runtime.tools;
+      const catalog = bindCatalog(bound, effectivePolicy, resumedMessages !== null, task.result?.executionState);
+      const toolNames = catalog.snapshot().definitions.map(t => t.function.name);
+      const systemPrompt = buildMainAgentPrompt({ global, workspaceRoot, defaultWorkerAgent: resolveDefaultWorkerAgent(currentConfig), skillBlocks, toolNames, renderTools: catalog.render,
         promptSections: runtime.promptSections, context: stablePrefix ? [] : context, instructions: global ? "" : instructions });
       const resumed = resumedMessages !== null;
       const basePromptText = resumed ? "" : formatAttachmentPromptSummary(request.text, attachmentCtx.attachments);
@@ -510,7 +530,7 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
       if (!isCurrentWake(request.requestMeta)) throw codedError("cancelled", "Mission changed during preparation");
       return { ...connection,
         requestKind: request.runtimeEvent ? "system_wake" : request.report ? "worker-report" : request.parentTaskRunId ? "task-result" : "user",
-        prompt: fullPromptText, toolBindings,
+        prompt: fullPromptText, toolBindings, catalog,
         ...(userContent ? { userContent } : {}),
         historyMessages: history,
         systemPrompt,
@@ -518,6 +538,11 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
           ? { systemBlocks: [{ layer: "sessionStable", text: systemPrompt }] } : {}),
         ...(stablePrefix && context.length ? { turnSupplement: formatRuntimeContext(context) } : {}),
         toolBudget: resolveToolBudget(),
+        activeWindow,
+        windowHints: activeWindow || (!global && effectivePolicy.windowHints === true),
+        taskDeadlineMs: !global && effectivePolicy.persistentBudget === true
+          ? startedAt + connection.timeoutMs : null,
+        recovery: canRecover ? { requestId: task.request.requestId, redact: redactSecrets, taskNotes } : null,
         contextManager,
       };
     };

@@ -60,6 +60,10 @@ function createView(definitions, authorize) {
         parameters: JSON.parse(JSON.stringify(tool.inputSchema)),
       },
     })),
+    async authorizeNested(name, context) {
+      const tool = definitions.get(name);
+      return !!tool && (!authorize || await authorize({ name, permissions: tool.permissions.slice(), context }) === true);
+    },
     async execute(name, args, context = {}) {
       const tool = definitions.get(String(name || "").trim());
       if (!tool) return { ok: false, code: "unsupported_tool", error: `unsupported tool: ${name}` };
@@ -70,6 +74,8 @@ function createView(definitions, authorize) {
       if (authorize && await authorize({ name: tool.name, permissions: tool.permissions.slice(), context }) !== true) {
         return { ok: false, code: "forbidden_tool", error: `host denied tool: ${name}` };
       }
+      // Approval may outlive the task deadline. Recheck before side effects.
+      context.ensureActive?.();
       return tool.handler(args, context);
     },
   });

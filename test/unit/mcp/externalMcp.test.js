@@ -380,9 +380,8 @@ describe("external MCP config store, client manager, capability, and skill toggl
           id: "call_mcp_1",
           type: "function",
           function: {
-            name: "mcp",
+            name: "mcp__call_tool",
             arguments: JSON.stringify({
-              operation: "call_tool",
               server: "demo_global",
               tool: "echo",
               arguments: { text: "from-ufoo-main" },
@@ -394,6 +393,7 @@ describe("external MCP config store, client manager, capability, and skill toggl
     });
 
     const host = createAgentHost({
+      contextPolicy: { toolCatalog: "v2" },
       projectRoot: envBox.projectA,
       provider: "kimi",
       model: "test-model",
@@ -413,7 +413,7 @@ describe("external MCP config store, client manager, capability, and skill toggl
         sessionId: "main-mcp-sess",
       });
       expect(mainRes.ok).toBe(true);
-      expect(mainBodies[0].tools.some((t) => t.function?.name === "mcp")).toBe(true);
+      expect(mainBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
       const toolMsg = mainBodies[1].messages.find((m) => m.role === "tool");
       expect(toolMsg.content).toContain("echo:from-ufoo-main|tag:shared-tag");
     } finally {
@@ -429,9 +429,8 @@ describe("external MCP config store, client manager, capability, and skill toggl
           id: "call_ucode_mcp_1",
           type: "function",
           function: {
-            name: "mcp",
+            name: "mcp__call_tool",
             arguments: JSON.stringify({
-              operation: "call_tool",
               server: "demo_global",
               tool: "echo",
               arguments: { text: "from-ucode" },
@@ -443,6 +442,7 @@ describe("external MCP config store, client manager, capability, and skill toggl
     });
 
     const ucodeRes = await runNativeAgentTask({
+      contextPolicy: { toolCatalog: "v2" },
       workspaceRoot: envBox.projectA,
       prompt: "call demo_global echo",
       provider: "kimi",
@@ -453,7 +453,7 @@ describe("external MCP config store, client manager, capability, and skill toggl
       sessionId: "ucode-mcp-sess",
     });
     expect(ucodeRes.ok).toBe(true);
-    expect(ucodeBodies[0].tools.some((t) => t.function?.name === "mcp")).toBe(true);
+    expect(ucodeBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
     const ucodeToolMsg = ucodeBodies[1].messages.find((m) => m.role === "tool");
     expect(ucodeToolMsg.content).toContain("echo:from-ucode|tag:shared-tag");
   }, 25000);

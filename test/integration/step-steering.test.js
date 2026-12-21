@@ -52,8 +52,8 @@ describe("worker step input through the durable bus and native Responses loop", 
       if (!request.tools?.length) return result([]);
       requests.push(request);
       if (requests.length === 1) return result([
-        { type: "function_call", call_id: "inflight", name: "bash", arguments: JSON.stringify({ command: "node step.cjs" }) },
-        { type: "function_call", call_id: "later", name: "write", arguments: JSON.stringify({ path: "obsolete.txt", content: "obsolete" }) },
+        { type: "function_call", call_id: "inflight", name: "exec_command", arguments: JSON.stringify({ command: "node step.cjs" }) },
+        { type: "function_call", call_id: "later", name: "write_file", arguments: JSON.stringify({ path: "obsolete.txt", content: "obsolete" }) },
       ]);
       return result([{ type: "message", role: "assistant", content: [{ type: "output_text", text: "All done." }] }]);
     });

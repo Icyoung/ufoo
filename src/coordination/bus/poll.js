@@ -37,6 +37,19 @@ function defaultIsPidAlive(pid) {
   }
 }
 
+function isPollLeaseActive(pidFile, options = {}) {
+  if (!pidFile || !fs.existsSync(pidFile)) return false;
+  const isAlive = typeof options.isAlive === "function"
+    ? options.isAlive
+    : defaultIsPidAlive;
+  try {
+    const existing = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
+    return Number.isFinite(existing) && existing > 0 && isAlive(existing);
+  } catch {
+    return false;
+  }
+}
+
 function acquirePollLease(pidFile, options = {}) {
   const pid = Number(options.pid) || process.pid;
   const operation = String(options.operation || "poll --follow");
@@ -146,6 +159,7 @@ module.exports = {
   acquirePollLease,
   enumerateEventKeys,
   eventIdentity,
+  isPollLeaseActive,
   releasePollLease,
   runPendingPoll,
 };

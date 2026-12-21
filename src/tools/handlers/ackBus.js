@@ -1,4 +1,5 @@
 const { buildToolError, requireSubscriber, getEventBus } = require("./common");
+const { recordAcknowledged } = require("../../coordination/bus/deliveryTracker");
 
 async function ackBusHandler(ctx = {}, args = {}) {
   const subscriber = requireSubscriber(ctx);
@@ -24,6 +25,16 @@ async function ackBusHandler(ctx = {}, args = {}) {
   const count = hasThroughSeq
     ? await eventBus.ackThrough(subscriber, throughSeq)
     : await eventBus.ack(subscriber);
+
+  if (ctx.projectRoot) {
+    try {
+      recordAcknowledged(ctx.projectRoot, subscriber, {
+        throughSeq: hasThroughSeq ? throughSeq : null,
+      });
+    } catch {
+      // observability must never break ack
+    }
+  }
 
   return {
     ok: true,

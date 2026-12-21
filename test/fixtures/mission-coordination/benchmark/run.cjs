@@ -38,6 +38,28 @@ async function infer(data, signal) {
   return { text: result.text, toolCalls: result.toolCalls, usage: result.usage,
     outputItems: result.outputItems, actualModel: result.actualModel, responsesRequest: result.responsesRequest };
 }
+// Historical scripted trials use executor names. Encode fixtures only, never live replies.
+async function scriptedTurn(simulate, index, result, request) {
+  const names = new Set(request.tools.map(t => t.function.name));
+  if (playback && names.has("tasks__delegate") && names.has("tools__search") && !names.has("missions__create")) {
+    return { text: "", toolCalls: [{ id: "load_" + index, type: "function",
+      function: { name: "tools__search", arguments: JSON.stringify({ query: "missions" }) } }] };
+  }
+  const reply = await simulate(index, result, request);
+  if (!names.has("exec_command")) return reply;
+  for (const { function: fn } of reply.toolCalls || []) {
+    if (fn.name === "manage_mission") {
+      const { operation, ...args } = JSON.parse(fn.arguments);
+      fn.name = "missions__" + operation;
+      fn.arguments = JSON.stringify(args);
+    } else {
+      fn.name = { bash: "exec_command", edit: "edit_file", delegate_task: "tasks__delegate",
+        accept_task: "tasks__accept", read_task_reports: "tasks__read_reports" }[fn.name] || fn.name;
+    }
+    if (!names.has(fn.name)) throw Error("Fixture used unavailable action " + fn.name);
+  }
+  return reply;
+}
 function simulated(index, result) {
   const call = (name, args) => ({ text: "", toolCalls: [{ id: "call_" + index, type: "function",
     function: { name, arguments: JSON.stringify(args) } }] });
@@ -47,10 +69,10 @@ function simulated(index, result) {
       acceptance_criteria: ["Handle negative cents"],
     });
     const done = result.activity.find(row => row.phase === "done");
-    if (done && !result.tools.includes("accept_task")) {
+    if (done && !result.tools.some(n => ["accept_task", "tasks__accept"].includes(n))) {
       return call("accept_task", { task_id: done.taskId, outcome: "accepted", reason: "tests passed" });
     }
-    index = result.activity.some(row => row.phase === "start") && !result.tools.includes("bash") ? 1 : 2;
+    index = result.activity.some(row => row.phase === "start") && !result.tools.some(n => ["bash", "exec_command"].includes(n)) ? 1 : 2;
   }
   const command = `echo 'module.exports = n => (n < 0 ? "-" : "") + "¥" + (Math.abs(n) / 100).toFixed(2);' > money.cjs && node check.cjs`;
   return index === 1 ? { text: "", toolCalls: [{ id: "call_test", type: "function",
@@ -158,7 +180,7 @@ async function trial(arm, t, runtime) {
       }
       monitor();
       try {
-        const reply = live ? await infer(request, abort.signal) : await simulate(index, result, request);
+        const reply = live ? await infer(request, abort.signal) : await scriptedTurn(simulate, index, result, request);
         if (finished) return;
         const calls = reply.toolCalls || [];
         const usage = reply.usage;
@@ -214,6 +236,17 @@ async function trial(arm, t, runtime) {
 // Cross-check persisted evidence with the runtime's own receipts after
 // playback. Keep these failures separate from the live model outcomes.
 function checkReplayMonitor(row) {
+  // The sandbox writes its journal under its own HOME, not the invoking user's.
+  const previous = process.env.UFOO_HOME;
+  process.env.UFOO_HOME = path.join(destination, row.folder, "home", ".ufoo");
+  try {
+    verifyTrialJournal(row);
+  } finally {
+    if (previous === undefined) delete process.env.UFOO_HOME;
+    else process.env.UFOO_HOME = previous;
+  }
+}
+function verifyTrialJournal(row) {
   const { readHarnessSnapshot } = require(path.join(root, "src/coordination/history/agentTrace"));
   const project = path.join(destination, row.folder, "project");
   const report = readHarnessSnapshot(project);

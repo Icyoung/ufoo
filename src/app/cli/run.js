@@ -1688,6 +1688,83 @@ async function runCli(argv) {
           });
       });
     bus
+      .command("wait")
+      .description("Authenticated exit-on-message waiter for external sessions (e.g. Antigravity)")
+      .argument("[subscriber]", "Subscriber ID (defaults to token file or UFOO_SUBSCRIBER_ID)")
+      .option("--token-file <path>", "Path to 0600 scoped wait token file from register_agent")
+      .option("--after-seq <seq>", "Only return messages with seq greater than this cursor", "0")
+      .option("--timeout <seconds>", "0 waits until message/invalidation; positive seconds sets bounded timeout", "0")
+      .option("--limit <count>", "Max messages per batch (1-100)", "50")
+      .option("--replace", "Cooperatively replace an existing listener lease for this subscriber/client instance")
+      .option("--json", "Print structured JSON output")
+      .option("--local", "Run authenticated wait directly against local project state without IPC socket")
+      .option("--project <path>", "Override project root")
+      .action(async (subscriber, opts) => {
+        const EventBus = require("../../coordination/bus");
+        const projectRoot = opts.project ? path.resolve(opts.project) : process.cwd();
+        const eventBus = new EventBus(projectRoot);
+        const args = [];
+        if (subscriber) args.push(subscriber);
+        if (opts.tokenFile) args.push("--token-file", String(opts.tokenFile));
+        if (opts.afterSeq !== undefined) args.push("--after-seq", String(opts.afterSeq));
+        if (opts.timeout !== undefined) args.push("--timeout", String(opts.timeout));
+        if (opts.limit !== undefined) args.push("--limit", String(opts.limit));
+        if (opts.replace) args.push("--replace");
+        if (opts.json) args.push("--json");
+        if (opts.local) args.push("--local");
+        if (opts.project) args.push("--project", projectRoot);
+        try {
+          await runBusCoreCommand(eventBus, "wait", args);
+        } catch (err) {
+          console.error(err.message);
+          process.exitCode = Number.isInteger(err?.exit_code) ? err.exit_code : 1;
+        }
+      });
+    bus
+      .command("status")
+      .description("Show project event bus status")
+      .option("--json", "Print read-only structured status JSON")
+      .action(async (opts) => {
+        const EventBus = require("../../coordination/bus");
+        const eventBus = new EventBus(process.cwd());
+        try {
+          await runBusCoreCommand(eventBus, "status", opts.json ? ["--json"] : []);
+        } catch (err) {
+          console.error(err.message);
+          process.exitCode = 1;
+        }
+      });
+    bus
+      .command("orphans")
+      .description("List non-empty queues belonging to inactive, expired, or superseded subscribers")
+      .option("--json", "Output JSON")
+      .action(async (opts) => {
+        const EventBus = require("../../coordination/bus");
+        const eventBus = new EventBus(process.cwd());
+        try {
+          await runBusCoreCommand(eventBus, "orphans", opts.json ? ["--json"] : []);
+        } catch (err) {
+          console.error(err.message);
+          process.exitCode = 1;
+        }
+      });
+    bus
+      .command("drain")
+      .description("Explicitly drain pending messages from an inactive/superseded subscriber queue to an active subscriber")
+      .argument("<from-subscriber>", "Inactive or superseded source subscriber ID")
+      .argument("<to-subscriber>", "Active destination subscriber ID")
+      .option("--json", "Output JSON")
+      .action(async (fromSub, toSub, opts) => {
+        const EventBus = require("../../coordination/bus");
+        const eventBus = new EventBus(process.cwd());
+        try {
+          await runBusCoreCommand(eventBus, "drain", [fromSub, toSub, ...(opts.json ? ["--json"] : [])]);
+        } catch (err) {
+          console.error(err.message);
+          process.exitCode = 1;
+        }
+      });
+    bus
       .command("poll")
       .description("Check once, or stream pending messages for an opt-in background task")
       .argument("[subscriber]", "Subscriber ID (defaults to UFOO_SUBSCRIBER_ID)")

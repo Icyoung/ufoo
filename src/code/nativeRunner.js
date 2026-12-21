@@ -1,12 +1,14 @@
 "use strict";
 
+const { bindCatalog } = require("../agents/capabilities/toolCatalog");
+
 const { randomUUID } = require("crypto");
 const { resolveRuntimeConfig, resolveAuthenticatedRuntime, resolveTransport, resolveCompletionUrl, resolveResponsesUrl, resolveAnthropicMessagesUrl } = require("../agents/providers/runtimeConfig");
 const { getNativeTransport, createNativeSseDispatcher, resolveReasoningEffort, normalizeTimeoutMs, createUsageTotals, cloneMessageList } = require("../agents/providers/nativeTransport");
 const { createAgentRuntime } = require("../agents/runtime/createAgentRuntime");
 const { createCodingCapability } = require("../agents/capabilities/coding");
 const { createPlanningCapability } = require("../agents/capabilities/planning");
-const { isDirectMissionStep } = require("./context/planMode");
+const { isDirectMissionStep, renderPlanModeContext } = require("./context/planMode");
 const { createSkillsCapability } = require("../agents/capabilities/skills");
 const { createTurnRecallCapability } = require("../agents/capabilities/turnRecall");
 const { createBrowserCapability } = require("../agents/capabilities/browser");
@@ -14,13 +16,15 @@ const { createMacCapability } = require("../agents/capabilities/mac");
 const { createImageGenerationCapability } = require("../agents/capabilities/imageGeneration");
 const { createExternalMcpManager } = require("../runtime/mcp");
 const { createMcpCapability, createExternalMcpBindings } = require("../agents/capabilities/mcp");
+const { requestNewContext } = require("../agents/capabilities/planning/contextWindow");
+const { updateTaskNote } = require("../agents/capabilities/planning/taskNote");
 const { createImageBindings } = require("../agents/providers/imageGeneration");
 const codingProfile = require("../agents/profiles/coding");
 const { loadConfig, defaultAuxModelForProvider, sameModelProvider } = require("../config");
 const { runCoreToolAsync } = require("./tools/executor");
 const { sanitizeModelMessages } = require("./context/assembler");
 const { retireMessageImages } = require("../agents/providers/transports/visionBlocks");
-const { resolveToolBudget, DEFAULT_TASK_TIMEOUT_MS } = require("../agents/runtime/core/executionBudget");
+const { executionDeadline, resolveToolBudget, DEFAULT_TASK_TIMEOUT_MS } = require("../agents/runtime/core/executionBudget");
 const { clearUserPrompts } = require("./context/userNudge");
 const { runProviderTurnGate, resolveCall, checkFaultPoint, materializeAnswerToolResult } = require("./protocol");
 const { appendUsageRecord } = require("./usageStore");
@@ -137,7 +141,8 @@ function createPermissionAuthorizer({ permissionMode = "", authorizeTool = null 
 }
 
 async function runNativeLoop(options = {}) {
-  const { budgetMs, deadlineAt } = options.guards;
+  const deadlineAt = options.taskDeadlineMs ?? options.guards.deadlineAt;
+  const budgetMs = options.taskDeadlineMs == null ? options.guards.budgetMs : Math.min(options.guards.budgetMs, deadlineAt - Date.now());
   const review = options.review;
   const authorizeTool = createPermissionAuthorizer({
     permissionMode: options.permissionMode,
@@ -162,7 +167,7 @@ async function runNativeLoop(options = {}) {
       runtimeHooks: options.runtimeHooks,
       authorizeTool,
       grantedPermissions: review ? review.permissions
-        : ["workspace.read", "workspace.write", "workspace.execute", "execution.control", "interaction.request", "browser.control", "mac.control", "mcp.call"],
+        : ["context.compact", "task.note", "workspace.read", "workspace.write", "workspace.execute", "execution.control", "interaction.request", "browser.control", "mac.control", "mcp.call"],
     },
     defaults: {
       sanitizeMessages: sanitizeModelMessages,
@@ -171,7 +176,25 @@ async function runNativeLoop(options = {}) {
       maxAutoContinues: DEFAULT_MAX_PLAN_AUTO_CONTINUES,
     },
   });
-  return runtime.run({ ...options, toolBudget: resolveToolBudget(options.maxToolCalls) });
+  const bound = options.toolBindings ? runtime.tools.withBindings(options.toolBindings) : runtime.tools;
+  const catalog = review ? null : bindCatalog(bound, options.catalogPolicy, options.resume, options.executionState);
+  if (catalog?.render) {
+    const blocks = options.systemBlocks;
+    const plan = renderPlanModeContext(options.executionState);
+    if (plan) {
+      const rules = plan.split(/\n(?:Active graph:|Currently waiting on:)/)[0];
+      const revised = catalog.renderHint(rules);
+      options.systemBlocks = blocks?.map(b => b.layer === "turnDynamic" ? { ...b, text: b.text.replace(rules, () => revised) } : b);
+      options.systemPrompt = options.systemPrompt.replace(rules, () => revised);
+    }
+    const immutable = blocks?.find(b => b.layer === "immutable");
+    if (immutable) {
+      const text = catalog.render(immutable.text);
+      options.systemBlocks = options.systemBlocks.map(b => b === immutable ? { ...b, text } : b);
+      if (options.systemPrompt.startsWith(immutable.text)) options.systemPrompt = text + options.systemPrompt.slice(immutable.text.length);
+    }
+  }
+  return runtime.run({ ...options, catalog, toolBudget: resolveToolBudget(options.maxToolCalls) });
 }
 
 function appendAnswerToolResult(messages = [], resume = null, answer = {}, options = {}) {
@@ -207,6 +230,7 @@ async function runNativeAgentTask({
   messages = [],
   sessionId = "",
   timeoutMs = DEFAULT_NATIVE_TIMEOUT_MS,
+  taskDeadlineMs = null,
   maxToolCalls = undefined,
   onStreamDelta = null,
   onThinkingDelta = null,
@@ -309,6 +333,21 @@ async function runNativeAgentTask({
       };
     }
 
+    const productConfig = loadConfig(workspaceRoot);
+    const effectivePolicy = {
+      ...(productConfig.context && typeof productConfig.context === "object" ? productConfig.context : {}),
+      ...(contextPolicy && typeof contextPolicy === "object" ? contextPolicy : {}),
+    };
+    const hardDeadlineMs = executionDeadline({
+      timeoutMs: guards.budgetMs,
+      requested: !review && effectivePolicy.persistentBudget === true
+        ? Math.min(guards.deadlineAt, taskDeadlineMs ?? Infinity) : null,
+      saved: resume ? executionState?.taskDeadlineMs : null,
+    });
+    if (!resume && hardDeadlineMs != null && hardDeadlineMs <= Date.now()) {
+      throw Object.assign(new Error("agent timeout: task deadline reached"), { code: "timeout" });
+    }
+
     const runtime = await resolveAuthenticatedRuntime({
       workspaceRoot,
       provider,
@@ -321,11 +360,6 @@ async function runNativeAgentTask({
     await observe({ type: "runtime.binding", binding: { provider: runtime.provider, model: runtime.model, transport: runtime.transport } });
 
     turnIndexStore = createTurnIndexStore({ workspaceRoot, namespace: "ucode", sessionId: nextSessionId, redact: redactSecrets });
-    const productConfig = loadConfig(workspaceRoot);
-    const effectivePolicy = {
-      ...(productConfig.context && typeof productConfig.context === "object" ? productConfig.context : {}),
-      ...(contextPolicy && typeof contextPolicy === "object" ? contextPolicy : {}),
-    };
     const baseMessages = Array.isArray(messages) ? messages : [];
     const nonSystemBase = baseMessages.filter((m) => m && m.role !== "system");
     if (Number.isInteger(restoredTurnOffset) && restoredTurnOffset >= 0) {
@@ -433,13 +467,19 @@ async function runNativeAgentTask({
     const imageBindings = review ? undefined : createImageBindings({ ...runtime, sessionId: nextSessionId });
     if (!review) mcpManager = createExternalMcpManager();
     const mcpBindings = review ? undefined : createExternalMcpBindings({ workspaceRoot, manager: mcpManager });
-    const mergedToolBindings = (imageBindings || mcpBindings)
-      ? { ...(imageBindings || {}), ...(mcpBindings || {}) }
+    const canRecover = !review && effectivePolicy.workingContext !== false
+      && (!resume || (logicalTurnId && Number.isInteger(restoredTurnOffset) && restoredTurnOffset >= 0));
+    const activeWindow = !review && effectivePolicy.activeWindow === true;
+    const taskNotes = canRecover && effectivePolicy.taskNotes === true;
+    const mergedToolBindings = (imageBindings || mcpBindings || taskNotes || activeWindow)
+      ? { ...imageBindings, ...mcpBindings, ...(taskNotes && { update_task_note: updateTaskNote }),
+        ...(activeWindow && { new_context: requestNewContext }) }
       : undefined;
 
     const runResult = await runNativeLoop({
       review,
       toolBindings: mergedToolBindings,
+      catalogPolicy: effectivePolicy,
       runtimeHooks,
       permissionMode,
       authorizeTool,
@@ -476,6 +516,10 @@ async function runNativeAgentTask({
       executionState,
       resume: Boolean(resume),
       ...(resume ? { historyOffset: preTurnOffset } : {}),
+      activeWindow,
+      windowHints: activeWindow || (!review && effectivePolicy.windowHints === true),
+      taskDeadlineMs: hardDeadlineMs,
+      recovery: canRecover ? { requestId: effectiveTurnId, redact: redactSecrets, taskNotes } : null,
       contextManager,
       ...ids,
       agentId: process.env.UFOO_SUBSCRIBER_ID || "ucode",

@@ -96,15 +96,18 @@ describe("ucode native runner", () => {
     runToolCall.mockImplementationOnce((_call, options) => ({ ok: true, backgroundId: options.backgroundId, running: true }));
     global.fetch
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "bg-call", type: "function",
-        function: { name: "bash", arguments: JSON.stringify({ command: "build", background: true, wake: { conditions: [{ type: "log_contains", text: "ready" }] } }) } }] } }] }]))
+        function: { name: "exec_command", arguments: JSON.stringify({ command: "build", background: true, wake: { conditions: [{ type: "log_contains", text: "ready" }] } }) } }] } }] }]))
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "等待完成。" } }] }]))
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "已收到完成通知。" } }] }]));
     const first = await runNativeAgentTask({ workspaceRoot, provider: "openai", model: "test", prompt: "构建", sessionId: "wake-native", runtimeHooks: hooks, logicalTurnId: "original-turn" });
     expect(first.ok).toBe(true);
     expect(hooks.register).toHaveBeenCalledWith(expect.objectContaining({ ownerTaskRunId: "original-turn", source: "background" }));
     const second = await runNativeAgentTask({ workspaceRoot, provider: "openai", model: "test", prompt: "Runtime notification: build finished", messages: first.messages,
-      sessionId: "wake-native", runtimeHooks: hooks, runtimeContext: { requestKind: "system_wake" } });
+      sessionId: "wake-native", runtimeHooks: hooks, contextPolicy: { workingContext: true },
+      runtimeContext: { requestKind: "system_wake", parentTaskRunId: "original-turn" } });
     expect(second.ok).toBe(true);
+    const wire = JSON.parse(global.fetch.mock.calls[2][1].body);
+    expect(wire.messages.some(m => m.content?.includes('parent_turn="original-turn"'))).toBe(true);
     expect(hooks.register).toHaveBeenCalledTimes(1);
     expect(runToolCall).toHaveBeenCalledTimes(1);
   });
@@ -127,7 +130,7 @@ describe("ucode native runner", () => {
   test("persists correlated native model/tool lifecycle with timing, thinking summaries and usage", async () => {
     process.env.OPENAI_API_KEY = "test-only-key";
     global.fetch
-      .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { reasoning_content: "检查文件", tool_calls: [{ index: 0, id: "native-call", type: "function", function: { name: "read", arguments: '{"path":"AGENTS.md"}' } }] } }] }]))
+      .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { reasoning_content: "检查文件", tool_calls: [{ index: 0, id: "native-call", type: "function", function: { name: "read_file", arguments: '{"path":"AGENTS.md"}' } }] } }] }]))
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "完成" } }], usage: { prompt_tokens: 25, completion_tokens: 3 } }]));
     const observed = [];
     const result = await runNativeAgentTask({ workspaceRoot, sessionId: "observed", provider: "openai", model: "test", prompt: "检查",
@@ -247,12 +250,12 @@ describe("ucode native runner", () => {
   test("native ucode exposes the shared browser capability with stable schemas across rounds", async () => {
     global.fetch
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "browser-status", type: "function",
-        function: { name: "browser", arguments: '{"operation":"status"}' } }] } }] }]))
+        function: { name: "browser__status", arguments: '{}' } }] } }] }]))
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "Chrome connection needs setup." } }] }]));
-    const result = await runNativeAgentTask({ workspaceRoot, sessionId: "browser-status", prompt: "inspect browser status", provider: "openai", model: "gpt-test" });
+    const result = await runNativeAgentTask({ workspaceRoot, contextPolicy: { toolCatalog: "v2" }, sessionId: "browser-status", prompt: "inspect browser status", provider: "openai", model: "gpt-test" });
     expect(result.ok).toBe(true);
     const [first, second] = global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body));
-    expect(first.tools.map(tool => tool.function.name)).toContain("browser");
+    expect(first.tools.map(tool => tool.function.name)).toContain("browser__status");
     expect(second.tools).toEqual(first.tools);
     expect(JSON.parse(second.messages.find(message => message.tool_call_id === "browser-status").content)).toMatchObject({ ok: true, state: "disconnected" });
     expect(runToolCall).not.toHaveBeenCalled();
@@ -262,7 +265,7 @@ describe("ucode native runner", () => {
     let now = Date.now();
     const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
     const call = (id, name, args) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
-    const edits = ids => ids.map(id => call(id, "edit", { path: "a.txt", find: id, replace: "new" }));
+    const edits = ids => ids.map(id => call(id, "edit_file", { path: "a.txt", find: id, replace: "new" }));
     const toolResponse = calls => makeSseResponse([{ choices: [{ delta: {
       tool_calls: calls.map((item, index) => ({ ...item, index })),
     } }] }]);
@@ -270,8 +273,8 @@ describe("ucode native runner", () => {
       runToolCall.mockImplementationOnce(() => ({ ok: true, content: "text" }))
         .mockImplementationOnce(() => ({ ok: false, error: "find pattern not found" }));
       global.fetch
-        .mockResolvedValueOnce(toolResponse([call("read", "read", { path: "a.txt" }), ...edits(["failed"]),
-          call("first", "write", { path: "a.txt", content: "test" }), ...edits(["next"])]))
+        .mockResolvedValueOnce(toolResponse([call("read", "read_file", { path: "a.txt" }), ...edits(["failed"]),
+          call("first", "write_file", { path: "a.txt", content: "test" }), ...edits(["next"])]))
         .mockImplementationOnce(async () => {
           now += 55_000;
           return toolResponse(edits(["later", "last"]));
@@ -297,7 +300,7 @@ describe("ucode native runner", () => {
 
   test("returns completed conversation batches when a later provider request throws", async () => {
     global.fetch.mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "read-before-failure", type: "function",
-      function: { name: "read", arguments: '{"path":"a.txt"}' } }] } }] }])).mockRejectedValueOnce(new Error("provider unavailable"));
+      function: { name: "read_file", arguments: '{"path":"a.txt"}' } }] } }] }])).mockRejectedValueOnce(new Error("provider unavailable"));
     const commits = [];
     const result = await runNativeAgentTask({ workspaceRoot, prompt: "read a.txt", provider: "openai", model: "gpt-test",
       onConversationUpdate: update => commits.push(update.turnItems) });
@@ -331,7 +334,7 @@ describe("ucode native runner", () => {
     const reset = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET", message: "connection reset" } });
     global.fetch
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "read-once", type: "function",
-        function: { name: "read", arguments: '{"path":"a.txt"}' } }] } }] }]))
+        function: { name: "read_file", arguments: '{"path":"a.txt"}' } }] } }] }]))
       .mockRejectedValueOnce(reset)
       .mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "done" } }] }]));
     const result = await runNativeAgentTask({ workspaceRoot, prompt: "read a.txt", provider: "openai", model: "gpt-test" });
@@ -401,7 +404,7 @@ describe("ucode native runner", () => {
             id: "fc_1",
             type: "function_call",
             call_id: "call_read_1",
-            name: "read",
+            name: "read_file",
             arguments: '{"path":"README.md"}',
           },
         },
@@ -454,7 +457,7 @@ describe("ucode native runner", () => {
     expect(secondBody.input[2]).toMatchObject({
       type: "function_call",
       call_id: "call_read_1",
-      name: "read",
+      name: "read_file",
     });
     expect(secondBody.input[3]).toMatchObject({
       type: "function_call_output",
@@ -462,6 +465,80 @@ describe("ucode native runner", () => {
     });
     expect(result.messages.find(message => message.responsesContinuation)?.responsesContinuation.items[0].encrypted_content).toBe("encrypted-reasoning-tool-turn");
     expect(result.turnItems.find(message => message.responsesContinuation)?.responsesContinuation.items[0].encrypted_content).toBe("encrypted-reasoning-tool-turn");
+  });
+
+  test("ucode restores its task deadline independently of working notes", async () => {
+    const contextPolicy = { persistentBudget: true, activeWindow: true };
+    const input = { workspaceRoot, provider: "openai", model: "gpt-test", prompt: "test",
+      sessionId: "budget", logicalTurnId: "turn", contextPolicy };
+    const deadline = Date.now() + 30000;
+    global.fetch.mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [
+      { index: 0, id: "ask", type: "function", function: { name: "request_user_input",
+        arguments: JSON.stringify({ kind: "choice", prompt: "Which?", options: ["a", "b"] }) } },
+    ] } }] }]));
+    const paused = await runNativeAgentTask({ ...input, taskDeadlineMs: deadline });
+    expect(paused.waitingUserInteraction).toBe(true);
+    expect(paused.executionState.taskDeadlineMs).toBe(deadline);
+    const request = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(request.tools.some(t => t.function.name === "new_context")).toBe(true);
+    expect(JSON.stringify(request)).toContain(new Date(deadline).toISOString());
+    expect(JSON.stringify(paused.messages)).not.toContain("runtime_budget");
+    const clock = jest.spyOn(Date, "now").mockReturnValue(deadline + 1);
+    try {
+      const expired = await runNativeAgentTask({ ...input, resume: true, historyOffset: 0,
+        messages: [...paused.messages, { role: "tool", tool_call_id: "ask", content: "a" }],
+        executionState: { ...paused.executionState, pendingUserInteraction: null } });
+      expect(expired.ok).toBe(false);
+      expect(expired.error).toContain("timeout");
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally { clock.mockRestore(); }
+  });
+
+  test("ucode keeps note bodies out of the journal, tool events and closed execution state", async () => {
+    const calls = [];
+    const checkpoints = [];
+    const note = { expected_version: 0, failure: "private-route", next: "check build" };
+    global.fetch.mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { tool_calls: [
+      { index: 0, id: "n1", type: "function", function: { name: "notes__replace", arguments: JSON.stringify(note) } },
+    ] } }] }])).mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "done" } }] }]));
+    const result = await runNativeAgentTask({ workspaceRoot, provider: "openai", model: "gpt-test", prompt: "test",
+      sessionId: "private-session", logicalTurnId: "one", contextPolicy: { workingContext: true, taskNotes: true },
+      onRuntimeEvent: event => calls.push(event), onConversationUpdate: data => checkpoints.push(data) });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body).tools.some(t => t.function.name === "notes__replace")).toBe(true);
+    expect(global.fetch.mock.calls[1][1].body).toContain("private-route");
+    expect(JSON.stringify(checkpoints[0].executionState.taskNotes)).toContain("private-route");
+    expect(JSON.stringify([result, calls, checkpoints.map(c => c.turnItems)])).not.toContain("private-route");
+  });
+
+  test.each([true, false])("ucode recovery requires a scoped offset and stays off the transcript (scoped=%s)", async scoped => {
+    global.fetch.mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "reviewed" } }] }]));
+    const messages = [
+      { role: "system", content: "Available tools: bash" },
+      { role: "user", content: "unrelated task" }, { role: "assistant", content: "done" },
+      { role: "user", content: "verify reconnect" },
+      { role: "assistant", content: null, tool_calls: [{ id: "check-1", type: "function", function: { name: "bash", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "check-1", content: JSON.stringify({ ok: true, code: 0 }) },
+    ];
+    const result = await runNativeAgentTask({ workspaceRoot, provider: "openai", model: "gpt-test",
+      messages, resume: true, systemPrompt: "Use exec_command", sessionId: "recover", logicalTurnId: "turn-17",
+      historyOffset: scoped ? 2 : null, contextPolicy: { cacheStrategy: "stable-prefix" } });
+    expect(result.ok).toBe(true);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const request = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(request.tools.some(t => t.function.name === "notes__replace")).toBe(false);
+    expect(request.tools.map(t => t.function.name)).toContain("exec_command");
+    expect(request.tools.map(t => t.function.name)).not.toContain("bash");
+    expect(request.messages[0].content).toBe("Use exec_command");
+    expect(messages[0].content).toBe("Available tools: bash");
+    expect(request.messages.find(m => m.tool_calls?.[0].id === "check-1").tool_calls[0].function.name).toBe("bash");
+    const projected = request.messages.filter(m => m.content?.includes("<working_context>"));
+    expect(projected).toHaveLength(scoped ? 1 : 0);
+    if (scoped) {
+      expect(projected[0].content).toContain("check-1");
+      expect(projected[0].content).not.toContain("unrelated task");
+    }
+    expect(JSON.stringify(result.messages)).not.toContain("<working_context>");
   });
 
   test("preserves multi-turn message history between openai-native turns", async () => {
@@ -535,10 +612,10 @@ describe("ucode native runner", () => {
       };
       // A -> B -> ordinary tool -> A again -> final answer.
       for (const data of [
-        reply("read_image", "img1", "a.png"),
-        reply("read_image", "img2", "b.png"),
-        reply("read", "text1", "note.txt"),
-        reply("read_image", "img3", "a.png"),
+        reply("view_image", "img1", "a.png"),
+        reply("view_image", "img2", "b.png"),
+        reply("read_file", "text1", "note.txt"),
+        reply("view_image", "img3", "a.png"),
         reply(),
       ]) global.fetch.mockResolvedValueOnce(responses
         ? makeResponsesSseResponse([{ type: "response.completed", response: data }])
@@ -598,7 +675,7 @@ describe("ucode native runner", () => {
                     id: "call_1",
                     type: "function",
                     function: {
-                      name: "read",
+                      name: "read_file",
                       arguments: '{"path":"AGENTS.md"}',
                     },
                   },
@@ -637,13 +714,13 @@ describe("ucode native runner", () => {
     );
     expect(events).toEqual([
       {
-        tool: "read",
+        tool: "read", logicalName: "read_file", wireName: "read_file", actionId: "read_file_v1",
         phase: "start",
         toolCallId: expect.any(String),
         args: { path: "AGENTS.md" },
         error: "",
       },
-      { tool: "read", phase: "end", toolCallId: expect.any(String), args: { path: "AGENTS.md" }, error: "",
+      { tool: "read", logicalName: "read_file", wireName: "read_file", actionId: "read_file_v1", phase: "end", toolCallId: expect.any(String), args: { path: "AGENTS.md" }, error: "",
         result: { ok: true, path: "/repo/AGENTS.md", totalLines: 12, content: "hello" } },
     ]);
   });
@@ -661,7 +738,7 @@ describe("ucode native runner", () => {
                   id: "call_bad_bash",
                   type: "function",
                   function: {
-                    name: "bash",
+                    name: "exec_command",
                     arguments: '{"command":"exit 1"}',
                   },
                 },
@@ -696,17 +773,17 @@ describe("ucode native runner", () => {
     expect(runToolCall).toHaveBeenCalledTimes(1);
     expect(events).toEqual([
       {
-        tool: "bash",
+        tool: "bash", logicalName: "exec_command", wireName: "exec_command", actionId: "exec_command_v1",
         phase: "start",
         toolCallId: "call_bad_bash",
-        args: { command: "exit 1" },
+        args: { action: "run", command: "exit 1" },
         error: "",
       },
       {
-        tool: "bash",
+        tool: "bash", logicalName: "exec_command", wireName: "exec_command", actionId: "exec_command_v1",
         phase: "error",
         toolCallId: "call_bad_bash",
-        args: { command: "exit 1" },
+        args: { action: "run", command: "exit 1" },
         error: "command exited with 1",
       },
     ]);
@@ -764,7 +841,7 @@ describe("ucode native runner", () => {
                   index: 0,
                   id: "call_a",
                   type: "function",
-                  function: { name: "read", arguments: '{"path":"AGENTS.md"}' },
+                  function: { name: "read_file", arguments: '{"path":"AGENTS.md"}' },
                 },
               ],
             },
@@ -796,7 +873,7 @@ describe("ucode native runner", () => {
     expect(types).toContain("text_delta");
     expect(types).toContain("tool_request");
     const toolReq = phaseEvents.find((e) => e.type === "tool_request");
-    expect(toolReq.name).toBe("read");
+    expect(toolReq.name).toBe("read_file");
   });
 
   test.each(["sse", "sse tail", "json"])("reports OpenAI output truncation without committing partial text or running tools (%s)", async (format) => {
@@ -804,7 +881,7 @@ describe("ucode native runner", () => {
       content: "Partial answer",
       reasoning_content: "Still thinking",
       tool_calls: [{ index: 0, id: "partial-call", type: "function",
-        function: { name: "read", arguments: '{"path":"AGENTS.md"}' } }],
+        function: { name: "read_file", arguments: '{"path":"AGENTS.md"}' } }],
     };
     const response = format === "json"
       ? Response.json({ choices: [{ message: partial, finish_reason: "length" }] })
@@ -850,7 +927,7 @@ describe("ucode native runner", () => {
       'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hi"}}',
       "",
       "event: content_block_start",
-      'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"read","input":{}}}',
+      'data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"read_file","input":{}}}',
       "",
       "event: content_block_delta",
       'data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"AGENTS.md\\"}"}}',
@@ -901,7 +978,7 @@ describe("ucode native runner", () => {
     expect(types).toContain("text_delta");
     expect(types).toContain("tool_request");
     const toolReq = phaseEvents.find((e) => e.type === "tool_request");
-    expect(toolReq.name).toBe("read");
+    expect(toolReq.name).toBe("read_file");
   });
 
   test("the default Claude model uses adaptive thinking and medium effort without token budgets", async () => {
@@ -997,7 +1074,7 @@ describe("ucode native runner", () => {
       'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"BC"}}',
       "",
       "event: content_block_start",
-      'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"read","input":{}}}',
+      'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"read_file","input":{}}}',
       "",
       "event: content_block_delta",
       'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"AGENTS.md\\"}"}}',
@@ -1475,7 +1552,7 @@ describe("ucode native runner", () => {
             {
               delta: {
                 tool_calls: [
-                  { id: "call_1", type: "function", function: { name: "read", arguments: '{"path":"a.txt"}' } },
+                  { id: "call_1", type: "function", function: { name: "read_file", arguments: '{"path":"a.txt"}' } },
                 ],
               },
             },
@@ -1486,7 +1563,7 @@ describe("ucode native runner", () => {
             {
               delta: {
                 tool_calls: [
-                  { id: "call_2", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } },
+                  { id: "call_2", type: "function", function: { name: "exec_command", arguments: '{"command":"ls"}' } },
                 ],
               },
             },
@@ -1512,7 +1589,7 @@ describe("ucode native runner", () => {
       { workspaceRoot, cwd: workspaceRoot, signal: expect.any(AbortSignal) }
     );
     expect(runToolCall).toHaveBeenNthCalledWith(2,
-      { tool: "bash", args: { command: "ls" } },
+      { tool: "bash", args: { action: "run", command: "ls" } },
       { workspaceRoot, cwd: workspaceRoot, signal: expect.any(AbortSignal) }
     );
   });
@@ -1525,7 +1602,7 @@ describe("ucode native runner", () => {
             {
               delta: {
                 tool_calls: [
-                  { id: "call_1", type: "function", function: { name: "read", arguments: '{"path":"a' } },
+                  { id: "call_1", type: "function", function: { name: "read_file", arguments: '{"path":"a' } },
                 ],
               },
             },
@@ -1607,13 +1684,13 @@ describe("ucode native runner", () => {
   test("does not collapse anthropic content blocks when stream omits index", async () => {
     const sse = [
       "event: content_block_start",
-      'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"read","input":{}}}',
+      'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"read_file","input":{}}}',
       "",
       "event: content_block_delta",
       'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"a.txt\\"}"}}',
       "",
       "event: content_block_start",
-      'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"t2","name":"bash","input":{}}}',
+      'data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"t2","name":"exec_command","input":{}}}',
       "",
       "event: content_block_delta",
       'data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\\"command\\":\\"ls\\"}"}}',
@@ -1656,7 +1733,7 @@ describe("ucode native runner", () => {
       { workspaceRoot, cwd: workspaceRoot, signal: expect.any(AbortSignal) }
     );
     expect(runToolCall).toHaveBeenNthCalledWith(2,
-      { tool: "bash", args: { command: "ls" } },
+      { tool: "bash", args: { action: "run", command: "ls" } },
       { workspaceRoot, cwd: workspaceRoot, signal: expect.any(AbortSignal) }
     );
   });
@@ -1673,7 +1750,7 @@ describe("ucode native runner", () => {
                   index: 0,
                   id: "call_loop",
                   type: "function",
-                  function: { name: "read", arguments: '{"path":"a.txt"}' },
+                  function: { name: "read_file", arguments: '{"path":"a.txt"}' },
                 },
               ],
             },
@@ -1708,7 +1785,7 @@ describe("ucode native runner", () => {
       if (!readRequested) {
         readRequested = true;
         return { ok: true, json: async () => ({ choices: [{ message: { tool_calls: [{ id: "checkpoint-read", type: "function",
-          function: { name: "read", arguments: JSON.stringify({ path: "evidence.txt" }) } }] } }] }) };
+          function: { name: "read_file", arguments: JSON.stringify({ path: "evidence.txt" }) } }] } }] }) };
       }
       return { ok: true, json: async () => ({ choices: [{ message: { content: "检查完成" } }] }) };
     });
@@ -1748,7 +1825,7 @@ describe("ucode native runner", () => {
         ok: true,
         json: async () => ({ choices: [{ message: calls++ < 101
           ? { tool_calls: [{ id: `read_${calls}`, type: "function", function: {
-            name: "read", arguments: JSON.stringify({ path: `file-${calls}.txt` }),
+            name: "read_file", arguments: JSON.stringify({ path: `file-${calls}.txt` }),
           } }] }
           : { content: "done" } }] }),
       };
@@ -1775,12 +1852,12 @@ describe("ucode native runner", () => {
         const id = `repeat_${++count}`;
         const args = { path: "a.txt" };
         if (responses) return makeResponsesSseResponse([{ type: "response.completed", response: {
-          status: "completed", output: [{ type: "function_call", call_id: id, name: "read", arguments: JSON.stringify(args) }],
+          status: "completed", output: [{ type: "function_call", call_id: id, name: "read_file", arguments: JSON.stringify(args) }],
         } }]);
         return { ok: true, json: async () => anthropic
-          ? { content: [{ type: "tool_use", id, name: "read", input: args }] }
+          ? { content: [{ type: "tool_use", id, name: "read_file", input: args }] }
           : { choices: [{ message: { tool_calls: [{ id, type: "function", function: {
-            name: "read", arguments: JSON.stringify(args),
+            name: "read_file", arguments: JSON.stringify(args),
           } }] } }] } };
       });
       runToolCall.mockReturnValue({ ok: true, content: "unchanged" });
@@ -1812,7 +1889,7 @@ describe("ucode native runner", () => {
       ok: true,
       json: async () => ({ choices: [{ message: ++count <= 8
         ? { tool_calls: [{ id: `call_${count}`, type: "function", function: {
-          name: "read", arguments: JSON.stringify({ path: count <= 4 ? "a.txt" : "b.txt" }),
+          name: "read_file", arguments: JSON.stringify({ path: count <= 4 ? "a.txt" : "b.txt" }),
         } }] }
         : { content: "finished with a different approach" } }] }),
     }));
@@ -1828,7 +1905,7 @@ describe("ucode native runner", () => {
     expect(lastRequest.match(/You have repeated the same tool batch/g)).toHaveLength(2);
   });
 
-  test("write tool spec declares the mode parameter supported by the implementation", async () => {
+  test("write_file and files__append bind their own modes", async () => {
     global.fetch.mockResolvedValueOnce(makeSseResponse([
       { choices: [{ delta: { content: "ok" } }] },
     ]));
@@ -1842,15 +1919,11 @@ describe("ucode native runner", () => {
 
     expect(result.ok).toBe(true);
     const requestBody = JSON.parse(global.fetch.mock.calls[0][1].body);
-    const writeSpec = requestBody.tools.find((tool) => tool.function.name === "write");
+    const writeSpec = requestBody.tools.find((tool) => tool.function.name === "write_file");
     expect(writeSpec).toBeDefined();
-    // src/code/tools/write.js treats mode "append" (or append: true) as
-    // append and anything else as overwrite, so the schema must expose it.
-    expect(writeSpec.function.parameters.properties.mode).toEqual({
-      type: "string",
-      enum: ["overwrite", "append"],
-      description: expect.stringContaining("append"),
-    });
+    const append = requestBody.tools.find(tool => tool.function.name === "files__append");
+    expect(append.function.parameters).toEqual(writeSpec.function.parameters);
+    expect(Object.keys(writeSpec.function.parameters.properties)).toEqual(["path", "content"]);
     expect(writeSpec.function.parameters.required).toEqual(["path", "content"]);
   });
 
@@ -2148,7 +2221,7 @@ describe("ucode native runner", () => {
                     index: 0,
                     id: "call_1",
                     type: "function",
-                    function: { name: "read", arguments: '{"path":"a.txt"}' },
+                    function: { name: "read_file", arguments: '{"path":"a.txt"}' },
                   },
                 ],
               },
@@ -2220,7 +2293,7 @@ describe("ucode native runner", () => {
                 index: 0,
                 id: "call_empty_retry",
                 type: "function",
-                function: { name: "read", arguments: '{"path":"a.txt"}' },
+                function: { name: "read_file", arguments: '{"path":"a.txt"}' },
               }],
             },
           }],
@@ -2265,7 +2338,7 @@ describe("ucode native runner", () => {
                 index: 0,
                 id: "call_empty_failure",
                 type: "function",
-                function: { name: "read", arguments: '{"path":"a.txt"}' },
+                function: { name: "read_file", arguments: '{"path":"a.txt"}' },
               }],
             },
           }],
@@ -2301,7 +2374,7 @@ describe("ucode native runner", () => {
                     id: "call_plan",
                     type: "function",
                     function: {
-                      name: "plan_graph",
+                      name: "plans__patch_graph",
                       arguments: '{"operations":[{"op":"add_node","node":{"id":"n1","title":"A"}}]}',
                     },
                   },
@@ -2310,7 +2383,7 @@ describe("ucode native runner", () => {
                     id: "call_read",
                     type: "function",
                     function: {
-                      name: "read",
+                      name: "read_file",
                       arguments: '{"path":"AGENTS.md"}',
                     },
                   },
@@ -2326,7 +2399,7 @@ describe("ucode native runner", () => {
 
     const result = await runNativeAgentTask({
       workspaceRoot,
-      prompt: "plan and read",
+      prompt: "plan and read", contextPolicy: { toolCatalog: "v2" },
       provider: "openai",
       model: "gpt-test",
     });

@@ -1409,6 +1409,7 @@ describe("ucode core agent nl path", () => {
     }));
     expect(runNativeAgentTask.mock.calls[1][0]).toEqual(expect.objectContaining({
       timeoutMs: 600000,
+      taskDeadlineMs: runNativeAgentTask.mock.calls[0][0].taskDeadlineMs,
     }));
     expect(result.ok).toBe(true);
     expect(result.summary).toBe("done after retry");

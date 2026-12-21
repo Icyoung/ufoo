@@ -128,18 +128,28 @@ class SubscriberManager {
   }
 
   /**
-   * 检查订阅者的 pending.jsonl 中是否仍有未投递消息
-   * 读取失败时保守返回 true，避免误删未投递消息
+   * 检查订阅者的 pending.jsonl 或在途 processing.* 文件中是否仍有未投递/在途消息
+   * 读取失败时保守返回 true，避免误删未投递或在途消息
    */
   hasUndeliveredPending(subscriber) {
     try {
+      const queueDir = this.queueManager.getQueueDir
+        ? this.queueManager.getQueueDir(subscriber)
+        : "";
       const pendingPath = this.queueManager.getPendingPath
         ? this.queueManager.getPendingPath(subscriber)
-        : (this.queueManager.getQueueDir
-          ? path.join(this.queueManager.getQueueDir(subscriber), "pending.jsonl")
-          : "");
-      if (!pendingPath || !fs.existsSync(pendingPath)) return false;
-      return fs.readFileSync(pendingPath, "utf8").trim().length > 0;
+        : (queueDir ? path.join(queueDir, "pending.jsonl") : "");
+      if (pendingPath && fs.existsSync(pendingPath)) {
+        if (fs.readFileSync(pendingPath, "utf8").trim().length > 0) return true;
+      }
+      const dir = queueDir || (pendingPath ? path.dirname(pendingPath) : "");
+      if (dir && fs.existsSync(dir)) {
+        const entries = fs.readdirSync(dir);
+        if (entries.some((name) => name.startsWith("pending.jsonl.processing."))) {
+          return true;
+        }
+      }
+      return false;
     } catch {
       return true;
     }
@@ -184,7 +194,7 @@ class SubscriberManager {
       const metaTtyRaw = meta?.tty || "";
       const metaTty = isValidTty(metaTtyRaw)
         ? metaTtyRaw
-        : (await this.queueManager.readTty(id));
+        : (typeof this.queueManager?.readTty === "function" ? await this.queueManager.readTty(id) : "");
       if (!metaTty) continue;
       if (metaTty === ttyPath) {
         const sameAgentType = !currentAgentType || normalizeAgentTypeAlias(meta?.agent_type) === normalizeAgentTypeAlias(currentAgentType);
@@ -276,6 +286,7 @@ class SubscriberManager {
 
 
     const wakeJoin = options.wake && typeof options.wake === "object";
+    const processlessJoin = options.processless === true || wakeJoin;
     const explicitLaunchMode = wakeJoin
       ? "wake"
       : (typeof options.launchMode === "string" ? options.launchMode.trim() : "");
@@ -283,7 +294,7 @@ class SubscriberManager {
       ? process.env.UFOO_LAUNCH_MODE.trim()
       : "";
     const preservedLaunchMode = existingMeta?.launch_mode || "";
-    const inferredLaunchMode = process.env.TMUX_PANE ? "tmux" : "";
+    const inferredLaunchMode = processlessJoin ? "" : (process.env.TMUX_PANE ? "tmux" : "");
     const launchMode = explicitLaunchMode || envLaunchMode || preservedLaunchMode || inferredLaunchMode;
     const overridePid = Number.isFinite(options.parentPid) && options.parentPid > 0
       ? options.parentPid
@@ -292,18 +303,18 @@ class SubscriberManager {
     const overrideTty = (typeof options.tty === "string" && isValidTty(options.tty.trim()))
       ? options.tty.trim()
       : "";
-    const detectedTty = (wakeJoin || launchMode === "internal") ? "" : (hasOverrideTty ? overrideTty : getTtyPath());
+    const detectedTty = (processlessJoin || launchMode === "internal") ? "" : (hasOverrideTty ? overrideTty : getTtyPath());
     const tty = overrideTty || (isValidTty(detectedTty) ? detectedTty : "");
-    const preservedTty = !tty && launchMode !== "internal" && isValidTty(existingMeta?.tty)
+    const preservedTty = !tty && !processlessJoin && launchMode !== "internal" && isValidTty(existingMeta?.tty)
       ? existingMeta.tty
       : "";
-    const finalTty = wakeJoin ? "" : (tty || preservedTty);
+    const finalTty = processlessJoin ? "" : (tty || preservedTty);
     const ttyInfo = finalTty ? getTtyProcessInfo(finalTty) : null;
 
     // 清理同一 tty 的旧订阅者（避免重复启动污染）
     // Inherit nickname from displaced entry when this is a new subscriber
     // with no explicit nickname (e.g. session restart on same TTY)
-    const inheritedNickname = wakeJoin ? null : await this.cleanupDuplicateTty(subscriber, finalTty, { agentType });
+    const inheritedNickname = processlessJoin ? null : await this.cleanupDuplicateTty(subscriber, finalTty, { agentType });
     if (inheritedNickname && !nickname && !existingMeta) {
       finalNickname = inheritedNickname;
     }
@@ -312,10 +323,14 @@ class SubscriberManager {
     const preserved = existingMeta && typeof existingMeta === "object"
       ? { ...existingMeta }
       : {};
+    if (options.clearSuperseded === true) {
+      delete preserved.mcp_superseded_by;
+      delete preserved.mcp_revoked_at;
+    }
     const explicitTmuxPane = typeof options.tmuxPane === "string" ? options.tmuxPane.trim() : "";
     const envTmuxPane = typeof process.env.TMUX_PANE === "string" ? process.env.TMUX_PANE.trim() : "";
     const preservedTmuxPane = typeof existingMeta?.tmux_pane === "string" ? existingMeta.tmux_pane.trim() : "";
-    const tmuxPane = wakeJoin ? "" : (explicitTmuxPane || envTmuxPane || preservedTmuxPane);
+    const tmuxPane = processlessJoin ? "" : (explicitTmuxPane || envTmuxPane || preservedTmuxPane);
 
     const hostInjectSock = typeof options.hostInjectSock === "string"
       ? options.hostInjectSock.trim()
@@ -345,9 +360,9 @@ class SubscriberManager {
       activity_since: getTimestamp(),
       joined_at: existingMeta?.joined_at || getTimestamp(),
       last_seen: getTimestamp(),
-      pid: wakeJoin ? 0 : (overridePid || getJoinedPid()),
-      tty: wakeJoin ? "" : finalTty,
-      tty_shell_pid: ttyInfo?.shellPid || 0,
+      pid: processlessJoin ? 0 : (overridePid || getJoinedPid()),
+      tty: processlessJoin ? "" : finalTty,
+      tty_shell_pid: processlessJoin ? 0 : (ttyInfo?.shellPid || 0),
       tmux_pane: tmuxPane,
       launch_mode: launchMode,
       ...(wakeJoin ? { activity_state: "idle" } : {}),
@@ -473,12 +488,13 @@ class SubscriberManager {
   }
 
   /**
-   * 更新订阅者的最后活动时间
+   * 更新订阅者的最后活动时间（不触碰已失活、撤销或被取代的订阅者）
    */
   updateLastSeen(subscriber) {
-    if (this.busData.agents && this.busData.agents[subscriber]) {
-      this.busData.agents[subscriber].last_seen = getTimestamp();
-    }
+    const meta = this.busData.agents && this.busData.agents[subscriber];
+    if (!meta) return;
+    if (meta.status === "inactive" || meta.mcp_revoked_at || meta.mcp_superseded_by) return;
+    meta.last_seen = getTimestamp();
   }
 
   /**
@@ -490,16 +506,17 @@ class SubscriberManager {
     for (const [id, meta] of Object.entries(this.busData.agents)) {
       if (isWakeMeta(meta)) continue;
       if (isManagedMcpRegistration(meta)) {
+        const revoked = Boolean(meta.mcp_revoked_at || meta.mcp_superseded_by);
         const expiresAtMs = Date.parse(String(meta.mcp_lease_expires_at || ""));
-        const expired = !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now();
-        if (!expired || isRecentMcpHeartbeat(meta)) {
+        const expired = revoked || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now();
+        if (!expired) {
           continue;
         }
         if (meta.status === "active") {
           this.logRegistry("cleanup_inactive_mark", {
             source: "bus.subscriber.cleanupInactive",
             subscriber: id,
-            reason: "mcp_agent_lease_expired",
+            reason: revoked ? "mcp_agent_revoked_or_superseded" : "mcp_agent_lease_expired",
             status: meta.status || "",
             launch_mode: meta.launch_mode || "",
             last_seen: meta.last_seen || "",
@@ -507,7 +524,7 @@ class SubscriberManager {
           });
           meta.status = "inactive";
           meta.activity_state = "";
-          meta.mcp_revoked_at = getTimestamp();
+          if (!meta.mcp_revoked_at) meta.mcp_revoked_at = getTimestamp();
           this.cleanupSubscriberArtifacts(id);
         }
         continue;

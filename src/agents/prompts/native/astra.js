@@ -5,8 +5,10 @@
 function astraModeGuidance({ mode, tools, deadlineMs }) {
   const names = new Set(tools.map(item => item.name));
   if (mode === "ultra") {
-    const mechanism = names.has("manage_mission") ? "a bounded Mission"
-      : names.has("task_run") ? "independent task runs" : "";
+    const modules = tools.find(item => item.name === "tools__search")?.parameters?.properties?.query?.enum;
+    const mechanism = names.has("missions__create") ? "a bounded Mission"
+      : modules?.includes("missions") ? "tools__search to load missions and create a bounded Mission"
+        : names.has("tasks__start") ? "independent task runs" : "";
     return mechanism
       ? `For substantial work with independent parts, use ${mechanism} to make parallel progress when authorized. Retain ownership of combined verification. Respect user restrictions and keep simple tasks direct.`
       : "";

@@ -26,7 +26,7 @@ export interface AskInteractionDockProps {
 export function AskInteractionDock({
   interaction,
   sourceLabel = "",
-  compact = false,
+  compact: _compact = false,
   canDismiss = false,
   onRespond,
   onFocusInput,
@@ -153,7 +153,7 @@ export function AskInteractionDock({
 
   return (
     <div
-      className={`${compact ? "" : "mx-auto max-w-3xl"} mb-2 animate-peer-content-swap`}
+      className="mx-auto w-full max-w-3xl mb-2 animate-peer-content-swap"
       role="region"
       aria-label={heading}
     >
