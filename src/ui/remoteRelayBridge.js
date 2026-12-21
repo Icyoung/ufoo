@@ -19,6 +19,7 @@ const {
   hashPairCode,
   verifyClaimProof,
   computeHostProof,
+  computeKeyFingerprint,
   randomHex,
   validatePublicKeyJwk,
   sanitizePublicKeyJwk,
@@ -546,10 +547,14 @@ function createRemoteRelayBridge({
       hostPublicKeyJwk: id.public_key_jwk,
     });
 
+    // Compute before approval so the ack can persist the client synchronously
+    // before the next socket message (often an immediate WebRTC probe).
+    const publicKey = sanitizePublicKeyJwk(clientPub);
     pendingApprovals.set(claimId, {
       client_id: clientId,
       label,
-      public_key_jwk: sanitizePublicKeyJwk(clientPub),
+      public_key_jwk: publicKey,
+      fingerprint: await computeKeyFingerprint(publicKey),
     });
 
     sendWs({
@@ -571,6 +576,7 @@ function createRemoteRelayBridge({
       client_id: pending.client_id,
       label: pending.label,
       public_key_jwk: pending.public_key_jwk,
+      fingerprint: pending.fingerprint,
       token_hash: String(msg.token_hash || ""),
       paired_at: msg.paired_at || new Date().toISOString(),
     });

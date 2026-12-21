@@ -14,6 +14,7 @@ describe("MemoryManager", () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     fs.rmSync(projectRoot, { recursive: true, force: true });
   });
 
@@ -126,6 +127,7 @@ describe("MemoryManager", () => {
   });
 
   test("updates entries with conflict detection", () => {
+    jest.useFakeTimers({ now: Date.now() });
     const manager = new MemoryManager(projectRoot);
     const entry = manager.add({
       title: "DBA vacuum window",
@@ -139,6 +141,7 @@ describe("MemoryManager", () => {
     });
 
     expect(updated.body).toContain("during that window");
+    expect(Date.parse(updated.updated_at)).toBeGreaterThan(Date.parse(entry.updated_at));
     expect(() => manager.update(entry.id, {
       body: "This should conflict because it uses the original timestamp.",
       expected_updated_at: entry.updated_at,

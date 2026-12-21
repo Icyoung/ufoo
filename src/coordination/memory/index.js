@@ -22,6 +22,13 @@ const DEFAULT_PREFIX_MAX_TOKENS = 1500;
 const prefixCache = new Map();
 
 
+// updated_at is also the optimistic concurrency token, even within one millisecond.
+function nextUpdatedAt(previous) {
+  const prior = Date.parse(previous);
+  const now = Date.now();
+  return new Date(now <= prior ? prior + 1 : now).toISOString();
+}
+
 function normalizeId(value = "") {
   return String(value || "").trim();
 }
@@ -467,7 +474,7 @@ class MemoryManager {
         tags: Object.prototype.hasOwnProperty.call(patch, "tags")
           ? normalizeTags(patch.tags)
           : prior.tags,
-        updated_at: getTimestamp(),
+        updated_at: nextUpdatedAt(prior.updated_at),
         status: "active",
       };
       this.assertNoSecret(next);
@@ -491,7 +498,7 @@ class MemoryManager {
       const archived = {
         ...prior,
         status: "archived",
-        updated_at: getTimestamp(),
+        updated_at: nextUpdatedAt(prior.updated_at),
       };
       writeFileAtomic(this.archivePath(archived.id), composeEntry(archived));
       fs.rmSync(this.entryPath(archived.id), { force: true });
