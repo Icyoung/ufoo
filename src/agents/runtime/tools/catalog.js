@@ -54,7 +54,7 @@ function compileAction(tool, spec, validator) {
 
 // Compile only a bound registry view. Snapshots close over the exact set sent
 // on one request. A discovery in this batch cannot authorize a sibling call.
-function createCatalog(tools, { declare, deferred = [], mode, modules, saved = [], render }) {
+function createCatalog(tools, { declare, deferred = [], mode, modules, saved = [], render, onLoadedChange = null }) {
   const actions = new Map();
   const ids = new Set();
   const validator = new AjvJsonSchemaValidator();
@@ -72,7 +72,8 @@ function createCatalog(tools, { declare, deferred = [], mode, modules, saved = [
     }
   }
   const delayed = new Set([...actions.values()].map(a => a.module).filter(m => mode === "discover" && deferred.includes(m)));
-  const loaded = new Set(saved.filter(m => delayed.has(m)).slice(-3));
+  const savedList = Array.isArray(saved) ? saved.filter(m => typeof m === "string" && delayed.has(m)) : [];
+  const loaded = new Set(savedList);
   if (delayed.size) {
     const available = [...delayed].sort();
     add(compileAction({ name: "tools__search", parameters: { properties: { query: { type: "string", enum: available } } },
@@ -81,10 +82,36 @@ function createCatalog(tools, { declare, deferred = [], mode, modules, saved = [
   }
   const ordered = [...actions.values()].sort((a, b) => Number(a.module !== "core") - Number(b.module !== "core")
     || (a.wireName < b.wireName ? -1 : 1));
+  const alwaysVisible = ordered.filter(a => !delayed.has(a.module));
+  const deferredByModule = new Map();
+  for (const action of ordered) {
+    if (!delayed.has(action.module)) continue;
+    if (!deferredByModule.has(action.module)) deferredByModule.set(action.module, []);
+    deferredByModule.get(action.module).push(action);
+  }
+  const baseToolNames = alwaysVisible.map(a => a.wireName);
+  const eligibilityFingerprint = createHash("sha256")
+    .update(JSON.stringify({
+      mode,
+      modules: Array.isArray(modules) ? modules.slice().sort() : null,
+      actions: ordered.map(a => ({
+        module: a.module,
+        delayed: delayed.has(a.module),
+        actionId: a.actionId,
+        wireName: a.wireName,
+        handler: a.handler,
+        fixed: a.fixed,
+        parameters: a.definition?.function?.parameters || null,
+      })),
+    }))
+    .digest("hex")
+    .slice(0, 24);
   let current;
   function snapshot() {
     if (current) return current;
-    const list = ordered.filter(a => !delayed.has(a.module) || loaded.has(a.module));
+    const list = mode === "discover"
+      ? [...alwaysVisible, ...[...loaded].flatMap(mod => deferredByModule.get(mod) || [])]
+      : ordered;
     const visible = new Map(list.map(a => [a.wireName, a]));
     const definitions = list.map(a => a.definition);
     const json = JSON.stringify(definitions);
@@ -121,16 +148,22 @@ function createCatalog(tools, { declare, deferred = [], mode, modules, saved = [
   }
   return {
     snapshot, actions: ordered,
+    baseToolNames,
+    eligibilityFingerprint,
+    loadedModules: () => [...loaded],
     render: text => render(text, ordered, delayed),
     renderHint: text => render(text, ordered, new Set()),
     checkpoint: () => ({ version: 2, mode, modules, loaded: [...loaded] }),
     search({ query }) {
       if (!delayed.has(query)) throw Error("Unavailable module");
-      loaded.delete(query);
-      loaded.add(query);
-      if (loaded.size > 3) loaded.delete(loaded.values().next().value);
-      current = null;
-      const matches = ordered.filter(a => a.module === query);
+      if (!loaded.has(query)) {
+        loaded.add(query);
+        current = null;
+        if (typeof onLoadedChange === "function") {
+          try { onLoadedChange([...loaded]); } catch {}
+        }
+      }
+      const matches = deferredByModule.get(query) || [];
       return { ok: true, tools: matches.map(a => a.wireName),
         descriptions: Object.fromEntries(matches.map(a => [a.wireName, a.definition.function.description.split("\n")[0].slice(0, 120)])) };
     },

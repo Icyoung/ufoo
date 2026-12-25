@@ -279,6 +279,42 @@ function emitPhase(callback, event = {}) {
   }
 }
 
+function formatEphemeralTailText(ephemeralTail = null) {
+  if (!ephemeralTail) return "";
+  if (typeof ephemeralTail === "string") return ephemeralTail.trim();
+  return [
+    ephemeralTail.supplementDeltaText,
+    ephemeralTail.recoveryText,
+    ephemeralTail.restoreHintText,
+    ephemeralTail.budgetText,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function appendAnthropicEphemeralTail(payload, ephemeralTail) {
+  const tailText = formatEphemeralTailText(ephemeralTail);
+  if (!tailText) return;
+  const tailBlock = { type: "text", text: tailText };
+  const lastIdx = payload.messages.length - 1;
+  const last = lastIdx >= 0 ? payload.messages[lastIdx] : null;
+  if (last && last.role === "user") {
+    const baseBlocks = typeof last.content === "string"
+      ? (last.content ? [{ type: "text", text: last.content }] : [])
+      : Array.isArray(last.content)
+        ? last.content.slice()
+        : [];
+    payload.messages = payload.messages.slice();
+    payload.messages[lastIdx] = {
+      ...last,
+      content: [...baseBlocks, tailBlock],
+    };
+    return;
+  }
+  payload.messages = [...payload.messages, { role: "user", content: [tailBlock] }];
+}
+
 function isRetryableRequestError(error) {
   if (error?.retryable === true) return true;
   if (RETRYABLE_STATUS.has(error?.status)) return true;
@@ -447,6 +483,7 @@ async function runOpenAiLikeTurn({
   provider = "",
   thinkingLevel = "",
   messages = [],
+  ephemeralTail = null,
   tools = [],
   toolChoice,
   maxOutputTokens = null,
@@ -463,10 +500,15 @@ async function runOpenAiLikeTurn({
   timeoutMs = DEFAULT_NATIVE_TIMEOUT_MS,
 } = {}) {
   const normalizedProvider = normalizeProvider(provider);
+  const wireMessages = messages.map(({ responsesContinuation: _continuation, durableUserPrompt: _durable, ...message }) => message);
+  const chatTailText = formatEphemeralTailText(ephemeralTail);
+  if (chatTailText) {
+    wireMessages.push({ role: "user", content: chatTailText });
+  }
   const payload = {
     model: normalizedProvider === "kimi" ? normalizeKimiModel(model) : model,
     max_tokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
-    messages: messages.map(({ responsesContinuation: _continuation, durableUserPrompt: _durable, ...message }) => message),
+    messages: wireMessages,
     ...(tools.length ? { tools, tool_choice: toolChoice?.name ? { type: "function", function: { name: toolChoice.name } } : toolChoice || "auto" } : {}),
     stream: true,
     // Ask for the terminal usage chunk so token/cache accounting works.
@@ -723,6 +765,7 @@ async function runResponsesTurn({
   systemPrompt = "",
   systemBlocks = null,
   messages = [],
+  ephemeralTail = null,
   tools = [],
   toolChoice,
   maxOutputTokens = null,
@@ -750,6 +793,7 @@ async function runResponsesTurn({
     instructions: systemPrompt,
     systemBlocks,
     messages,
+    ephemeralTail,
     tools,
     toolChoice,
     maxOutputTokens: maxOutputTokens || resolveMaxTokens(DEFAULT_OPENAI_MAX_TOKENS),
@@ -928,6 +972,7 @@ async function runAnthropicTurn({
   systemPrompt = "",
   systemBlocks = null,
   messages = [],
+  ephemeralTail = null,
   tools = [],
   toolChoice,
   maxOutputTokens = null,
@@ -999,6 +1044,7 @@ async function runAnthropicTurn({
   }
 
   applyAnthropicCacheBreakpoints(payload);
+  appendAnthropicEphemeralTail(payload, ephemeralTail);
 
   const channel = /^https:\/\/api\.anthropic\.com\/v1\/messages(?:$|[?#])/.test(url)
     ? (apiKey ? "anthropic-messages" : "claude-subscription") : "anthropic-compatible";

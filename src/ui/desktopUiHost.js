@@ -462,8 +462,7 @@ function rawHistoryToEntries(rows, speakerIndex = null, resolveSpeaker = (name) 
     if (item.kind === "turn_meta" && item.turn_id) {
       const existingIdx = deduped.findIndex((prev) => prev.kind === "turn_meta" && prev.turn_id === item.turn_id);
       if (existingIdx >= 0) {
-        deduped[existingIdx] = item;
-        continue;
+        deduped.splice(existingIdx, 1);
       }
     }
     const prev = deduped[deduped.length - 1];
@@ -728,7 +727,8 @@ async function startDesktopUiHost(options = {}) {
   const mainBusyByRoot = new Map();
   const mainSubmitGraceByRoot = new Map();
   const mainTurnStartedAtByRoot = new Map();
-  const persistedTurnMetaIds = new Set();
+  const pausedTurnDurationByRunId = new Map();
+  const persistedTurnMetaOutcomeById = new Map();
   const activeMainTaskRunIdByRoot = new Map();
   const queueDrainTimers = new Map();
   const MAIN_SUBMIT_GRACE_MS = 3000;
@@ -848,18 +848,54 @@ async function startDesktopUiHost(options = {}) {
     return mainTurnStartedAtByRoot.get(normRoot)?.startedAt || 0;
   }
 
+  function clearPausedMainTurnMeta(root, runId = "") {
+    const normRoot = safeCanonicalRoot(root || activeProjectRoot) || String(root || activeProjectRoot || "");
+    if (safeCanonicalRoot(normRoot) !== safeCanonicalRoot(activeProjectRoot)) return;
+    const cleanRunId = String(runId || "").trim();
+    if (!cleanRunId) return;
+    publish("transcript.remove", {
+      id: `turn-meta-${cleanRunId}`,
+      turn_id: cleanRunId,
+      only_outcome: "paused",
+    });
+  }
+
   function recordMainTurnEnded(root, { runId = "", outcome = "completed", durationMs = null, endedAt = "" } = {}) {
     const normRoot = safeCanonicalRoot(root || activeProjectRoot) || String(root || activeProjectRoot || "");
     const startedInfo = mainTurnStartedAtByRoot.get(normRoot) || null;
     mainTurnStartedAtByRoot.delete(normRoot);
     const resolvedEndMs = endedAt && Number.isFinite(Date.parse(endedAt)) ? Date.parse(endedAt) : Date.now();
     const resolvedEndedAt = endedAt || new Date(resolvedEndMs).toISOString();
-    const resolvedDurationMs = Number.isFinite(durationMs) && durationMs >= 0
+    const effectiveRunId = String(runId || startedInfo?.taskRunId || `turn-${++entrySeq}`);
+    const priorPausedMs = pausedTurnDurationByRunId.has(effectiveRunId)
+      ? pausedTurnDurationByRunId.get(effectiveRunId)
+      : null;
+    let resolvedDurationMs = Number.isFinite(durationMs) && durationMs >= 0
       ? Math.round(durationMs)
       : startedInfo && startedInfo.startedAt > 0
         ? Math.max(0, resolvedEndMs - startedInfo.startedAt)
         : null;
-    const effectiveRunId = String(runId || startedInfo?.taskRunId || `turn-${++entrySeq}`);
+    if (outcome === "paused") {
+      if (resolvedDurationMs !== null) {
+        const totalPausedMs = Number.isFinite(priorPausedMs) && startedInfo
+          ? priorPausedMs + resolvedDurationMs
+          : resolvedDurationMs;
+        resolvedDurationMs = totalPausedMs;
+        pausedTurnDurationByRunId.set(effectiveRunId, totalPausedMs);
+        if (pausedTurnDurationByRunId.size > 200) {
+          pausedTurnDurationByRunId.delete(pausedTurnDurationByRunId.keys().next().value);
+        }
+      }
+    } else if (Number.isFinite(priorPausedMs)) {
+      pausedTurnDurationByRunId.delete(effectiveRunId);
+      if (outcome === "cancelled" && !startedInfo && (!Number.isFinite(durationMs) || durationMs === 0)) {
+        resolvedDurationMs = priorPausedMs;
+      } else if (resolvedDurationMs !== null) {
+        resolvedDurationMs = priorPausedMs + resolvedDurationMs;
+      } else {
+        resolvedDurationMs = priorPausedMs;
+      }
+    }
     const entryId = `turn-meta-${effectiveRunId}`;
     const entry = {
       id: entryId,
@@ -874,10 +910,10 @@ async function startDesktopUiHost(options = {}) {
     if (safeCanonicalRoot(normRoot) === safeCanonicalRoot(activeProjectRoot)) {
       publish("transcript.append", entry);
     }
-    if (!persistedTurnMetaIds.has(entryId)) {
-      persistedTurnMetaIds.add(entryId);
-      if (persistedTurnMetaIds.size > 500) {
-        persistedTurnMetaIds.delete(persistedTurnMetaIds.values().next().value);
+    if (persistedTurnMetaOutcomeById.get(entryId) !== outcome) {
+      persistedTurnMetaOutcomeById.set(entryId, outcome);
+      if (persistedTurnMetaOutcomeById.size > 500) {
+        persistedTurnMetaOutcomeById.delete(persistedTurnMetaOutcomeById.keys().next().value);
       }
       try {
         const { appendChatHistory } = require("../app/chat/historyStore");
@@ -944,9 +980,9 @@ async function startDesktopUiHost(options = {}) {
     const meta = controller.session.metaMap.get(id) || {};
     if (String(meta.activity_state || "").toLowerCase() === "waiting_input") return true;
     const standaloneSnap = standaloneSurfaces.get(id)?.surface?.snapshot?.();
-    if (standaloneSnap && /^Waiting for reply/i.test(String(standaloneSnap.status || ""))) return true;
+    if (standaloneSnap && (standaloneSnap.pending_interaction || /^Waiting for reply/i.test(String(standaloneSnap.status || "")))) return true;
     const paneSnap = multiSession?.getPaneSnapshot?.(id);
-    if (paneSnap && /^Waiting for reply/i.test(String(paneSnap.status || ""))) return true;
+    if (paneSnap && (paneSnap.pending_interaction || /^Waiting for reply/i.test(String(paneSnap.status || "")))) return true;
     return false;
   }
 
@@ -1771,14 +1807,22 @@ async function startDesktopUiHost(options = {}) {
         const liveOnline = Boolean(liveMeta) || w.online;
         const mergedMeta = liveMeta ? { ...w, ...liveMeta } : w;
         const workerType = String(mergedMeta.agent_type || mergedMeta.type || w.type || "worker");
+        let activityState = liveOnline
+          ? String(liveMeta?.activity_state || (w.activity_state === "offline" ? "idle" : w.activity_state) || "idle")
+          : "offline";
+        if (isCurrent && liveOnline) {
+          if (isWorkerWaitingReply(w.id)) {
+            activityState = "waiting_input";
+          } else if (isWorkerBusy(w.id)) {
+            activityState = "working";
+          }
+        }
         return {
           ...w,
           type: workerType,
           online: liveOnline,
           runtime_status: liveOnline ? (w.runtime_status === "offline" ? "running" : w.runtime_status) : "offline",
-          activity_state: liveOnline
-            ? String(liveMeta?.activity_state || (w.activity_state === "offline" ? "idle" : w.activity_state) || "idle")
-            : "offline",
+          activity_state: activityState,
           activity_detail: liveOnline
             ? sanitizeUiActivityDetail(liveMeta?.activity_detail ?? w.activity_detail)
             : "",
@@ -3898,6 +3942,17 @@ async function startDesktopUiHost(options = {}) {
               session_id: target?.sessionId || "",
               answer: answerText,
             });
+            const targetRoot = target?.projectRoot || activeProjectRoot;
+            const isActiveTarget = safeCanonicalRoot(targetRoot) === safeCanonicalRoot(activeProjectRoot);
+            const resumedAt = setMainBusyState(targetRoot, true, target?.taskRunId || undefined);
+            if (isActiveTarget) {
+              clearPausedMainTurnMeta(targetRoot, target?.taskRunId || "");
+              publish("status.set", {
+                text: "Thinking…",
+                busy: true,
+                ...(resumedAt ? { started_at: resumedAt } : {}),
+              });
+            }
           }
           removePendingInteraction(
             { id: interactionId, taskRunId: target?.taskRunId || "" },
@@ -4794,6 +4849,16 @@ async function startDesktopUiHost(options = {}) {
       const eventRoot = event.projectRoot || activeProjectRoot;
       const isForActiveProject = safeCanonicalRoot(eventRoot) === safeCanonicalRoot(activeProjectRoot);
       const runId = String(event.taskRunId || "main");
+      if (type === "interaction.answered") {
+        const startedAt = setMainBusyState(eventRoot, true, event.taskRunId || undefined);
+        if (isForActiveProject) {
+          clearPausedMainTurnMeta(eventRoot, event.taskRunId || "");
+          publish("status.set", { text: "Thinking…", busy: true, ...(startedAt ? { started_at: startedAt } : {}) });
+        } else {
+          publishProjectsTree();
+        }
+        return;
+      }
       if (type === "request.accepted" || type === "task.started" || type === "model.started") {
         const parsedStart = Date.parse(event.startedAt || event.time || "");
         const startedAt = setMainBusyState(
@@ -4803,6 +4868,7 @@ async function startDesktopUiHost(options = {}) {
           Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : 0
         );
         if (isForActiveProject) {
+          clearPausedMainTurnMeta(eventRoot, event.taskRunId || "");
           publish("status.set", { text: "Thinking…", busy: true, ...(startedAt ? { started_at: startedAt } : {}) });
         } else {
           publishProjectsTree();
@@ -5023,7 +5089,7 @@ async function startDesktopUiHost(options = {}) {
     },
     clearTransientAgentState: (agentId) => {
       controller.patchAgentActivity(agentId, {
-        activity_state: "",
+        activity_state: "idle",
         activity_detail: "",
       });
       publishProjectsTree();
@@ -5108,8 +5174,23 @@ async function startDesktopUiHost(options = {}) {
           // ignore mirror errors
         }
         if (msg.data?.event === "agent_surface") {
-          if (msg.data?.data?.surface?.type === "task_completed" && msg.data?.publisher) {
+          const surfaceType = String(msg.data?.data?.surface?.type || "").trim();
+          if (surfaceType === "task_completed" && msg.data?.publisher) {
             scheduleDrainWorkerQueue(activeProjectRoot, String(msg.data.publisher));
+          }
+          if ([
+            "task_started",
+            "turn_started",
+            "thread_started",
+            "task_completed",
+            "task_failed",
+            "task_cancelled",
+            "task_paused",
+            "interaction",
+            "status",
+            "activity",
+          ].includes(surfaceType)) {
+            publishProjectsTree();
           }
           return;
         }

@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { resolveNodeExecutable } = require("../process/nodeExecutable");
+const { resolveNodeExecutable, resolveNodeSystemCaArgs } = require("../process/nodeExecutable");
 const { resolveGlobalControllerProjectRoot } = require("../projects");
 const { getUfooPaths } = require("../../coordination/state/paths");
 
@@ -93,6 +93,11 @@ function buildLaunchdPlistXml(options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const controllerRoot = options.controllerRoot || resolveGlobalControllerProjectRoot();
   const nodeExecutable = options.nodeExecutable || resolveNodeExecutable();
+  const nodeFlags = Array.isArray(options.nodeArgs)
+    ? options.nodeArgs
+    : resolveNodeSystemCaArgs(nodeExecutable, {
+      ...(options.spawnSyncImpl ? { spawnSyncImpl: options.spawnSyncImpl } : {}),
+    });
   const cliEntrypoint = options.cliEntrypoint || resolveDefaultCliEntrypoint();
   const logPath = options.logPath || resolveServiceLogPath(controllerRoot);
   const throttleInterval = Number.isInteger(options.throttleInterval) && options.throttleInterval > 0
@@ -124,6 +129,7 @@ function buildLaunchdPlistXml(options = {}) {
     `  <key>ProgramArguments</key>`,
     `  <array>`,
     `    <string>${escapeXml(nodeExecutable)}</string>`,
+    ...nodeFlags.map((flag) => `    <string>${escapeXml(flag)}</string>`),
     `    <string>${escapeXml(cliEntrypoint)}</string>`,
     `    <string>daemon</string>`,
     `    <string>start</string>`,

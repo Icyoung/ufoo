@@ -136,6 +136,51 @@ desktopTest("chat previews SVG once from the correct worktree, keeps the PNG too
   }
 }, 15000);
 
+desktopTest("only resuming the matching run clears its paused transcript row", async () => {
+  await withDesktop(`
+    import { createRoot } from "react-dom/client";
+    import { WorkspaceProvider, useWorkspace } from "./store/workspaceStore";
+    import { TranscriptStream } from "./components/TranscriptStream";
+    import { setAppearance } from "./appearance";
+    setAppearance({language:"en"});
+    function Fixture() {
+      const { state } = useWorkspace();
+      return <>
+        <output>{state.entries.map(entry => entry.id).join(",")} | {state.statusText}</output>
+        <TranscriptStream entries={state.entries} busy={state.busy} pendingInteraction={state.pendingInteraction}
+          statusText={state.statusText} defaultSpeaker="ufoo" />
+      </>;
+    }
+    createRoot(document.body).render(<WorkspaceProvider><Fixture /></WorkspaceProvider>);
+  `, async (page, mount) => {
+    await mount();
+    await page.waitForFunction(() => Boolean(window.emit));
+    await page.evaluate(() => {
+      window.emit("transcript.append", { id: "user-a", kind: "user", text: "Build A" });
+      window.emit("transcript.append", { id: "meta-a", kind: "turn_meta", turn_id: "a", turn_outcome: "paused", duration_ms: 5000 });
+      window.emit("interaction.request", { id: "ask-a", taskRunId: "a", prompt: "Proceed?" });
+      window.emit("status.set", { busy: true, text: "restarting daemon" });
+    });
+    const output = page.locator("output");
+    await page.getByText("user-a,meta-a | restarting daemon", { exact: true }).waitFor();
+    await page.evaluate(() => {
+      window.emit("transcript.remove", { only_outcome: "paused" });
+      window.emit("transcript.remove", { turn_id: "b", only_outcome: "paused" });
+      window.emit("status.set", { busy: true, text: "Thinking…" });
+      window.emit("transcript.append", { id: "user-b", kind: "user", text: "Build B" });
+    });
+    await page.getByText("Build B", { exact: true }).waitFor();
+    expect(await output.textContent()).toBe("user-a,meta-a,user-b | Thinking…");
+    expect(await page.getByText("Waiting for reply · 5s", { exact: true }).count()).toBe(1);
+    await page.evaluate(() => {
+      window.emit("transcript.remove", { turn_id: "a", only_outcome: "paused" });
+      window.emit("interaction.clear", { id: "ask-a" });
+    });
+    await page.getByText("user-a,user-b | Thinking…", { exact: true }).waitFor();
+    expect(await page.getByText("Waiting for reply · 5s", { exact: true }).count()).toBe(0);
+  });
+}, 15000);
+
 desktopTest("the first image click opens the requested document without requesting a default README", async () => {
   await withDesktop(`
     import { createRoot } from "react-dom/client";

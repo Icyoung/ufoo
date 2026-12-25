@@ -80,7 +80,8 @@ test("only a committed standalone request can change the next window", async () 
     onConversationUpdate: async ({ messages }) => observations.push(messages.at(-1).tool_call_id),
     onEvent: e => { if (e.windowSavedTokens) observations.push("changed"); } });
   expect(observations.slice(0, 3)).toEqual(["r", "n", "changed"]);
-  expect(runTurn.mock.calls[2][0].messages[0].content).toContain("Window reduced");
+  expect(runTurn.mock.calls[2][0].messages[0].content).toBe("check");
+  expect(runTurn.mock.calls[2][0].ephemeralTail.budgetText).toContain("Window reduced");
   expect(result.messages.find(m => m.tool_call_id === "r").content.length).toBeGreaterThan(6000);
   expect(JSON.stringify(result.messages)).not.toContain("runtime_budget");
 });
@@ -177,6 +178,7 @@ test("denying the context permission leaves the window untouched", async () => {
   expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ permissions: ["context.compact"] }));
   expect(result.messages.find(m => m.tool_call_id === "n").content).toContain("forbidden_tool");
   expect(runTurn.mock.calls[1][0].messages[0].content).not.toMatch(/Window reduced|Existing window retained/);
+  expect(String(runTurn.mock.calls[1][0].ephemeralTail?.budgetText || "")).not.toMatch(/Window reduced|Existing window retained/);
 });
 
 test.each(["legacy", "stable-prefix"])("restore only reprojects a matching current result after checkpoint replay (%s)", async cacheStrategy => {
@@ -191,7 +193,13 @@ test.each(["legacy", "stable-prefix"])("restore only reprojects a matching curre
   const reduced = await create().prepare({ ...args, requestWindow: true });
   const clipped = reduced.messages[2].content;
   expect(clipped).not.toContain("unique evidence");
-  const restore = clipped.match(/"restore":"([a-f0-9]{12})"/)[1];
+  let restore;
+  if (cacheStrategy === "stable-prefix") {
+    expect(clipped).not.toContain('"restore":');
+    restore = reduced.ephemeralTail.restoreHintText.match(/"restore":"([a-f0-9]{12})"/)[1];
+  } else {
+    restore = clipped.match(/"restore":"([a-f0-9]{12})"/)[1];
+  }
   expect(JSON.stringify(state)).not.toContain("unique evidence");
   const denied = await create().prepare({ ...args, restore: "ffffffffffff" });
   expect(denied.meta.restored).toBe(false);
@@ -219,10 +227,14 @@ test("fold repeated rows in a transport-clipped result without losing unique row
 test("window headroom and private note prompts appear only under relevant pressure", async () => {
   const manager = createSlidingWindowManager({ policy: { maxInputTokens: 2000 } });
   const args = { historyOffset: 0, windowHints: true, messages: [{ role: "user", content: "audit" }] };
-  const render = async input => (await manager.prepare({ ...args, ...input })).messages[0].content;
-  expect(await render({})).toBe("audit");
-  expect(await render({ consecutiveErrors: 2 })).toBe("audit");
-  expect(await render({ suggestNote: true, consecutiveErrors: 1 })).toBe("audit");
+  const render = async input => {
+    const prepared = await manager.prepare({ ...args, ...input });
+    expect(prepared.messages[0].content).toBe("audit");
+    return String(prepared.ephemeralTail?.budgetText || "");
+  };
+  expect(await render({})).toBe("");
+  expect(await render({ consecutiveErrors: 2 })).toBe("");
+  expect(await render({ suggestNote: true, consecutiveErrors: 1 })).toBe("");
   expect(await render({ suggestNote: true, consecutiveErrors: 2 })).toContain("update_task_note");
   expect(await render({ messages: [...args.messages, tool("r", "x".repeat(4500))] })).toContain("Estimated input tokens");
 });

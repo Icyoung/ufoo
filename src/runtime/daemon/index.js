@@ -44,7 +44,7 @@ const {
   resolveDisplayNickname,
   checkAndCleanupNickname,
 } = require("./nicknameScope");
-const { resolveNodeExecutable } = require("../process/nodeExecutable");
+const { resolveNodeExecutable, resolveNodeSystemCaArgs } = require("../process/nodeExecutable");
 const {
   createProjectRuntimeControlPlane,
 } = require("./projectRuntimeControlPlane");
@@ -1525,7 +1525,8 @@ function startDaemon({
           if (!globalRuntimeRouter && !isRunning(root)) {
             cleanupStaleState(root);
             const daemonBin = path.join(__dirname, "..", "..", "..", "bin", "ufoo.js");
-            const child = spawn(resolveNodeExecutable(), [daemonBin, "daemon", "--start"], {
+            const nodeBin = resolveNodeExecutable();
+            const child = spawn(nodeBin, [...resolveNodeSystemCaArgs(nodeBin), daemonBin, "daemon", "--start"], {
               detached: true,
               stdio: "ignore",
               cwd: root,

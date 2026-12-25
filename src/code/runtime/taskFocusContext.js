@@ -86,10 +86,16 @@ function rebuildFocusText(executionState = null, run = null, refresh = false) {
   return renderTaskFocusText(focus);
 }
 
-function compactChildGraphHint(executionState = null, run = null) {
+function compactChildGraphHint(executionState = null, run = null, { invariantOnly = false } = {}) {
   if (!run || !run.childGraphId) return "";
   const child = getChildGraph(executionState, run.childGraphId);
   if (!child) return `Child graph ${run.childGraphId}: (missing)`;
+  if (invariantOnly) {
+    return [
+      `Child graph ${child.graphId}:`,
+      `  objective: ${String(child.objective || "").slice(0, 200)}`,
+    ].join("\n");
+  }
   const waiting = child.waitingFor;
   const nodes = Array.isArray(child.nodes) ? child.nodes : [];
   const lines = [
@@ -115,6 +121,24 @@ function compactChildGraphHint(executionState = null, run = null) {
   return lines.join("\n");
 }
 
+function buildInvariantIsolationWakeText(executionState = null, run = null, mailboxEvents = [], renderHint) {
+  const parts = [];
+  const mailText = formatAgentRuntimeEvents(mailboxEvents);
+  if (mailText) parts.push(mailText);
+  if (run) {
+    const line = [
+      "Runtime wake (not a user message): active TaskRun(s) still need the Agent Loop.",
+      "Continue serving them now. Do not ask the user to /plan off. Do not end with text only.",
+      `- taskRunId=${run.id}${run.childGraphId ? ` childGraphId=${run.childGraphId}` : ""}${run.objective ? ` — ${String(run.objective).slice(0, 200)}` : ""}`,
+    ].join("\n");
+    parts.push(typeof renderHint === "function" ? renderHint(line) : line);
+  } else if (shouldAutoContinuePlan(executionState)) {
+    const planWake = buildPlanAutoContinueReminder(executionState, renderHint);
+    if (planWake) parts.push(planWake);
+  }
+  return parts.join("\n\n").trim();
+}
+
 function buildIsolationWakeText(executionState = null, mailboxEvents = [], renderHint) {
   const parts = [];
   const mailText = formatAgentRuntimeEvents(mailboxEvents);
@@ -133,10 +157,13 @@ function buildIsolationWakeText(executionState = null, mailboxEvents = [], rende
  */
 function buildIsolatedTaskFocusTurn(executionState = null, options = {}) {
   const run = pickPrimaryAwaitingRun(executionState);
+  const invariantSeed = Boolean(options.invariantSeed);
   const focusText = rebuildFocusText(executionState, run, options.refreshFocus);
-  const childHint = compactChildGraphHint(executionState, run);
+  const childHint = compactChildGraphHint(executionState, run, { invariantOnly: invariantSeed });
   const wakeText = String(options.wakeText || "").trim()
-    || buildIsolationWakeText(executionState, options.mailboxEvents || [], options.renderHint);
+    || (invariantSeed
+      ? buildInvariantIsolationWakeText(executionState, run, options.mailboxEvents || [], options.renderHint)
+      : buildIsolationWakeText(executionState, options.mailboxEvents || [], options.renderHint));
   const userNudge = String(options.userNudge || "").trim();
 
   const content = [

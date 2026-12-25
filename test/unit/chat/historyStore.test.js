@@ -191,4 +191,36 @@ describe("chat history replay", () => {
       expect.objectContaining({ id: "turn-meta-run-2", turn_id: "run-2", duration_ms: 3200, turn_outcome: "cancelled", ended_at: "2026-12-18T02:01:03.200Z" }),
     ]);
   });
+
+  test("moves resumed turn_meta from paused to tail after resumed tools and final reply", () => {
+    const { rawHistoryToEntries } = require("../../../src/ui/desktopUiHost");
+    appendChatHistory(root, "user", "› Package with devtool");
+    appendChatHistory(root, "tool", "• Read package.json", { tool_name: "read", tool_status: "done" });
+    appendChatHistory(root, "turn_meta", "", {
+      id: "turn-meta-run-resumed",
+      turn_id: "run-resumed",
+      duration_ms: 127000,
+      ended_at: "2026-12-21T10:00:00.000Z",
+      turn_outcome: "paused",
+    });
+    appendChatHistory(root, "tool", "• Bash go run ./cmd/devtool", { tool_name: "exec_command", tool_status: "done" });
+    appendChatHistory(root, "assistant", "Packaged successfully.", { speaker: "ufoo" });
+    appendChatHistory(root, "turn_meta", "", {
+      id: "turn-meta-run-resumed",
+      turn_id: "run-resumed",
+      duration_ms: 214000,
+      ended_at: "2026-12-21T10:02:30.000Z",
+      turn_outcome: "completed",
+    });
+
+    const desktopEntries = rawHistoryToEntries(loadChatHistory(root));
+    expect(desktopEntries.map((e) => e.kind)).toEqual(["user", "tool", "tool", "assistant", "turn_meta"]);
+    expect(desktopEntries[desktopEntries.length - 1]).toMatchObject({
+      id: "turn-meta-run-resumed",
+      turn_id: "run-resumed",
+      duration_ms: 214000,
+      turn_outcome: "completed",
+      ended_at: "2026-12-21T10:02:30.000Z",
+    });
+  });
 });

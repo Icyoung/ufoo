@@ -490,17 +490,35 @@ function createTurnIndexStore({
     return rankTurns(listTurns(options), query, options);
   }
 
+  function inspectWindowStateUnlocked() {
+    let body;
+    try {
+      body = fs.readFileSync(windowFile, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return { exists: false, valid: false, state: null };
+      return { exists: true, valid: false, state: null, unavailable: true };
+    }
+    try {
+      const parsed = JSON.parse(body);
+      const ok = isValidWindowState(parsed);
+      return { exists: true, valid: ok, state: ok ? parsed : null };
+    } catch {
+      return { exists: true, valid: false, state: null };
+    }
+  }
+
+  function inspectWindowState() {
+    try {
+      // existsSync also returns false on permission and I/O failures.
+      if (!fs.statSync(windowFile, { throwIfNoEntry: false })) return { exists: false, valid: false, state: null };
+      return withFileLock(windowFile, () => inspectWindowStateUnlocked());
+    } catch {
+      return { exists: true, valid: false, state: null, unavailable: true };
+    }
+  }
+
   function loadWindowState() {
-    if (!fs.existsSync(windowFile)) return null;
-    return withFileLock(windowFile, () => {
-      if (!fs.existsSync(windowFile)) return null;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(windowFile, "utf8"));
-        return parsed && typeof parsed === "object" ? parsed : null;
-      } catch {
-        return null;
-      }
-    });
+    return inspectWindowState().state;
   }
 
   function saveWindowState(state) {
@@ -512,6 +530,21 @@ function createTurnIndexStore({
       });
       writeAtomicLocked(windowFile, `${JSON.stringify(payload, null, 2)}\n`);
       return payload;
+    });
+  }
+
+  function updateWindowState(updater) {
+    return withFileLock(windowFile, () => {
+      const inspected = inspectWindowStateUnlocked();
+      const outcome = updater(inspected);
+      if (!outcome || !outcome.write) return outcome;
+      const payload = sanitize({
+        version: 1,
+        ...outcome.state,
+        updatedAt: new Date().toISOString(),
+      });
+      writeAtomicLocked(windowFile, `${JSON.stringify(payload, null, 2)}\n`);
+      return { ...outcome, state: payload };
     });
   }
 
@@ -537,14 +570,112 @@ function createTurnIndexStore({
     listTopics,
     search,
     rankTurns,
+    inspectWindowState,
     loadWindowState,
     saveWindowState,
+    updateWindowState,
     remove,
   });
 }
 
+function isPlainObject(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function isStringArray(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isValidWindowState(state) {
+  if (!isPlainObject(state)) return false;
+  if (state.strategyVersion !== undefined && state.strategyVersion !== 1 && state.strategyVersion !== 2) return false;
+  if (state.anchorTurnId !== undefined && typeof state.anchorTurnId !== "string") return false;
+  if (state.scope !== undefined && typeof state.scope !== "string") return false;
+  if (state.firstRetainedOffset !== undefined && (!Number.isInteger(state.firstRetainedOffset) || state.firstRetainedOffset < 0)) return false;
+  if (state.evictionLevel !== undefined && (!Number.isInteger(state.evictionLevel) || state.evictionLevel < 0)) return false;
+  if (state.supplements !== undefined) {
+    if (!Array.isArray(state.supplements)) return false;
+    for (const entry of state.supplements) {
+      if (!isPlainObject(entry) || !Number.isInteger(entry.offset) || entry.offset < 0
+        || typeof entry.sourceDigest !== "string" || typeof entry.content !== "string") {
+        return false;
+      }
+    }
+  }
+  if (state.toolLimits !== undefined) {
+    if (!Array.isArray(state.toolLimits)) return false;
+    for (const entry of state.toolLimits) {
+      if (!isPlainObject(entry) || !Number.isInteger(entry.offset) || entry.offset < 0 || !isPlainObject(entry.limits)) {
+        return false;
+      }
+      for (const value of Object.values(entry.limits)) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return false;
+      }
+      if (entry.sourceDigests !== undefined) {
+        if (!isPlainObject(entry.sourceDigests)) return false;
+        for (const value of Object.values(entry.sourceDigests)) {
+          if (typeof value !== "string") return false;
+        }
+      }
+    }
+  }
+  if (state.keptTurnIds !== undefined && !isStringArray(state.keptTurnIds)) {
+    return false;
+  }
+  if (state.currentToolLimits !== undefined) {
+    if (!isPlainObject(state.currentToolLimits)) return false;
+    for (const value of Object.values(state.currentToolLimits)) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return false;
+    }
+  }
+  if (state.currentToolLimitDigests !== undefined) {
+    if (!isPlainObject(state.currentToolLimitDigests)) return false;
+    for (const value of Object.values(state.currentToolLimitDigests)) {
+      if (typeof value !== "string") return false;
+    }
+  }
+  if (state.cachedTurnContext !== undefined && state.cachedTurnContext !== null) {
+    const cached = state.cachedTurnContext;
+    if (!isPlainObject(cached)) return false;
+    for (const field of ["turnId", "anchorTurnId", "xml", "supplement", "mode", "catalogDigest", "contextCatalogFingerprint"]) {
+      if (cached[field] !== undefined && typeof cached[field] !== "string") return false;
+    }
+    for (const arrField of ["activeTopics", "priorityTurnIds", "selectedTurnIds"]) {
+      if (cached[arrField] !== undefined && !isStringArray(cached[arrField])) return false;
+    }
+    if (cached.includedTurnIds !== undefined && cached.includedTurnIds !== null && !isStringArray(cached.includedTurnIds)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function safeInspectWindowState(turnIndexStore = null) {
+  if (!turnIndexStore) return { exists: false, valid: false, state: null, unavailable: true };
+  try {
+    if (typeof turnIndexStore.inspectWindowState === "function") {
+      const inspected = turnIndexStore.inspectWindowState();
+      if (!inspected || typeof inspected !== "object") {
+        return { exists: true, valid: false, state: null, unavailable: true };
+      }
+      if (inspected.unavailable) return { exists: Boolean(inspected.exists), valid: false, state: null, unavailable: true };
+      if (!inspected.exists) return { exists: false, valid: false, state: null };
+      const ok = Boolean(inspected.valid) && isValidWindowState(inspected.state);
+      return { exists: true, valid: ok, state: ok ? inspected.state : null };
+    }
+    const loaded = turnIndexStore.loadWindowState?.();
+    if (loaded === null || loaded === undefined) return { exists: false, valid: false, state: null };
+    const ok = isValidWindowState(loaded);
+    return { exists: true, valid: ok, state: ok ? loaded : null };
+  } catch {
+    return { exists: true, valid: false, state: null, unavailable: true };
+  }
+}
+
 module.exports = {
   createTurnIndexStore,
+  isValidWindowState,
+  safeInspectWindowState,
   rankTurns,
   summarizeTopics,
   normalizeTopic,

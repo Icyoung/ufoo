@@ -24,6 +24,32 @@ struct RuntimePaths {
     tui_bin: Option<PathBuf>,
 }
 
+fn parse_node_major_minor(version_output: &str) -> Option<(u32, u32)> {
+    let trimmed = version_output.trim().trim_start_matches('v');
+    let mut parts = trimmed.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    Some((major, minor))
+}
+
+fn node_version_supports_system_ca(version: &str) -> bool {
+    matches!(
+        parse_node_major_minor(version),
+        Some((22, 15..) | (23, 9..) | (24.., _))
+    )
+}
+
+async fn node_supports_system_ca(node_bin: &Path) -> bool {
+    // A bundle may contain a locally supplied Node, including 22.13.
+    let mut probe = TokioCommand::new(node_bin);
+    probe.arg("-v").kill_on_drop(true);
+    let Ok(Ok(output)) = timeout(Duration::from_secs(2), probe.output()).await else {
+        return false;
+    };
+    output.status.success()
+        && node_version_supports_system_ca(&String::from_utf8_lossy(&output.stdout))
+}
+
 struct BridgeState {
     tx: AsyncMutex<Option<mpsc::UnboundedSender<String>>>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>,
@@ -196,6 +222,9 @@ async fn run_ui_host_session(
     let _ = fs::remove_file(&sock_path);
 
     let mut cmd = TokioCommand::new(&paths.node_bin);
+    if node_supports_system_ca(&paths.node_bin).await {
+        cmd.arg("--use-system-ca");
+    }
     cmd.arg(&paths.host_script)
         .arg("--ui-socket")
         .arg(&sock_path)
@@ -691,4 +720,19 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::node_version_supports_system_ca;
+
+    #[test]
+    fn system_ca_depends_on_the_selected_node_version() {
+        for version in ["", "unknown", "v20.19.0", "v22.13.0", "v22.14.0", "v23.8.0"] {
+            assert!(!node_version_supports_system_ca(version), "{version}");
+        }
+        for version in ["22.15.0", "v22.23.5\n", "v23.9.0", "v24.0.0", "v26.13.1"] {
+            assert!(node_version_supports_system_ca(version), "{version}");
+        }
+    }
 }

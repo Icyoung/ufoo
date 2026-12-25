@@ -120,6 +120,7 @@ export function CommitProgress({ run, approved, onApproved }: { run: CommitRun; 
   const confirming = Boolean(gate?.pages);
   const ready = status === "completed";
   const active = status === "active";
+  const planQueued = run.plan?.status === "queued";
   const pending = new Set(gate?.changes.map(row => row.id));
   const included = choices.filter(item => item.action === "include" && !pending.has(item.id));
   const held = (row: Choice) => row.risk === "sensitive" || row.risk === "mixed" || row.action === "sensitive" || row.action === "mixed";
@@ -152,8 +153,8 @@ export function CommitProgress({ run, approved, onApproved }: { run: CommitRun; 
       {canPlan(run) && <div className="space-y-1 text-zinc-400">
         {run.round > 0 && <p>{t("Attempted fixes were not applied to your working tree.")}</p>}
         {planning(run) ? <div className="flex items-center gap-2" role="status">
-          <DotGridLoader size="sm" colorClass="bg-zinc-300" label={t("In progress")} />
-          {t(run.plan?.status === "queued" ? "Repair plan queued in ufoo" : "ufoo is preparing a repair plan…")}
+          <DotGridLoader size="sm" queued={planQueued} colorClass="bg-zinc-300" label={t(planQueued ? "Queued" : "In progress")} />
+          {t(planQueued ? "Repair plan queued in ufoo" : "ufoo is preparing a repair plan…")}
         </div> : <p>{t(!run.plan ? "ufoo can plan the next steps from this report without editing or committing."
           : planFailed(run) ? "ufoo could not finish the repair plan." : "The repair plan is ready in the project chat.")}</p>}
       </div>}

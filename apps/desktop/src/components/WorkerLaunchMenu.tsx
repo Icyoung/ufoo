@@ -9,7 +9,17 @@ import { BrandIcon } from "./BrandIcon";
 import { badgeClass } from "./Badge";
 import { computeMenuPosition } from "./menuPosition";
 
-export function WorkerLaunchMenu({ root, compact = false }: { root: string; compact?: boolean }) {
+export function WorkerLaunchMenu({
+  root,
+  compact = false,
+  onOpenChange,
+  forceVisible = false,
+}: {
+  root: string;
+  compact?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  forceVisible?: boolean;
+}) {
   const { state, notifyToast } = useWorkspace();
   const defaultWorker = state.settings.default_worker_agent || "codex";
   const workerItems = useMemo(() => {
@@ -28,6 +38,10 @@ export function WorkerLaunchMenu({ root, compact = false }: { root: string; comp
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -76,7 +90,13 @@ export function WorkerLaunchMenu({ root, compact = false }: { root: string; comp
     <button ref={trigger} type="button" disabled={busy} aria-label={t("Launch worker")} title={t("Launch worker")}
       aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={e => { e.stopPropagation(); setOpen(!open); }}
-      className={`flex items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer ${compact ? "h-5 w-5 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100" : "h-7 w-7"}`}>
+      className={`flex items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer ${
+        compact
+          ? forceVisible
+            ? "h-5 w-5 opacity-100 pointer-events-auto"
+            : "h-5 w-5 md:opacity-0 md:pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-has-focus-visible/actions:opacity-100 group-has-focus-visible/actions:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto aria-expanded:opacity-100 aria-expanded:pointer-events-auto"
+          : "h-7 w-7"
+      }`}>
       <Plus size={compact ? 12 : 14} weight="bold" />
     </button>
     {open && createPortal(<div ref={menu} id={id} style={position} onClick={e => e.stopPropagation()}

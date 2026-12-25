@@ -171,9 +171,23 @@ function agyThinkingConfig(model, effort) {
     : null;
 }
 
+function formatEphemeralTailText(ephemeralTail = null) {
+  if (!ephemeralTail) return "";
+  if (typeof ephemeralTail === "string") return ephemeralTail.trim();
+  return [
+    ephemeralTail.supplementDeltaText,
+    ephemeralTail.recoveryText,
+    ephemeralTail.restoreHintText,
+    ephemeralTail.budgetText,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...messageDeps }) {
   async function runTurn({
-    url, apiKey, model, sessionId, messages = [], tools = [], toolChoice, systemPrompt = "", systemBlocks = null,
+    url, apiKey, model, sessionId, messages = [], ephemeralTail = null, tools = [], toolChoice, systemPrompt = "", systemBlocks = null,
     thinkingLevel, maxOutputTokens, signal, timeoutMs, onTextDelta, onThinkingDelta, onPhase, onRequest, requestScope, requestPurpose, strategyVersion,
   }) {
     const credential = await resolveAgyCredentials({ apiKey, baseUrl: url, signal });
@@ -190,6 +204,16 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
       ...(claude && maxOutputTokens ? { maxOutputTokens } : {}),
       ...(thinkingConfig ? { thinkingConfig } : {}),
     };
+    const contents = toAgyContents(messages, model);
+    const tailText = formatEphemeralTailText(ephemeralTail);
+    if (tailText) {
+      const lastContent = contents.at(-1);
+      if (lastContent && lastContent.role === "user" && Array.isArray(lastContent.parts)) {
+        lastContent.parts = [...lastContent.parts, { text: tailText }];
+      } else {
+        contents.push({ role: "user", parts: [{ text: tailText }] });
+      }
+    }
     const payload = {
       model,
       project: credential.projectId,
@@ -197,7 +221,7 @@ function createAntigravityTransport({ runSseRequest, parseSseEventBlock, ...mess
       userAgent: "antigravity",
       requestId: `agent-${randomUUID()}`,
       request: {
-        contents: toAgyContents(messages, model),
+        contents,
         sessionId: agySessionId(sessionId),
         ...(systemParts.length ? { systemInstruction: { role: "user", parts: systemParts } } : {}),
         ...(declarations.length ? {

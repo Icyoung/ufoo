@@ -954,12 +954,14 @@ function normalizeToolLogDetail(tool = "", args = {}, payload = {}) {
 function normalizeToolMergeEntry(entry = {}) {
   const source = entry && typeof entry === "object" ? entry : {};
   const tool = String(source.tool || "").trim().toLowerCase() || "tool";
+  const logicalName = String(source.logicalName || "").trim();
   const detail = String(source.detail || "").trim();
   const isError = Boolean(source.isError);
   const errorText = String(source.errorText || "").trim();
-  const summary = [tool, detail].filter(Boolean).join(" · ") || tool;
+  const summary = [logicalName || tool, detail].filter(Boolean).join(" · ");
   return {
     tool,
+    ...(logicalName && { logicalName }),
     detail,
     isError,
     errorText,
@@ -998,13 +1000,25 @@ function buildMergedToolSummaryText(entries = []) {
   return `Ran ${first.summary} · … +${count - 1} calls${errorSuffix}`;
 }
 
+function toolRowLabel({ tool, logicalName, detail }) {
+  if (!logicalName) return `${formatToolDisplayName(tool)}${detail ? ` ${detail}` : ""}`;
+  // MCP and Mac details include the operation already present in the public name.
+  if (tool === "mcp" || tool === "mac_app") {
+    const operation = logicalName.split(".").at(-1);
+    if (detail === operation) return logicalName;
+    const prefix = operation + " · ";
+    if (detail.startsWith(prefix)) detail = detail.slice(prefix.length);
+  }
+  return [logicalName, detail].filter(Boolean).join(" · ");
+}
+
 function buildMergedToolExpandedLines(entries = []) {
   const list = Array.isArray(entries)
     ? entries.map((item) => normalizeToolMergeEntry(item))
     : [];
   const maxLength = 120;
   return list.map((item) => {
-    const base = `${formatToolDisplayName(item.tool)}${item.detail ? ` ${item.detail}` : ""}`
+    const base = toolRowLabel(item)
       .replace(/\s+/g, " ")
       .trim();
     let line;
@@ -1057,7 +1071,7 @@ function buildUcodeToolRowText(entries = []) {
     : [];
   if (list.length === 0) return "• Tool";
   const first = list[0];
-  const firstLine = `• ${formatToolDisplayName(first.tool)}${first.detail ? ` ${first.detail}` : ""}`;
+  const firstLine = `• ${toolRowLabel(first)}`;
   if (list.length === 1) return firstLine;
   const errorCount = list.filter((item) => item.isError).length;
   const errorSuffix = errorCount > 0 ? ` · ${errorCount} error${errorCount === 1 ? "" : "s"}` : "";

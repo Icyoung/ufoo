@@ -1790,7 +1790,7 @@ describe("ucode native runner", () => {
       return { ok: true, json: async () => ({ choices: [{ message: { content: "检查完成" } }] }) };
     });
     const state = { workspaceRoot, sessionId: "native-checkpoint-resume", provider: "openai", model: "gpt-test",
-      contextPolicy: { limitTokens: 1000000, rawTurnCount: 3, hardMaxTurns: 5, keepRecentUnits: 2 } };
+      contextPolicy: { cacheStrategy: "sliding", limitTokens: 1000000, rawTurnCount: 3, hardMaxTurns: 5, keepRecentUnits: 2 } };
     for (let i = 0; i < 12; i++) {
       const result = await runNaturalLanguageTask(i ? `继续检查步骤 ${i}` : "处理登录问题\nsession_nonce 保留原有命名", state,
         { forceDirect: true, onDelta });
@@ -1813,6 +1813,31 @@ describe("ucode native runner", () => {
     expect(deleteSessionData(workspaceRoot, state.sessionId).ok).toBe(true);
     expect(fs.existsSync(turnStore.turnsFile)).toBe(false);
     expect(fs.existsSync(turnStore.windowFile)).toBe(false);
+  });
+
+  test("new native ucode sessions default to stable-prefix v2 and inject <turn_context> under token pressure after resume", async () => {
+    const { runNaturalLanguageTask, persistSessionState, resumeSessionState } = require("../../../src/code/agent");
+    let count = 0;
+    global.fetch.mockImplementation(async () => {
+      count += 1;
+      const content = count <= 8 ? "上下文填充文本 ".repeat(2800) : "检查完成";
+      return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
+    });
+    const state = { workspaceRoot, sessionId: "native-v2-default-resume", provider: "openai", model: "gpt-test",
+      contextPolicy: { maxInputTokens: 32000, keepRecentUnits: 2 } };
+    for (let i = 0; i < 8; i++) {
+      const result = await runNaturalLanguageTask(i ? `继续检查步骤 ${i}` : "处理登录问题\nsession_nonce 保留原有命名", state,
+        { forceDirect: true });
+      expect(result.ok).toBe(true);
+    }
+    expect(persistSessionState(state).ok).toBe(true);
+    const restored = {};
+    expect(resumeSessionState(restored, state.sessionId, workspaceRoot).ok).toBe(true);
+    global.fetch.mockClear();
+    expect((await runNaturalLanguageTask("继续恢复后的检查", restored, { forceDirect: true })).ok).toBe(true);
+    const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(JSON.stringify(payload.messages)).toContain("session_nonce");
+    expect(JSON.stringify(payload.messages)).toContain("<turn_context>");
   });
 
   test.each([undefined, null])("allows more than 100 tools with unlimited budget %s", async (maxToolCalls) => {

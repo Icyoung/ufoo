@@ -326,7 +326,9 @@ describe("external MCP config store, client manager, capability, and skill toggl
     }
   }, 20000);
 
-  test("binds mcp tool lazily only when enabled servers exist, and works in both ufoo main agent and ucode", async () => {
+  test.each(["discover", "v2"])("binds MCP only with enabled servers and calls it from main and ucode (%s)", async (toolCatalog) => {
+    const discover = toolCatalog === "discover";
+    const callIndex = discover ? 1 : 0;
     const cap = createMcpCapability();
     const registry = createToolRegistry({
       tools: cap.tools,
@@ -372,10 +374,16 @@ describe("external MCP config store, client manager, capability, and skill toggl
       }),
       { headers: { "content-type": "application/json" } }
     );
+    const loadMcp = () => openaiResponse(null, [{
+      id: "load-mcp", type: "function",
+      function: { name: "tools__search", arguments: JSON.stringify({ query: "mcp" }) },
+    }]);
+    const summaries = [];
     const mainBodies = [];
     global.fetch = jest.fn(async (_url, init) => {
       mainBodies.push(JSON.parse(init.body));
-      if (mainBodies.length === 1) {
+      if (discover && mainBodies.length === 1) return loadMcp();
+      if (mainBodies.length === callIndex + 1) {
         return openaiResponse(null, [{
           id: "call_mcp_1",
           type: "function",
@@ -393,7 +401,8 @@ describe("external MCP config store, client manager, capability, and skill toggl
     });
 
     const host = createAgentHost({
-      contextPolicy: { toolCatalog: "v2" },
+      contextPolicy: { toolCatalog },
+      onEvent: event => { if (event.toolSummary) summaries.push(event.toolSummary); },
       projectRoot: envBox.projectA,
       provider: "kimi",
       model: "test-model",
@@ -413,8 +422,10 @@ describe("external MCP config store, client manager, capability, and skill toggl
         sessionId: "main-mcp-sess",
       });
       expect(mainRes.ok).toBe(true);
-      expect(mainBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
-      const toolMsg = mainBodies[1].messages.find((m) => m.role === "tool");
+      expect(summaries).toContain("• mcp.call_tool · demo_global.echo");
+      expect(mainBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(!discover);
+      expect(mainBodies[callIndex].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
+      const toolMsg = mainBodies[callIndex + 1].messages.find((m) => m.role === "tool" && m.tool_call_id !== "load-mcp");
       expect(toolMsg.content).toContain("echo:from-ufoo-main|tag:shared-tag");
     } finally {
       await host.close();
@@ -424,7 +435,8 @@ describe("external MCP config store, client manager, capability, and skill toggl
     const ucodeBodies = [];
     global.fetch = jest.fn(async (_url, init) => {
       ucodeBodies.push(JSON.parse(init.body));
-      if (ucodeBodies.length === 1) {
+      if (discover && ucodeBodies.length === 1) return loadMcp();
+      if (ucodeBodies.length === callIndex + 1) {
         return openaiResponse(null, [{
           id: "call_ucode_mcp_1",
           type: "function",
@@ -442,7 +454,7 @@ describe("external MCP config store, client manager, capability, and skill toggl
     });
 
     const ucodeRes = await runNativeAgentTask({
-      contextPolicy: { toolCatalog: "v2" },
+      contextPolicy: { toolCatalog },
       workspaceRoot: envBox.projectA,
       prompt: "call demo_global echo",
       provider: "kimi",
@@ -453,8 +465,9 @@ describe("external MCP config store, client manager, capability, and skill toggl
       sessionId: "ucode-mcp-sess",
     });
     expect(ucodeRes.ok).toBe(true);
-    expect(ucodeBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
-    const ucodeToolMsg = ucodeBodies[1].messages.find((m) => m.role === "tool");
+    expect(ucodeBodies[0].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(!discover);
+    expect(ucodeBodies[callIndex].tools.some((t) => t.function?.name === "mcp__call_tool")).toBe(true);
+    const ucodeToolMsg = ucodeBodies[callIndex + 1].messages.find((m) => m.role === "tool" && m.tool_call_id !== "load-mcp");
     expect(ucodeToolMsg.content).toContain("echo:from-ucode|tag:shared-tag");
   }, 25000);
 

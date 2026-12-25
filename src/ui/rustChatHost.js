@@ -205,7 +205,7 @@ async function runChatRust(projectRoot, options = {}) {
   let mainSubmissionRev = 0;
   const activeMainRuns = new Map();
   const mainTurnStartedAt = new Map();
-  const persistedTurnMetaIds = new Set();
+  const persistedTurnMetaOutcomeById = new Map();
   let hostRef = null;
   let daemonSend = () => {};
   let daemonCoordinator = null;
@@ -968,8 +968,9 @@ async function runChatRust(projectRoot, options = {}) {
         if (runId) daemonSend({ type: IPC_REQUEST_TYPES.AGENT_RUNTIME, operation: "cancel", task_run_id: runId });
         if (startedAt > 0) {
           const entryId = `turn-meta-${runId || `cancel-${Date.now()}`}`;
-          if (!persistedTurnMetaIds.has(entryId)) {
-            persistedTurnMetaIds.add(entryId);
+          if (persistedTurnMetaOutcomeById.get(entryId) !== "cancelled") {
+            persistedTurnMetaOutcomeById.set(entryId, "cancelled");
+            if (persistedTurnMetaOutcomeById.size > 500) persistedTurnMetaOutcomeById.delete(persistedTurnMetaOutcomeById.keys().next().value);
             try {
               const { appendChatHistory } = require("../app/chat/historyStore");
               appendChatHistory(activeProjectRoot || projectRoot, "turn_meta", "", {
@@ -1223,9 +1224,9 @@ async function runChatRust(projectRoot, options = {}) {
         : startedAt > 0 ? Math.max(0, endedMs - startedAt) : undefined;
       const runId = String(event.taskRunId || `turn-${Date.now()}`);
       const entryId = `turn-meta-${runId}`;
-      if (!persistedTurnMetaIds.has(entryId)) {
-        persistedTurnMetaIds.add(entryId);
-        if (persistedTurnMetaIds.size > 500) persistedTurnMetaIds.delete(persistedTurnMetaIds.values().next().value);
+      if (persistedTurnMetaOutcomeById.get(entryId) !== outcome) {
+        persistedTurnMetaOutcomeById.set(entryId, outcome);
+        if (persistedTurnMetaOutcomeById.size > 500) persistedTurnMetaOutcomeById.delete(persistedTurnMetaOutcomeById.keys().next().value);
         try {
           const { appendChatHistory } = require("../app/chat/historyStore");
           appendChatHistory(root || projectRoot, "turn_meta", "", {

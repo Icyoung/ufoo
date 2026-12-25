@@ -54,7 +54,7 @@ desktopTest("a review recovers lost replies and opens on a passive target, inclu
     await button("Auto review & commit").click();
     await button("Review in progress").click();
     await dialog.getByText("Matching changes to your request").waitFor();
-    expect(await dialog.locator(".agy-plan-dot").count()).toBe(4);
+    expect(await dialog.getByRole("status", { name: "In progress" }).getAttribute("data-motion")).toBe("loading");
     expect(await focus()).toBe("review-title");
     await page.evaluate(() => {
       const changes = ["Export reports", "Export reports", "Import settings"].map((purpose, index) =>
@@ -115,6 +115,7 @@ desktopTest("a review recovers lost replies and opens on a passive target, inclu
       { operation: "commit_plan", id: "failed" }, { operation: "commit_plan", id: "failed" },
     ]);
     await button("Latest review").click();
+    expect(await dialog.getByRole("status", { name: "Queued" }).getAttribute("data-motion")).toBe("queueing");
     await button("Open ufoo chat").waitFor();
     await page.evaluate(() => {
       window.run.plan.status = "failed";

@@ -118,7 +118,11 @@ export function ReviewResult({ review, freshness, earlier, onEvidence }: {
           {review.steps.map(step => (
             <li key={step.id} className={"flex items-center gap-2.5 text-[13px] " + (step.status === "pending" ? "text-zinc-500" : "text-zinc-200")}>
               {step.status === "done" ? <Check className="text-ui-emerald-300" weight="bold" size={16} />
-                : step.status === "running" ? <DotGridLoader size="sm" colorClass="bg-zinc-300" label={t("In progress")} />
+                : step.status === "running" ? (
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                    <DotGridLoader size="xxs" colorClass="bg-zinc-300" label={t("In progress")} />
+                  </span>
+                )
                 : <span className="mx-1 h-2 w-2 rounded-full bg-white/20" />}
               {t(steps[step.id])}
               {step.id === "review" && review.independent && <span className="ml-auto font-mono text-zinc-400">{Math.min(reports.length + 1, 2)} / 2</span>}

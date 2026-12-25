@@ -38,7 +38,7 @@ function createExecutionGuards({ signal = null, timeoutMs = 43200000 } = {}) {
 async function runAgentLoop({
   transport, tools, catalog = null, policies = [], workspaceRoot = process.cwd(),
   prompt = "", userContent = null, systemPrompt = "", systemBlocks = null, turnSupplement = "", historyMessages = [],
-  model = "", baseUrl = "", apiKey = "", provider = "", accountId = "", requestHeaders = {}, requestProfile = "",
+  model = "", baseUrl = "", apiKey = "", provider = "", accountId = "", requestHeaders = {}, requestProfile = "", modelLimits = null,
   thinkingLevel = "", requestKind = "unknown",
   timeoutMs = 43200000, onStreamDelta = null, onThinkingDelta = null,
   onPhase = null, onToolEvent = null, onArtifactPersisted = null, onContextUsage = null,
@@ -51,6 +51,8 @@ async function runAgentLoop({
   artifactNamespace = "ucode",
   taskDeadlineMs = null, activeWindow = false, windowHints = false,
   contextManager = null, recovery = null, historyOffset: restoredHistoryOffset = null,
+  strategyVersion: pinnedStrategyVersion = null,
+  indexUnavailable = false,
   onConversationUpdate = null, stepInput = null,
   runtimeHooks = null,
 } = {}) {
@@ -70,9 +72,10 @@ async function runAgentLoop({
     guards?.ensureActive();
   } };
   const messages = sanitizeMessages(clone(historyMessages));
-  // Older paused chat requests may carry a system block listing retired tools.
-  // Refresh the host prompt on this copy while preserving every call and result.
-  if (resume && catalog && systemPrompt && messages[0]?.role === "system") {
+  // Keep any leading Chat system message synchronized with the authoritative
+  // host prompt (including delegated/unrestricted transitions and resume),
+  // without mutating caller-owned objects or duplicating system instructions.
+  if (systemPrompt && messages[0]?.role === "system" && (transport.name === "openai-chat" || (resume && catalog))) {
     messages[0] = { ...messages[0], content: systemPrompt };
   }
   const historyOffset = restoredHistoryOffset ?? (resume ? 0 : messages.filter(message => message.role !== "system").length);
@@ -130,6 +133,9 @@ async function runAgentLoop({
   let isolatedPrefix = 0;
   let turnId = "";
   let lastContextEstimate = 0;
+  let lastCalibration = null;
+  let pendingCalibration = null;
+  let pendingContextEstimate = 0;
   let lastContextWindow;
   let forceCompaction = false;
   let windowRequest = null;
@@ -279,6 +285,7 @@ async function runAgentLoop({
     let strategyVersion = 1;
     let historyInput;
     let turnLocation;
+    let ephemeralTail = null;
     if (contextManager) {
       let sysPrefix = 0;
       while (sysPrefix < providerMessages.length && String(providerMessages[sysPrefix]?.role || "").toLowerCase() === "system") sysPrefix += 1;
@@ -289,7 +296,14 @@ async function runAgentLoop({
       let prepared;
       try { prepared = await contextManager.prepare({ messages: providerMessages, model: requestModel, systemPrompt, systemBlocks, turnSupplement,
         tools: requestTools, transport, signal, onPhase, onEvent: event,
-        lastUsage: usage.lastContextTokens, lastEstimate: lastContextEstimate,
+        lastUsage: usage.lastContextTokens, lastEstimate: lastCalibration?.rawEstimate || lastContextEstimate,
+        lastRawEstimate: lastCalibration?.rawEstimate || 0,
+        // Forced projections are uncalibrated. Compare them with the failed
+        // request's raw total (including its tail), never a successful round.
+        lastAttemptTokens: forceCompaction ? pendingCalibration?.rawEstimate : 0,
+        calibration: lastCalibration,
+        ...(pinnedStrategyVersion ? { strategyVersion: pinnedStrategyVersion } : {}),
+        ...(indexUnavailable ? { indexUnavailable: true } : {}),
         force: forceCompaction, historyOffset: prepareHistoryOffset, requestKind, turnId: logicalTurnId, resume,
         isolated: isIsolatedTurn, requestWindow, windowHints, hardDeadlineMs,
         activeWindow, catalog: snapshot, restore: pendingWindow?.restore,
@@ -302,7 +316,7 @@ async function runAgentLoop({
         projectRecovery: recovery && sessionId && taskRunId ? (current, budget, parent) => {
           return buildWorkingContext({ ...recovery, messages: current, budget, parent, isolated: isIsolatedTurn, focus, note });
         } : null,
-        request: { url: requestUrl, apiKey, provider, accountId, requestHeaders, requestProfile, sessionId } }); }
+        request: { url: requestUrl, apiKey, provider, accountId, requestHeaders, requestProfile, sessionId, modelLimits, thinkingLevel } }); }
       catch (error) {
         if (deadline) activeGuards.ensureActive();
         // Preflight runs only after tool results are paired. Keep this complete
@@ -311,12 +325,14 @@ async function runAgentLoop({
       }
       if (prepared.meta?.noteSuggested) notePrompts.add(noteScope);
       providerMessages = prepared.messages;
+      ephemeralTail = prepared.ephemeralTail || null;
       if (onEvent && prepared.historyInput) {
         historyInput = { ...prepared.historyInput, reads: projectedReads(providerMessages, prepared.historyOffset) };
         turnLocation = prepared.turnLocation;
       }
       isolatedPrefix = providerMessages.length;
-      lastContextEstimate = prepared.estimatedTokens;
+      pendingContextEstimate = prepared.estimatedTokens;
+      pendingCalibration = prepared.calibrationState || null;
       maxOutputTokens = prepared.maxOutputTokens;
       contextWindow = prepared.meta?.contextWindow;
       compressionReason = prepared.meta?.compressionReason || null;
@@ -336,7 +352,7 @@ async function runAgentLoop({
     const modelRequest = { modelRequestId: randomUUID(), purpose: "foreground", provider, model: requestModel,
       transport: transportName, channel: requestProfile || transportName, compressionReason, strategyVersion };
     await event("model.started", { ...modelRequest, ...(snapshot && !errorStop && { toolCatalog: snapshot.metrics }),
-      estimatedInputTokens: lastContextEstimate, ...(historyInput && { historyInput }) });
+      estimatedInputTokens: pendingContextEstimate || lastContextEstimate, ...(historyInput && { historyInput }) });
     const streamEvents = [];
     let streamEventError = null;
     let turnResult;
@@ -350,7 +366,7 @@ async function runAgentLoop({
     if (deadline) activeGuards.ensureActive();
     try { turnResult = await transport.runTurn({
       url: requestUrl, apiKey, model: requestModel, provider, accountId, requestHeaders, requestProfile, thinkingLevel,
-      systemPrompt, systemBlocks, messages: providerMessages, tools: requestTools,
+      systemPrompt, systemBlocks, messages: providerMessages, ...(ephemeralTail ? { ephemeralTail } : {}), tools: requestTools,
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
       sessionId, signal, timeoutMs: deadline ? Math.max(1, deadlineMs - Date.now()) : timeoutMs, deadlineMs,
       requestScope: workspaceRoot, requestPurpose: "foreground", strategyVersion,
@@ -394,6 +410,7 @@ async function runAgentLoop({
       if (contextRetry || aggregated.length !== outputBeforeTurn) return finish({ error: turnError.message, stopReason: "context_budget_exceeded" });
       contextRetry = true;
       forceCompaction = true;
+      if (lastCalibration) lastCalibration = { ...lastCalibration, overflowed: true };
       await event("model.retry", { code: "context_overflow", retry: 1 });
       continue;
     }
@@ -408,6 +425,17 @@ async function runAgentLoop({
     usage.turns += 1;
     for (const key of ["input", "output", "cacheRead", "cacheCreation"]) usage[key] += count(turnResult && turnResult.usage && turnResult.usage[key]);
     usage.lastContextTokens = contextTokensFromUsage(turnResult && turnResult.usage);
+    if (pendingContextEstimate > 0) lastContextEstimate = pendingContextEstimate;
+    pendingContextEstimate = 0;
+    if (pendingCalibration && usage.lastContextTokens > 0) {
+      lastCalibration = {
+        ...pendingCalibration,
+        actualInputTokens: usage.lastContextTokens,
+        overflowed: false,
+      };
+    } else if (pendingCalibration && !usage.lastContextTokens) {
+      lastCalibration = null;
+    }
     lastContextWindow = contextWindow;
     if (typeof onContextUsage === "function") {
       try { onContextUsage(buildContextMeter({ usedTokens: usage.lastContextTokens, limitTokens: contextWindow, model: requestModel })); } catch { /* observer only */ }

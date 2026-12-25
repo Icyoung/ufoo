@@ -17,7 +17,7 @@ const {
   isGlobalControllerProjectRoot,
   listProjectRuntimes,
 } = require("../projects");
-const { resolveNodeExecutable } = require("../process/nodeExecutable");
+const { resolveNodeExecutable, resolveNodeSystemCaArgs } = require("../process/nodeExecutable");
 const {
   getToolDefinition,
   assertToolAllowedForCallerTier,
@@ -439,7 +439,8 @@ async function ensureGlobalControllerDaemon(options = {}) {
     return { root, running: true, auto_started: false };
   }
 
-  const child = spawn(resolveNodeExecutable(), [path.join(PACKAGE_ROOT, "bin", "ufoo.js"), "daemon", "start"], {
+  const nodeBin = resolveNodeExecutable();
+  const child = spawn(nodeBin, [...resolveNodeSystemCaArgs(nodeBin), path.join(PACKAGE_ROOT, "bin", "ufoo.js"), "daemon", "start"], {
     detached: true,
     stdio: "ignore",
     cwd: root,

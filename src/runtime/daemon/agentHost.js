@@ -12,6 +12,7 @@ const { createMainCapabilities, createGlobalCapabilities } = require("../../agen
 const { createExternalMcpManager } = require("../mcp");
 const { createExternalMcpBindings } = require("../../agents/capabilities/mcp");
 const { requestNewContext } = require("../../agents/capabilities/planning/contextWindow");
+const { resolveCodexSubscriptionContextWindow } = require("../../agents/providers/modelCapabilities");
 const { updateTaskNote } = require("../../agents/capabilities/planning/taskNote");
 const { createImageBindings } = require("../../agents/providers/imageGeneration");
 const { createBackgroundHookSource } = require("../../agents/capabilities/coding/backgroundHooks");
@@ -50,7 +51,7 @@ const { listProjectRuntimes, isGlobalControllerProjectRoot } = require("../proje
 const { canonicalProjectRoot, buildProjectId } = require("../projects/projectId");
 const { listControllerInboxEntries } = require("../../coordination/report/store");
 const { redactSecrets } = require("../privacy/redactor");
-const { createTurnIndexStore } = require("../../agents/runtime/context/turnIndexStore");
+const { createTurnIndexStore, safeInspectWindowState } = require("../../agents/runtime/context/turnIndexStore");
 const { buildDeterministicTurnRecord, backfillMissingTurns, createAsyncTurnEnricher } = require("../../agents/runtime/context/turnAnalyzer");
 const { createTopicSelector } = require("../../agents/runtime/context/topicSelector");
 const { createSlidingWindowManager } = require("../../agents/runtime/context/slidingWindowManager");
@@ -102,9 +103,7 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
     if (safe.type === "tool.started" && safe.toolName && !safe.toolSummary) {
       try {
         const detail = uiFmt.normalizeToolLogDetail(safe.toolName, safe.args || {}, {});
-        const normalized = uiFmt.normalizeToolMergeEntry({ tool: safe.toolName, detail, isError: false });
-        safe.toolSummary = uiFmt.buildUcodeToolRowText([normalized]);
-        if (safe.logicalName) safe.toolSummary = [safe.logicalName, safe.toolSummary].filter(Boolean).join(" · ");
+        safe.toolSummary = uiFmt.buildUcodeToolRowText([{ tool: safe.toolName, logicalName: safe.logicalName, detail }]);
       } catch {
         // ignore summary formatting errors
       }
@@ -291,9 +290,14 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
       ...(contextPolicy && typeof contextPolicy === "object" ? contextPolicy : {}),
     };
     const store = createRuntimeStore({ workspaceRoot: root, namespace, sessionId, redact: redactSecrets });
-    const turnIndexStore = createTurnIndexStore({ workspaceRoot: root, namespace, sessionId, redact: redactSecrets });
     const conversationEvents = () => store.events({ types: CONVERSATION_EVENTS });
-    backfillMissingTurns({ store: turnIndexStore, runtimeEvents: conversationEvents() });
+    let turnIndexStore = null;
+    try {
+      turnIndexStore = createTurnIndexStore({ workspaceRoot: root, namespace, sessionId, redact: redactSecrets });
+      backfillMissingTurns({ store: turnIndexStore, runtimeEvents: conversationEvents() });
+    } catch {
+      turnIndexStore = null;
+    }
     let latestResolvedAuth = null;
     const explicitAuxModel = String(effectivePolicy?.auxModel || productConfig.agentAuxModel || process.env.UFOO_AGENT_AUX_MODEL || "").trim();
     const optInDefaultAux = Boolean(effectivePolicy?.enableModelSelector || effectivePolicy?.backgroundEnrich);
@@ -349,16 +353,27 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
     const enricher = createAsyncTurnEnricher({
       store: turnIndexStore,
       runAuxModel,
-      enabled: Boolean(runAuxModel && (effectivePolicy?.backgroundEnrich ?? true)),
+      enabled: Boolean(turnIndexStore && runAuxModel && (effectivePolicy?.backgroundEnrich ?? true)),
       timeoutMs: effectivePolicy?.enrichTimeoutMs || 8000,
       onEvent: (ev) => {
         try { store.append(ev); } catch {}
       },
     });
+    const windowInspection = safeInspectWindowState(turnIndexStore);
+    let indexedTurnCount = -1;
+    if (turnIndexStore && !windowInspection.unavailable) {
+      try { indexedTurnCount = turnIndexStore.listTurns().length; } catch { indexedTurnCount = -1; }
+    }
+    const provenNewSession = !global
+      && !windowInspection.unavailable
+      && !windowInspection.exists
+      && indexedTurnCount === 0
+      && conversationEvents().length === 0;
     const contextManager = createSlidingWindowManager({
       policy: effectivePolicy,
       turnIndexStore,
       topicSelector,
+      isNewSession: provenNewSession,
     });
     const previousBinding = store.read().binding;
     const configuredProvider = normalizeProvider(provider || productConfig.agentProvider || "ucode");
@@ -489,10 +504,18 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
       const instructionFile = path.join(workspaceRoot, "AGENTS.md");
       const instructions = fs.existsSync(instructionFile) ? fs.readFileSync(instructionFile, "utf8").slice(0, 16000) : "";
       const runtimeEvents = conversationEvents();
-      backfillMissingTurns({ store: turnIndexStore, runtimeEvents });
+      let turnIndexHealthy = Boolean(turnIndexStore);
+      if (turnIndexStore) {
+        try {
+          backfillMissingTurns({ store: turnIndexStore, runtimeEvents });
+        } catch {
+          turnIndexHealthy = false;
+        }
+      }
       const history = sanitizeHistoryForTransport(resumedMessages ?? replayHistory(runtimeEvents, task.taskRunId), resolvedTransportName);
       const attachmentCtx = loadAttachmentModelContext(request.attachments || [], workspaceRoot);
-      const stablePrefix = contextManager.strategyVersion() === 2;
+      const resolvedStrategyVersion = turnIndexHealthy ? contextManager.strategyVersion() : 1;
+      const stablePrefix = resolvedStrategyVersion === 2;
       const resolvedUrl = typeof activeTransport.resolveUrl === "function" ? activeTransport.resolveUrl(resolved.baseUrl) : resolved.baseUrl;
       latestResolvedAuth = {
         transport: activeTransport,
@@ -515,8 +538,14 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
           ...(activeWindow && { new_context: requestNewContext }) }
         : undefined;
       const bound = toolBindings ? runtime.tools.withBindings(toolBindings) : runtime.tools;
-      const catalog = bindCatalog(bound, effectivePolicy, resumedMessages !== null, task.result?.executionState);
-      const toolNames = catalog.snapshot().definitions.map(t => t.function.name);
+      const catalog = bindCatalog(bound, effectivePolicy, resumedMessages !== null, task.result?.executionState, {
+        workspaceRoot: root,
+        namespace,
+        sessionId,
+        profile: profile?.id || (global ? "global-router" : "main"),
+        delegated: false,
+      });
+      const toolNames = catalog.baseToolNames || catalog.snapshot().definitions.map(t => t.function.name);
       const systemPrompt = buildMainAgentPrompt({ global, workspaceRoot, defaultWorkerAgent: resolveDefaultWorkerAgent(currentConfig), skillBlocks, toolNames, renderTools: catalog.render,
         promptSections: runtime.promptSections, context: stablePrefix ? [] : context, instructions: global ? "" : instructions });
       const resumed = resumedMessages !== null;
@@ -528,7 +557,13 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
         ? buildUserMessageContent(fullPromptText, attachmentCtx.visionPayloads, "anthropic")
         : null;
       if (!isCurrentWake(request.requestMeta)) throw codedError("cancelled", "Mission changed during preparation");
+      const subscriptionModelLimits = resolved.requestProfile === "codex-subscription"
+        ? resolveCodexSubscriptionContextWindow(connection.model)
+        : null;
       return { ...connection,
+        ...(subscriptionModelLimits ? { modelLimits: subscriptionModelLimits } : {}),
+        strategyVersion: resolvedStrategyVersion,
+        ...(turnIndexHealthy ? {} : { indexUnavailable: true }),
         requestKind: request.runtimeEvent ? "system_wake" : request.report ? "worker-report" : request.parentTaskRunId ? "task-result" : "user",
         prompt: fullPromptText, toolBindings, catalog,
         ...(userContent ? { userContent } : {}),
@@ -551,57 +586,74 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
         canSteerRequest: request => !isReviewPlan(request),
         prepareStepInput: input => buildStepInputContent(input.text, input.attachments, workspaceRoot),
         onTasksInterrupted(tasks = []) {
-          const existing = turnIndexStore.listTurns();
-          for (const task of tasks) {
-            const turnId = task.taskRunId;
-            if (!turnId || turnIndexStore.getTurn(turnId)) continue;
-            const requestKind = task.request?.runtimeEvent ? "system_wake" : task.request?.report ? "worker-report" : task.request?.parentTaskRunId ? "task-result" : "user";
-            const baseHistory = replayHistory(conversationEvents(), turnId);
-            const record = buildDeterministicTurnRecord({
-              turnId,
-              turnIndex: existing.length,
-              historyOffset: baseHistory.length,
-              historyEnd: baseHistory.length + (task.request?.text ? 1 : 0),
-              turnMessages: task.request?.text ? [{ role: "user", content: task.request.text }] : [],
-              requestKind,
-              prompt: task.request?.text || "",
-              outcome: "interrupted",
-              error: "owner stopped; inspect effects before resubmitting",
-              startedAt: task.startedAt || task.createdAt,
-              previousTurns: existing,
-            });
-            const saved = turnIndexStore.upsertTurn(record, { phase: "A" });
-            existing.push(saved);
-          }
+          if (!turnIndexStore) return;
+          try {
+            const existing = turnIndexStore.listTurns();
+            for (const task of tasks) {
+              const turnId = task.taskRunId;
+              if (!turnId || turnIndexStore.getTurn(turnId)) continue;
+              const requestKind = task.request?.runtimeEvent ? "system_wake" : task.request?.report ? "worker-report" : task.request?.parentTaskRunId ? "task-result" : "user";
+              const baseHistory = replayHistory(conversationEvents(), turnId);
+              const record = buildDeterministicTurnRecord({
+                turnId,
+                turnIndex: existing.length,
+                historyOffset: baseHistory.length,
+                historyEnd: baseHistory.length + (task.request?.text ? 1 : 0),
+                turnMessages: task.request?.text ? [{ role: "user", content: task.request.text }] : [],
+                requestKind,
+                prompt: task.request?.text || "",
+                outcome: "interrupted",
+                error: "owner stopped; inspect effects before resubmitting",
+                startedAt: task.startedAt || task.createdAt,
+                previousTurns: existing,
+              });
+              const saved = turnIndexStore.upsertTurn(record, { phase: "A" });
+              existing.push(saved);
+            }
+          } catch {}
         },
         async onTurnSettled({ task, outcome = "completed", error = "", messages = [], historyOffset = 0 } = {}) {
           if (!task || !task.taskRunId) return null;
           if (outcome === "cancelled" && error === "interaction_dismissed") return null;
-          const existingTurns = turnIndexStore.listTurns();
-          const existing = existingTurns.find((item) => item.turnId === task.taskRunId) || null;
-          const requestKind = task.request?.runtimeEvent ? "system_wake" : task.request?.report ? "worker-report" : task.request?.parentTaskRunId ? "task-result" : "user";
-          const promptText = String(task.request?.text || "");
-          const turnMessages = Array.isArray(messages) ? messages.slice() : [];
-          if (!turnMessages.length && promptText) {
-            turnMessages.push({ role: "user", content: promptText });
-          }
           const planOnly = isReviewPlan(task.request);
-          const resolvedOffset = !planOnly && Number.isInteger(historyOffset) && historyOffset >= 0 ? historyOffset : replayHistory(conversationEvents(), task.taskRunId).length;
-          const record = buildDeterministicTurnRecord({
-            turnId: task.taskRunId,
-            turnIndex: existing ? existing.turnIndex : existingTurns.length,
-            historyOffset: resolvedOffset,
-            historyEnd: resolvedOffset + turnMessages.length,
-            turnMessages,
-            requestKind,
-            prompt: promptText,
-            outcome,
-            error: error || "",
-            startedAt: task.startedAt || task.createdAt,
-            previousTurns: existingTurns,
-            resume: task.answer !== undefined,
-          });
-          const saved = turnIndexStore.upsertTurn(record, { phase: "A" });
+          if (!turnIndexStore) {
+            if (outcome === "completed" && !planOnly && !closed && missionEngine?.hasActiveMissions?.()) {
+              try {
+                await missionEngine.ownerSettled?.({ sessionId, taskRunId: task.taskRunId,
+                  missionId: task.request?.requestMeta?.mission_id, busy: ownerBusy(sessionId, task.taskRunId) });
+              } catch (err) { log("Mission follow-up: " + err.message); }
+            }
+            return null;
+          }
+          let saved;
+          try {
+            const existingTurns = turnIndexStore.listTurns();
+            const existing = existingTurns.find((item) => item.turnId === task.taskRunId) || null;
+            const requestKind = task.request?.runtimeEvent ? "system_wake" : task.request?.report ? "worker-report" : task.request?.parentTaskRunId ? "task-result" : "user";
+            const promptText = String(task.request?.text || "");
+            const turnMessages = Array.isArray(messages) ? messages.slice() : [];
+            if (!turnMessages.length && promptText) {
+              turnMessages.push({ role: "user", content: promptText });
+            }
+            const resolvedOffset = !planOnly && Number.isInteger(historyOffset) && historyOffset >= 0 ? historyOffset : replayHistory(conversationEvents(), task.taskRunId).length;
+            const record = buildDeterministicTurnRecord({
+              turnId: task.taskRunId,
+              turnIndex: existing ? existing.turnIndex : existingTurns.length,
+              historyOffset: resolvedOffset,
+              historyEnd: resolvedOffset + turnMessages.length,
+              turnMessages,
+              requestKind,
+              prompt: promptText,
+              outcome,
+              error: error || "",
+              startedAt: task.startedAt || task.createdAt,
+              previousTurns: existingTurns,
+              resume: task.answer !== undefined,
+            });
+            saved = turnIndexStore.upsertTurn(record, { phase: "A" });
+          } catch {
+            saved = null;
+          }
           if (outcome === "completed" && !planOnly) {
             if (!closed && missionEngine?.hasActiveMissions?.()) {
               try {
@@ -609,11 +661,14 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
                   missionId: task.request?.requestMeta?.mission_id, busy: ownerBusy(sessionId, task.taskRunId) });
               } catch (err) { log("Mission follow-up: " + err.message); }
             }
-            enricher.enqueue(saved, latestResolvedAuth);
-            if (effectivePolicy?.awaitEnrich) {
-              await enricher.flush();
+            if (saved) {
+              enricher.enqueue(saved, latestResolvedAuth);
+              if (effectivePolicy?.awaitEnrich) {
+                await enricher.flush();
+              }
             }
           }
+          if (!saved) return null;
           return {
             type: "context.turn_indexed",
             taskRunId: task.taskRunId,

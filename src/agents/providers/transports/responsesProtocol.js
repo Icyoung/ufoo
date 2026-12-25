@@ -302,11 +302,26 @@ function toolsToResponsesTools(tools = []) {
   return result;
 }
 
+function formatEphemeralTailText(ephemeralTail = null) {
+  if (!ephemeralTail) return "";
+  if (typeof ephemeralTail === "string") return ephemeralTail.trim();
+  return [
+    ephemeralTail.supplementDeltaText,
+    ephemeralTail.recoveryText,
+    ephemeralTail.restoreHintText,
+    ephemeralTail.budgetText,
+  ]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 function buildResponsesPayload({
   model = "",
   instructions = "",
   systemBlocks = null,
   messages = [],
+  ephemeralTail = null,
   tools = [],
   toolChoice = "auto",
   maxOutputTokens = DEFAULT_RESPONSES_MAX_OUTPUT_TOKENS,
@@ -335,6 +350,15 @@ function buildResponsesPayload({
   if (responseTools.length > 0) {
     payload.tools = responseTools;
     payload.tool_choice = toolChoice?.name ? { type: "function", name: toolChoice.name } : toolChoice;
+  }
+
+  const tailText = formatEphemeralTailText(ephemeralTail);
+  if (tailText) {
+    payload.input.push({
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text: tailText }],
+    });
   }
 
   const normalizedProvider = String(provider || "").trim().toLowerCase();

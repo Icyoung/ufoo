@@ -273,6 +273,7 @@ function deleteSessionData(workspaceRoot = process.cwd(), sessionId = "") {
     deleteSessionArtifacts(workspaceRoot, normalizedId);
     deleteSessionCommitLog(workspaceRoot, normalizedId);
     require("../agents/runtime/context/turnIndexStore").createTurnIndexStore({ workspaceRoot, namespace: "ucode", sessionId: normalizedId }).remove();
+    require("../agents/runtime/tools/discoveryPrefs").createCatalogDiscoveryStore({ workspaceRoot, namespace: "ucode", sessionId: normalizedId }).remove();
     return { ok: true, error: "" };
   } catch (err) {
     return {

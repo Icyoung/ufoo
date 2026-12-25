@@ -80,6 +80,7 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
 
   // Project actions
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [launchMenuOpen, setLaunchMenuOpen] = useState(false);
   const [projectMenuAnchor, setProjectMenuAnchor] = useState<MenuAnchor | null>(null);
   const [projectMenuStyle, setProjectMenuStyle] = useState<React.CSSProperties>({ visibility: "hidden" });
   const menuId = useId();
@@ -407,6 +408,11 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
   };
 
   const hasSubItems = project.workers.length > 0 || resumableArchived.length > 0;
+  const isProjectWaiting = Boolean(project.waitingUser);
+  const isProjectBusy = !isProjectWaiting && Boolean(
+    project.mainBusy || (isCurrentProject && state.busy)
+  );
+  const isProjectActionOpen = projectMenuOpen || launchMenuOpen;
 
   return (
     <div className="mb-1.5">
@@ -416,8 +422,8 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
         onContextMenu={openProjectContextMenu}
         className={`group relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-xl px-2 py-1.5 text-[13px] transition-colors cursor-pointer ${
           isMainSelected
-            ? "bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-            : "text-zinc-300 hover:bg-white/[0.05] hover:text-zinc-100"
+            ? "bg-[color-mix(in_srgb,var(--color-white)_11%,var(--color-zinc-950))] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+            : "bg-zinc-950 text-zinc-300 hover:bg-[color-mix(in_srgb,var(--color-white)_5%,var(--color-zinc-950))] hover:text-zinc-100"
         }`}
       >
         <button
@@ -450,19 +456,33 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
             {project.label}
           </span>
           {project.pinned && <PushPin size={11} weight="fill" aria-label={t("Pinned")} className="shrink-0 text-zinc-400" />}
-          {project.waitingUser && (
-            <span
-              className="inline-flex h-2 w-2 shrink-0 rounded-full bg-amber-400 animate-pulse"
-              title={t("ufoo waiting for confirmation")}
-            />
-          )}
-          {project.mainBusy && !project.waitingUser && (
-            <DotGridLoader size="xs" colorClass="bg-zinc-300" />
-          )}
         </div>
 
-        <div className="relative flex items-center">
-          <WorkerLaunchMenu root={project.root} compact />
+        <div className="group/actions relative flex h-5 shrink-0 items-center justify-end">
+          {(isProjectWaiting || isProjectBusy) && (
+            <span
+              className={`pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center md:absolute md:right-0 ${
+                isProjectActionOpen
+                  ? "md:invisible"
+                  : "md:visible md:group-hover:invisible md:group-has-focus-visible/actions:invisible"
+              }`}
+            >
+              {isProjectWaiting ? (
+                <span
+                  className="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse"
+                  title={t("ufoo waiting for confirmation")}
+                />
+              ) : (
+                <DotGridLoader size="xxs" colorClass="bg-zinc-300" />
+              )}
+            </span>
+          )}
+          <WorkerLaunchMenu
+            root={project.root}
+            compact
+            forceVisible={isProjectActionOpen}
+            onOpenChange={setLaunchMenuOpen}
+          />
           <button
             ref={menuTrigger}
             type="button"
@@ -471,7 +491,11 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
             aria-controls={projectMenuOpen ? menuId : undefined}
             aria-label={t("Project options")}
             title={t("Project options")}
-            className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer"
+            className={`flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait cursor-pointer ${
+              isProjectActionOpen
+                ? "opacity-100 pointer-events-auto"
+                : "md:opacity-0 md:pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-has-focus-visible/actions:opacity-100 group-has-focus-visible/actions:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto aria-expanded:opacity-100 aria-expanded:pointer-events-auto"
+            } ${projectMenuOpen ? "bg-white/[0.1] text-white" : ""}`}
           >
             <DotsThree size={15} weight="bold" />
           </button>
@@ -518,6 +542,25 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
             const isMenuOpen = sessionMenu?.sessionId === worker.id;
             const isRenaming = renamingId === worker.id;
             const isOffline = worker.online === false || worker.runtime_status === "offline";
+            const liveFrame = isCurrentProject
+              ? (state.workerSingleFrame?.agent_id === worker.id
+                  ? state.workerSingleFrame
+                  : state.paneFrames[worker.id])
+              : null;
+            const actState = String(worker.activity_state || "").toLowerCase();
+            const isWaitingUser = Boolean(
+              actState === "waiting_input"
+              || actState === "blocked"
+              || liveFrame?.pending_interaction
+              || (liveFrame && /^Waiting for reply/i.test(String(liveFrame.status || "")))
+            );
+            const isBusy = !isWaitingUser && Boolean(
+              actState === "working"
+              || actState === "starting"
+              || actState === "busy"
+              || actState === "processing"
+              || liveFrame?.busy
+            );
             const relTime = formatCompactRelativeTime(worker.last_active_at || worker.created_at, nowMs);
             return (
               <div
@@ -542,8 +585,8 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
                 }
                 className={`group flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
                   isSelected
-                    ? "bg-white/[0.1] text-white border border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200 border border-transparent"
+                    ? "bg-[color-mix(in_srgb,var(--color-white)_10%,var(--color-zinc-950))] text-white border border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "bg-zinc-950 text-zinc-400 hover:bg-[color-mix(in_srgb,var(--color-white)_5%,var(--color-zinc-950))] hover:text-zinc-200 border border-transparent"
                 }`}
               >
                 <span className={`shrink-0 transition-opacity ${isOffline && !isSelected ? "opacity-50" : "opacity-100"}`}>
@@ -578,7 +621,13 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
                           [
                             worker.label,
                             worker.worktree_branch || "",
-                            isOffline ? t("Offline — send a message to wake") : "",
+                            isWaitingUser
+                              ? t("Waiting for reply")
+                              : isBusy
+                              ? (worker.activity_detail || t("Working…"))
+                              : isOffline
+                              ? t("Offline — send a message to wake")
+                              : "",
                           ]
                             .filter(Boolean)
                             .join(" · ")
@@ -630,18 +679,41 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
 
                 {!isRenaming && (
                   <div className="relative flex h-5 min-w-[20px] shrink-0 items-center justify-end">
-                    {relTime && (
+                    {isWaitingUser ? (
+                      <span
+                        aria-hidden={isMenuOpen}
+                        title={t("Waiting for reply")}
+                        className={`pointer-events-none flex h-5 w-5 items-center justify-center ${
+                          isMenuOpen
+                            ? "invisible"
+                            : "visible group-hover:invisible group-has-focus-visible:invisible"
+                        }`}
+                      >
+                        <span className="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                      </span>
+                    ) : isBusy ? (
+                      <span
+                        aria-hidden={isMenuOpen}
+                        className={`pointer-events-none flex h-5 w-5 items-center justify-center ${
+                          isMenuOpen
+                            ? "invisible"
+                            : "visible group-hover:invisible group-has-focus-visible:invisible"
+                        }`}
+                      >
+                        <DotGridLoader size="xxs" colorClass="bg-zinc-300" />
+                      </span>
+                    ) : relTime ? (
                       <span
                         aria-hidden={isMenuOpen}
                         className={`pointer-events-none select-none font-mono text-[10.5px] tabular-nums text-zinc-500 ${
                           isMenuOpen
                             ? "invisible"
-                            : "visible group-hover:invisible group-focus-within:invisible"
+                            : "visible group-hover:invisible group-has-focus-visible:invisible"
                         }`}
                       >
                         {relTime}
                       </span>
-                    )}
+                    ) : null}
                     <button
                       type="button"
                       aria-expanded={isMenuOpen}
@@ -660,7 +732,7 @@ function ProjectGroup({ project, nowMs }: { project: ProjectTreeNode; nowMs: num
                       className={`absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.1] hover:text-white transition-opacity cursor-pointer ${
                         isMenuOpen
                           ? "opacity-100 bg-white/[0.1] text-white pointer-events-auto"
-                          : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto"
+                          : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-has-focus-visible:opacity-100 group-has-focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto"
                       }`}
                     >
                       <DotsThree size={15} weight="bold" />
@@ -1100,12 +1172,24 @@ export function LeftSidebar({ mobileDrawer = false }: { mobileDrawer?: boolean }
           onClick={() => void handleSelectGlobalRouter()}
           className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer ${
             state.scope === "controller"
-              ? "bg-white/[0.11] text-white font-semibold"
-              : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+              ? "bg-[color-mix(in_srgb,var(--color-white)_11%,var(--color-zinc-950))] text-white font-semibold"
+              : "bg-zinc-950 text-zinc-400 hover:bg-[color-mix(in_srgb,var(--color-white)_5%,var(--color-zinc-950))] hover:text-zinc-200"
           }`}
         >
           <BrandIcon brand="ufoo" size={15} />
-          <span className="tracking-wider font-semibold">UFOO</span>
+          <span className="min-w-0 flex-1 tracking-wider font-semibold">UFOO</span>
+          {state.scope === "controller" && state.pendingInteraction ? (
+            <span
+              className="flex h-5 w-5 shrink-0 items-center justify-center"
+              title={t("ufoo waiting for confirmation")}
+            >
+              <span className="inline-flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+            </span>
+          ) : state.scope === "controller" && state.busy ? (
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+              <DotGridLoader size="xxs" colorClass="bg-zinc-300" />
+            </span>
+          ) : null}
         </button>
       </div>
 

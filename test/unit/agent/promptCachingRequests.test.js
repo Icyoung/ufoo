@@ -71,7 +71,7 @@ describe("prompt caching across both native entry points", () => {
     let messages = [];
     return async (prompt, logicalTurnId) => {
       const result = await runNativeAgentTask({ workspaceRoot: root, provider: "codex", model, prompt, sessionId,
-        logicalTurnId, contextPolicy, messages });
+        systemPrompt: "You are ucode.", logicalTurnId, contextPolicy, messages });
       expect(result.ok).toBe(true);
       messages = result.messages;
       return logicalTurnId;
@@ -118,14 +118,18 @@ describe("prompt caching across both native entry points", () => {
     }
     const requests = calls.filter(req => req.tools?.length);
     expect(requests).toHaveLength(3);
+    const systemText = (req) => [
+      req.input?.[0]?.role === "developer" ? req.input[0].content?.[0]?.text : "",
+      req.instructions,
+    ].filter(Boolean).join("\n\n");
     for (const req of requests.slice(0, 2)) {
       const tools = req.tools.map(tool => tool.name);
-      expect(req.instructions).toContain("ufoo delegated assignment");
+      expect(systemText(req)).toContain("ufoo delegated assignment");
       expect(tools).toEqual(expect.arrayContaining(["request_user_input", "history__read_turn", "exec_command", "edit_file"]));
       expect(tools).not.toContain("tasks__start");
       expect(req.tools.find(t => t.name === "tools__search").parameters.properties.query.enum).not.toContain("plans");
     }
-    expect(requests[2].instructions).not.toContain("ufoo delegated assignment");
+    expect(systemText(requests[2])).not.toContain("ufoo delegated assignment");
     expect(requests[2].tools.find(t => t.name === "tools__search").parameters.properties.query.enum).toContain("plans");
     expect(requests[2].tools.map(t => t.name)).toEqual(expect.arrayContaining(["tools__search", "tasks__start"]));
   });
@@ -243,21 +247,33 @@ describe("prompt caching across both native entry points", () => {
       expect(modelCost.pricedRequests).toBe(channel === "openai-responses" ? 2 : 0);
     });
 
-    test("attributes retrieval and a late enrichment to their originating foreground task", async () => {
+    test.each([
+      ["sliding", 1],
+      ["stable-prefix", 2],
+    ])("attributes retrieval and a late enrichment to their originating foreground task (%s)", async (cacheStrategy, expectedStrategy) => {
       process.env.OPENAI_API_KEY = "test-api-key";
       let blockEnrichment = false;
       let unblockEnrichment;
       const enrichmentGate = new Promise(resolve => { unblockEnrichment = resolve; });
+      let foregroundCount = 0;
+      const foregroundBodies = [];
       global.fetch = jest.fn(async (_url, { body }) => {
         const payload = JSON.parse(body);
-        if (payload.instructions.startsWith("Select relevant")) return responsesResult(payload, '{"isNewTopic":true}', "resp-topic");
+        const sysText = String(payload.instructions || payload.input?.find(i => i.role === "developer")?.content?.[0]?.text || "");
+        if (sysText.startsWith("Select relevant")) return responsesResult(payload, '{"isNewTopic":true}', "resp-topic");
         if (payload.model === auxModel) {
           if (blockEnrichment) await enrichmentGate;
           return responsesResult(payload, '{"topic":"summary"}', "resp-enrichment");
         }
-        return responsesResult(payload, "done", "resp-foreground");
+        foregroundCount += 1;
+        foregroundBodies.push(payload);
+        const reply = cacheStrategy === "stable-prefix" && foregroundCount <= 8 ? " filler".repeat(2200) : "done";
+        return responsesResult(payload, reply, "resp-foreground");
       });
-      const run = entryPoint(entry, { auxModel, rawTurnCount: 2, hardMaxTurns: 3, enableModelSelector: true, backgroundEnrich: true });
+      const policy = cacheStrategy === "stable-prefix"
+        ? { auxModel, cacheStrategy, rawTurnCount: 2, hardMaxTurns: 3, maxInputTokens: 28000, enableModelSelector: true, backgroundEnrich: true }
+        : { auxModel, cacheStrategy, rawTurnCount: 2, hardMaxTurns: 3, enableModelSelector: true, backgroundEnrich: true };
+      const run = entryPoint(entry, policy);
       for (let index = 0; index < 8; index++) await run(`Please inspect the current module step ${index}.`, `primer-${index}`);
       blockEnrichment = true;
       const taskRunId = await run("Where did things stand on this question?", "cost-task");
@@ -277,9 +293,13 @@ describe("prompt caching across both native entry points", () => {
       expect(settled.modelCost).toMatchObject({ requests: 3, pricedRequests: 3, cacheRead: 300, cacheCreation: 900 });
       expect(settled.modelCost.inputCostUsd).toBeCloseTo(0.002707, 8);
       expect(settled.timings.firstTextMs).toBe(pending.timings.firstTextMs);
-      expect(settled.modelRequests[1].cache).toMatchObject({ channel: "openai-responses", strategyVersion: 1,
+      expect(settled.modelRequests[1].cache).toMatchObject({ channel: "openai-responses", strategyVersion: expectedStrategy,
         startIntervalMs: expect.any(Number), prefixDigest: expect.stringMatching(/^[a-f0-9]{64}$/), commonPrefixEstimatedTokens: expect.any(Number) });
       expect(settled.modelRequests[1].cache.earliestChange).toMatchObject({ section: expect.any(String), index: expect.any(Number) });
+      if (cacheStrategy === "stable-prefix") {
+        expect(foregroundBodies.at(-1).instructions).toBeUndefined();
+        expect(foregroundBodies.at(-1).input[0].role).toBe("developer");
+      }
     });
   });
 

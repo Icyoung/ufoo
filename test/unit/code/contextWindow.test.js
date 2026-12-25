@@ -51,4 +51,85 @@ describe("contextWindow", () => {
     expect(meter.limitTokens).toBe(200000);
     expect(meter.label).toBe("2.2K / 200K");
   });
+
+  test("resolves official subscription 258,400 window, public API 1,050,000/922,000, and proxy 200,000 fallback", async () => {
+    const { resolveModelInputLimits } = require("../../../src/agents/runtime/context/contextWindow");
+    const { createSlidingWindowManager } = require("../../../src/agents/runtime/context/slidingWindowManager");
+
+    const subReq = {
+      url: "https://chatgpt.com/backend-api/codex/responses",
+      transport: "openai-responses",
+      requestProfile: "codex-subscription",
+      modelLimits: { contextWindow: 258400, source: "codex_models_cache" },
+    };
+    expect(resolveModelInputLimits("gpt-6.3-astra", subReq)).toEqual({ contextWindow: 258400 });
+    expect(resolveModelContextLimit("gpt-6.3-astra", subReq)).toBe(258400);
+
+    // Public API limits unchanged.
+    const pubReq = {
+      url: "https://api.openai.com/v1/responses",
+      transport: "openai-responses",
+      requestProfile: "openai-responses",
+    };
+    expect(resolveModelInputLimits("gpt-6.3-astra", pubReq)).toEqual({
+      contextWindow: 1050000,
+      maxInputTokens: 922000,
+    });
+
+    // Unknown compatible proxy ignores subscription modelLimits and falls back to 200,000.
+    const proxyReq = {
+      url: "https://proxy.example/backend-api/codex/responses",
+      transport: "openai-responses",
+      requestProfile: "codex-subscription",
+      modelLimits: { contextWindow: 258400, source: "codex_models_cache" },
+    };
+    expect(resolveModelInputLimits("gpt-6.3-astra", proxyReq)).toBeNull();
+    expect(resolveModelContextLimit("gpt-6.3-astra", proxyReq)).toBe(200000);
+
+    // Verify exact slidingWindowManager budget numbers & provenance for official subscription (258400 -> 225632 hard, 191787 soft).
+    const manager = createSlidingWindowManager();
+    const prepared = await manager.prepare({
+      model: "gpt-6.3-astra",
+      transport: { name: "openai-responses" },
+      request: subReq,
+      messages: [{ role: "user", content: "hello" }],
+      historyOffset: 0,
+    });
+    expect(prepared.meta.contextWindow).toBe(258400);
+    expect(prepared.meta.hardInputLimit).toBe(225632);
+    expect(prepared.meta.maxInputTokens).toBe(191787);
+    expect(prepared.meta.contextWindowSource).toBe("codex_models_cache");
+
+    // Public API provenance
+    const pubPrepared = await manager.prepare({
+      model: "gpt-6.3-astra",
+      transport: { name: "openai-responses" },
+      request: pubReq,
+      messages: [{ role: "user", content: "hello" }],
+      historyOffset: 0,
+    });
+    expect(pubPrepared.meta.contextWindowSource).toBe("openai_public_api");
+
+    // Unknown proxy falls back to heuristic 200,000
+    const proxyPrepared = await manager.prepare({
+      model: "gpt-6.3-astra",
+      transport: { name: "openai-responses" },
+      request: proxyReq,
+      messages: [{ role: "user", content: "hello" }],
+      historyOffset: 0,
+    });
+    expect(proxyPrepared.meta.contextWindow).toBe(200000);
+    expect(proxyPrepared.meta.contextWindowSource).toBe("heuristic");
+
+    // Smaller explicit policy override wins over 258,400 and reports "configured".
+    const capped = await createSlidingWindowManager({ policy: { contextWindowTokens: 120000 } }).prepare({
+      model: "gpt-6.3-astra",
+      transport: { name: "openai-responses" },
+      request: subReq,
+      messages: [{ role: "user", content: "hello" }],
+      historyOffset: 0,
+    });
+    expect(capped.meta.contextWindow).toBe(120000);
+    expect(capped.meta.contextWindowSource).toBe("configured");
+  });
 });

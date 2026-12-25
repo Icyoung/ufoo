@@ -33,7 +33,10 @@ function observeWireRequest({ payload, url, transport, sessionId, requestProfile
     const content = section === "messages" && transport === "anthropic-messages" && typeof value.content === "string"
       ? { ...value, content: [{ type: "text", text: value.content }] } : value;
     const text = JSON.stringify(prefixContent(content));
-    return { section, index, digest: digest(text), estimatedTokens: Math.ceil(Buffer.byteLength(text) / 4) };
+    const role = section === "messages" && value && typeof value === "object" && typeof value.role === "string"
+      ? value.role
+      : null;
+    return { section, index, role, digest: digest(text), estimatedTokens: Math.ceil(Buffer.byteLength(text) / 4) };
   }));
   let common = 0;
   while (previous && common < Math.min(previous.parts.length, parts.length)) {
@@ -42,6 +45,15 @@ function observeWireRequest({ payload, url, transport, sessionId, requestProfile
     common += 1;
   }
   const earliestChange = previous && (parts[common] || previous.parts[common]);
+  const changeKind = !previous
+    ? null
+    : !earliestChange
+      ? "none"
+      : common === previous.parts.length && parts.length > previous.parts.length
+        ? "append"
+        : common === parts.length && parts.length < previous.parts.length
+          ? "truncate"
+          : "mutate";
   if (sessionId) {
     previousRequests.delete(key);
     previousRequests.set(key, { startedAt, parts });
@@ -51,8 +63,17 @@ function observeWireRequest({ payload, url, transport, sessionId, requestProfile
     channel: requestProfile || transport,
     strategyVersion,
     startIntervalMs: previous ? Math.max(0, startedAt - previous.startedAt) : null,
-    earliestChange: earliestChange ? { section: earliestChange.section, index: earliestChange.index,
-      previousDigest: previous.parts[common]?.digest || null, digest: parts[common]?.digest || null } : null,
+    changeKind,
+    earliestChange: earliestChange ? {
+      section: earliestChange.section,
+      index: earliestChange.index,
+      ...(earliestChange.role ? { role: earliestChange.role } : {}),
+      previousDigest: previous.parts[common]?.digest || null,
+      digest: parts[common]?.digest || null,
+    } : null,
+    commonPartCount: previous ? common : null,
+    previousPartCount: previous ? previous.parts.length : null,
+    partCount: parts.length,
     prefixDigest: digest(parts.map(part => `${part.section}:${part.digest}`).join("\n")),
     commonPrefixEstimatedTokens: previous ? parts.slice(0, common).reduce((sum, part) => sum + part.estimatedTokens, 0) : null,
   };

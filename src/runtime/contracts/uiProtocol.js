@@ -127,6 +127,7 @@ const EVENT_NAMES = Object.freeze([
   "transcript.reset",
   "transcript.append",
   "transcript.patch",
+  "transcript.remove",
   "stream.start",
   "stream.delta",
   // Optional tool_group_id and thinking_id remove the turn's live rows.

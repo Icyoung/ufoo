@@ -15,7 +15,7 @@ const {
   normalizeDaemonTopology,
   saveGlobalDaemonConfig,
 } = require("../../config");
-const { resolveNodeExecutable } = require("../process/nodeExecutable");
+const { resolveNodeExecutable, resolveNodeSystemCaArgs } = require("../process/nodeExecutable");
 const {
   isGlobalControllerProjectRoot,
   resolveGlobalControllerProjectRoot,
@@ -24,7 +24,8 @@ const { getUfooPaths } = require("../../coordination/state/paths");
 
 function spawnDaemonStart(projectRoot, daemonTopology = "") {
   const { spawn } = require("child_process");
-  const child = spawn(resolveNodeExecutable(), [path.join(__dirname, "..", "..", "..", "bin", "ufoo.js"), "daemon", "start"], {
+  const nodeBin = resolveNodeExecutable();
+  const child = spawn(nodeBin, [...resolveNodeSystemCaArgs(nodeBin), path.join(__dirname, "..", "..", "..", "bin", "ufoo.js"), "daemon", "start"], {
     detached: true,
     stdio: "ignore",
     env: {

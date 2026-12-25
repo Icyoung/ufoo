@@ -666,6 +666,23 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       if (name === "transcript.append") {
         const entry = (payload.entry || payload) as TranscriptEntry;
         if (!entry || !entry.id) return state;
+        if (entry.kind === "turn_meta") {
+          const existing = state.entries.find(
+            (e) =>
+              e.id === entry.id ||
+              (Boolean(entry.turn_id) && e.kind === "turn_meta" && e.turn_id === entry.turn_id)
+          );
+          if (existing) {
+            const merged = { ...existing, ...entry };
+            return {
+              ...state,
+              entries: [
+                ...state.entries.filter((e) => e !== existing && e.id !== entry.id),
+                merged,
+              ],
+            };
+          }
+        }
         const exists = state.entries.some((e) => e.id === entry.id);
         return {
           ...state,
@@ -673,6 +690,24 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
             ? state.entries.map((e) => (e.id === entry.id ? { ...e, ...entry } : e))
             : [...state.entries, entry],
         };
+      }
+      if (name === "transcript.remove") {
+        const targetId = String(payload.id || "").trim();
+        const targetTurnId = String(payload.turn_id || "").trim();
+        if (!targetId && !targetTurnId) return state;
+        const onlyOutcome = String(payload.only_outcome || "").trim().toLowerCase();
+        const nextEntries = state.entries.filter((e) => {
+          if (
+            onlyOutcome &&
+            (e.kind !== "turn_meta" || String(e.turn_outcome || "").trim().toLowerCase() !== onlyOutcome)
+          ) {
+            return true;
+          }
+          if (targetTurnId && e.kind === "turn_meta" && e.turn_id) return e.turn_id !== targetTurnId;
+          return !targetId || e.id !== targetId;
+        });
+        if (nextEntries.length === state.entries.length) return state;
+        return { ...state, entries: nextEntries };
       }
       if (name === "stream.start") {
         const id = String(payload.id || `stream-${Date.now()}`);

@@ -28,11 +28,13 @@ function createPlanningPolicy() {
   const isolatedEpisodes = new WeakMap();
   function resolveFocusKey(state) {
     const run = pickPrimaryAwaitingRun(state);
-    if (run && run.id) return `run:${run.id}`;
+    if (run && run.id) {
+      return JSON.stringify(["run", run.id, run.attempt ?? 0, run.childGraphId || ""]);
+    }
     const node = waitingPlanNode(state);
     if (node && node.id) {
       const gid = String(state && state.planGraph && state.planGraph.graphId || "");
-      return `plan:${gid}:${node.id}`;
+      return JSON.stringify(["plan", gid, node.id, node.attempt ?? 0]);
     }
     return "";
   }
@@ -86,24 +88,46 @@ function createPlanningPolicy() {
         const drained = drainAgentMailboxForTurn(state);
         const nudge = userReminder(state, loopGuard);
         if (drained.events && drained.events.length) loopGuard.reset();
-        const active = recovering && pickPrimaryAwaitingRun(state);
-        const focusKey = active ? JSON.stringify([active.id, active.attempt, active.childGraphId]) : resolveFocusKey(state);
+        const focusKey = resolveFocusKey(state);
         const existing = isolatedEpisodes.get(messages);
-        if (existing && existing.focusKey === focusKey && messages.length > existing.startOffset) {
+        if (existing && existing.focusKey === focusKey && messages.length >= existing.startOffset) {
           const extra = [drained.text, nudge].filter(Boolean).join("\n\n");
           if (extra) messages.push({ role: "user", content: extra });
-          // Rebuild only the transient seed. Keep the original wake and any
-          // later tool exchanges intact as the child graph advances.
-          const seed = recovering ? buildIsolatedTaskFocusTurn(state, existing.seedOptions).messages[0] : existing.seedMessage;
-          return [seed, ...messages.slice(existing.startOffset)];
+          if (recovering && existing.invariantSeed) {
+            // Freeze the invariant episode seed for this focus key and attempt;
+            // fresh child-graph progress travels via the wire-only ephemeral tail.
+            return [existing.seedMessage, ...messages.slice(existing.startOffset)];
+          }
+          // When recovery tail is disabled, refresh the seed only if live status changed,
+          // preserving the episode's original drained mailbox events and user nudge.
+          const refreshed = buildIsolatedTaskFocusTurn(state, {
+            renderHint,
+            mailboxEvents: existing.seedOptions?.mailboxEvents || [],
+            userNudge: existing.seedOptions?.userNudge || "",
+            refreshFocus: Boolean(recovering),
+            invariantSeed: false,
+          });
+          if (refreshed.messages[0].content !== existing.seedMessage.content) {
+            existing.seedMessage = refreshed.messages[0];
+            existing.invariantSeed = false;
+          }
+          return [existing.seedMessage, ...messages.slice(existing.startOffset)];
         }
-        const seedOptions = { renderHint, mailboxEvents: drained.events || [], userNudge: nudge, refreshFocus: recovering };
+        const invariantSeed = Boolean(recovering);
+        const seedOptions = {
+          renderHint,
+          mailboxEvents: drained.events || [],
+          userNudge: nudge,
+          refreshFocus: Boolean(recovering),
+          invariantSeed,
+        };
         const built = buildIsolatedTaskFocusTurn(state, seedOptions);
         const seedMessage = built.messages[0];
         isolatedEpisodes.set(messages, {
           focusKey,
           startOffset: messages.length,
           seedMessage,
+          invariantSeed,
           seedOptions,
         });
         return [seedMessage];

@@ -4,9 +4,10 @@ const { createHash } = require("crypto");
 const { isDeepStrictEqual } = require("util");
 const { estimateTextTokens, estimateMessagesTokens, historyUnits, userInstruction } = require("./contextBudget");
 const { MAX_WORKING_CONTEXT_TOKENS } = require("./workingContext");
-const { resolveModelContextLimit, resolveModelInputLimits } = require("./contextWindow");
+const { projectSupplementUpdate } = require("./turnSupplement");
+const { resolveModelContextLimit, resolveModelInputLimitsWithSource } = require("./contextWindow");
 const { createTopicSelector, queryFocusTerms } = require("./topicSelector");
-const { normalizeTopic } = require("./turnIndexStore");
+const { normalizeTopic, safeInspectWindowState } = require("./turnIndexStore");
 const {
   TURN_CONTEXT_SOURCE,
   stripTurnContextFromMessage,
@@ -100,10 +101,14 @@ function clampString(text, maxChars, ref) {
     const folded = foldRepeatedLines(s, maxChars);
     if (folded) return folded;
   }
-  const marker = ref?.restore_id
-    ? '\n...[clipped. For missing evidence call history__restore_tool_output(' + JSON.stringify(ref) + ') without rerunning the source tool]...\n'
-    : ref ? '\n...[clipped. For missing evidence call new_context({"restore":"' + ref + '"}) without rerunning the source tool]...\n'
-    : "\n...[truncated; re-read source or recall earlier turns]...\n";
+  const stableMarker = "\n...[truncated; re-read source or recall earlier turns]...\n";
+  const marker = ref?.stable
+    ? stableMarker
+    : ref?.restore_id
+      ? '\n...[clipped. For missing evidence call history__restore_tool_output(' + JSON.stringify(ref) + ') without rerunning the source tool]...\n'
+      : typeof ref === "string" && ref
+        ? '\n...[clipped. For missing evidence call new_context({"restore":"' + ref + '"}) without rerunning the source tool]...\n'
+        : stableMarker;
   const remaining = Math.max(0, maxChars - marker.length);
   const head = Math.floor(remaining * 0.6);
   const tail = remaining - head;
@@ -495,10 +500,25 @@ function createSlidingWindowManager({
   policy = {},
   turnIndexStore = null,
   topicSelector = null,
+  isNewSession = null,
 } = {}) {
   const cfg = { ...DEFAULT_V2_POLICY, ...policy };
-  // Window files from before strategy pinning already belong to a legacy session.
-  const strategy = state => state ? (state.strategyVersion === 2 ? 2 : 1) : (cfg.cacheStrategy === "stable-prefix" ? 2 : 1);
+  const readWindowInspection = () => safeInspectWindowState(turnIndexStore);
+  // Window files from before strategy pinning, malformed/unreadable window files, or
+  // existing transcripts with missing window files stay conservatively on v1.
+  const strategy = (inspected) => {
+    const state = inspected && Object.prototype.hasOwnProperty.call(inspected, "state") ? inspected.state : inspected;
+    if (inspected && inspected.exists && !inspected.valid) return 1;
+    if (inspected && inspected.unavailable && turnIndexStore) return 1;
+    if (state) return state.strategyVersion === 2 ? 2 : 1;
+    const explicit = String(cfg.cacheStrategy || "").trim().toLowerCase();
+    if (explicit === "legacy" || explicit === "sliding" || explicit === "sliding-window") return 1;
+    if (explicit === "stable-prefix") {
+      if (isNewSession === false && cfg.forceStrategy !== true) return 1;
+      return 2;
+    }
+    return (isNewSession === true && Boolean(turnIndexStore) && !inspected?.unavailable) ? 2 : 1;
+  };
 
   async function prepare({
     messages = [],
@@ -527,6 +547,11 @@ function createSlidingWindowManager({
     wakeTurnId = "",
     lastUsage = 0,
     lastEstimate = 0,
+    lastRawEstimate = 0,
+    lastAttemptTokens = 0,
+    calibration = null,
+    strategyVersion: pinnedStrategyVersion = null,
+    indexUnavailable = false,
     force = false,
     signal = null,
     onEvent = null,
@@ -546,35 +571,68 @@ function createSlidingWindowManager({
     const adjustedHistoryOffset = Math.max(0, historyOffset - leadingSystemCount);
 
     let indexedTurns = [];
+    let windowInspection = { exists: false, valid: false, state: null };
     let windowState = null;
     let indexAvailable = false;
-    if (turnIndexStore) {
+    if (turnIndexStore && !indexUnavailable) {
       if (!isolated) {
         try {
           indexedTurns = turnIndexStore.snapshotTurns?.() ?? turnIndexStore.listTurns();
           indexAvailable = true;
         } catch { indexedTurns = []; }
       }
-      try { windowState = turnIndexStore.loadWindowState(); } catch { windowState = null; }
+      windowInspection = readWindowInspection();
+      windowState = windowInspection.state;
     }
 
-    const strategyVersion = strategy(windowState);
+    let strategyVersion = (pinnedStrategyVersion === 1 || pinnedStrategyVersion === 2)
+      ? pinnedStrategyVersion
+      : strategy(windowInspection);
+    if ((indexUnavailable || (turnIndexStore && !isolated && !indexAvailable))) {
+      // Turn index failed mid-session (e.g. backfill or throwing listTurns / lock error):
+      // conservatively drop to v1 and avoid persisting window state until healthy.
+      windowState = null;
+      if (cfg.forceStrategy !== true) strategyVersion = 1;
+    }
     if (isolated) windowState = null;
     const stablePrefix = strategyVersion === 2;
     const projectionScope = createHash("sha256").update(JSON.stringify([model, request?.url, request?.requestProfile, transport?.name])).digest("hex");
     if (windowState?.scope && windowState.scope !== projectionScope) windowState = null;
-    const supplements = new Map((stablePrefix && windowState?.supplements || []).map(entry => [entry.offset, entry]));
+    const supplements = new Map((stablePrefix && Array.isArray(windowState?.supplements) ? windowState.supplements : []).map(entry => [entry.offset, entry]));
     const sourceDigest = message => createHash("sha256").update(JSON.stringify(message?.content ?? null)).digest("hex");
+    const toolSourceDigest = message => createHash("sha256")
+      .update(JSON.stringify([message?.role ?? "", message?.tool_call_id ?? "", message?.content ?? null]))
+      .digest("hex");
 
-    const historicToolLimits = new Map((stablePrefix && windowState?.toolLimits || []).map(entry => [entry.offset, entry.limits]));
+    const historicToolLimits = new Map((stablePrefix && Array.isArray(windowState?.toolLimits) ? windowState.toolLimits : []).map(entry => [entry.offset, entry]));
     const units = partitionHistoricalMessages(historicalMessages, indexedTurns).map(unit => {
-      const limits = historicToolLimits.get(unit.start);
-      return limits ? { ...unit, messages: unit.messages.map((message, index) => limits[index] ? truncateToolResultsInMessage(message, limits[index]) : message) } : unit;
+      const entry = historicToolLimits.get(unit.start);
+      if (!entry || !entry.limits) return unit;
+      const limits = entry.limits;
+      const digests = entry.sourceDigests && typeof entry.sourceDigests === "object" ? entry.sourceDigests : null;
+      return {
+        ...unit,
+        messages: unit.messages.map((message, index) => {
+          const limit = limits[index];
+          if (!limit) return message;
+          const expectedDigest = digests && typeof digests[index] === "string" ? digests[index] : "";
+          if (!expectedDigest || expectedDigest !== toolSourceDigest(message)) return message;
+          return truncateToolResultsInMessage(message, limit, { fold: true, stable: true });
+        }),
+      };
     });
     const limitOption = cfg.contextWindowTokens || cfg.limitTokens || Number(process.env.UFOO_CONTEXT_LIMIT_TOKENS) || 0;
-    const constraints = { url: request?.url, transport: transport?.name || transport?.id };
-    const modelLimits = resolveModelInputLimits(model, constraints);
+    const constraints = {
+      url: request?.url,
+      transport: transport?.name || transport?.id,
+      requestProfile: request?.requestProfile || "",
+      modelLimits: request?.modelLimits || null,
+    };
+    const modelLimits = resolveModelInputLimitsWithSource(model, constraints);
     const modelLimit = Math.min(modelLimits?.contextWindow || Infinity, resolveModelContextLimit(model, { ...constraints, limit: limitOption }));
+    const contextWindowSource = limitOption > 0 && limitOption <= (modelLimits?.contextWindow || Infinity)
+      ? "configured"
+      : (modelLimits?.source || "heuristic");
     const outputOverride = Number(process.env.UFOO_UCODE_MAX_TOKENS);
     const configuredOutput = Number.isFinite(outputOverride) && outputOverride > 0
       ? Math.floor(outputOverride)
@@ -588,7 +646,8 @@ function createSlidingWindowManager({
       explicitInputLimit > 0 ? Math.floor(explicitInputLimit) : Infinity);
     const rawMaxInputTokens = Math.min(hardInputLimit, Math.max(1, Math.floor(hardInputLimit * cfg.triggerRatio)));
 
-    const sysTokens = constraints.transport === "openai-chat" ? 0 : systemBlocks?.length
+    const chatHasPinnedSystem = constraints.transport === "openai-chat" && pinnedSystemMessages.length > 0;
+    const sysTokens = chatHasPinnedSystem ? 0 : systemBlocks?.length
       ? estimateTextTokens(JSON.stringify(systemBlocks))
       : estimateTextTokens(systemPrompt);
     const inlineSysTokens = pinnedSystemMessages.length ? estimateMessagesTokens(pinnedSystemMessages) : 0;
@@ -596,12 +655,92 @@ function createSlidingWindowManager({
       ? estimateTextTokens(JSON.stringify(tools))
       : 0;
 
-    // Calibrate token multiplier if provider usage reported higher than prior char estimate.
-    const scaleFactor = (lastUsage > 0 && lastEstimate > 0 && lastUsage > lastEstimate)
-      ? Math.min(2.5, Math.max(1, lastUsage / lastEstimate))
+    const systemDigest = createHash("sha256")
+      .update(JSON.stringify(systemBlocks?.length ? systemBlocks : String(systemPrompt || "")))
+      .digest("hex")
+      .slice(0, 16);
+    const toolsDigest = createHash("sha256")
+      .update(JSON.stringify(Array.isArray(tools) ? tools : []))
+      .digest("hex")
+      .slice(0, 16);
+    const calibrationScope = createHash("sha256")
+      .update(JSON.stringify([projectionScope, systemDigest, toolsDigest]))
+      .digest("hex")
+      .slice(0, 24);
+    const messageDigest = (msg) => createHash("sha256")
+      .update(JSON.stringify({
+        role: msg?.role || "",
+        content: msg?.content ?? null,
+        tool_calls: msg?.tool_calls ?? null,
+        tool_call_id: msg?.tool_call_id ?? null,
+        responsesContinuation: msg?.responsesContinuation ?? null,
+      }))
+      .digest("hex")
+      .slice(0, 16);
+
+    // Calibrate against unscaled raw estimates only (never against an already-scaled
+    // estimate, which causes feedback oscillation). Upward calibration protects
+    // against underestimation globally; downward calibration applies conservatively
+    // ONLY to a verified unchanged prefix with no unverified ephemeral/provider extras.
+    const calUsage = Number(calibration?.actualInputTokens ?? lastUsage) || 0;
+    const calRaw = Number(calibration?.rawEstimate ?? (lastRawEstimate || lastEstimate)) || 0;
+    const calScopeMatches = !calibration || !calibration.scope || calibration.scope === calibrationScope;
+    const upwardScale = (!force && calScopeMatches && calUsage > 0 && calRaw > 0 && calUsage > calRaw)
+      ? Math.min(2.5, Math.max(1, calUsage / calRaw))
       : 1;
+    const canDiscountMatchedPrefix = Boolean(
+      !force
+      && calibration
+      && !calibration.overflowed
+      && !calibration.hasEphemeralTail
+      && !calibration.hasProviderExtras
+      && calibration.scope === calibrationScope
+      && calUsage > 0
+      && calRaw > 0
+      && calUsage < calRaw
+      && Array.isArray(calibration.messageDigests)
+      && calibration.messageDigests.length > 0
+      && Number.isFinite(calibration.prefixRawTokens)
+      && calibration.prefixRawTokens > 0
+    );
+    const matchedPrefixScale = canDiscountMatchedPrefix
+      ? Math.min(1, Math.max(0.8, (1.08 * calUsage) / calRaw))
+      : 1;
+    const scaleFactor = upwardScale;
     const estTokens = (msgs) => Math.ceil(estimateMessagesTokens(msgs) * scaleFactor);
     const estText = (text) => Math.ceil(estimateTextTokens(text) * scaleFactor);
+    const calibrateAssembled = (allMessages, rawTotal) => {
+      if (upwardScale > 1) {
+        return {
+          estimatedTokens: Math.ceil(rawTotal * upwardScale),
+          calibrationFactor: upwardScale,
+          prefixMatched: false,
+        };
+      }
+      if (canDiscountMatchedPrefix && allMessages.length >= calibration.messageDigests.length) {
+        let matched = true;
+        for (let i = 0; i < calibration.messageDigests.length; i += 1) {
+          if (messageDigest(allMessages[i]) !== calibration.messageDigests[i]) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) {
+          const verifiedRaw = Math.min(rawTotal, calibration.prefixRawTokens);
+          const freshRaw = Math.max(0, rawTotal - verifiedRaw);
+          return {
+            estimatedTokens: Math.ceil(verifiedRaw * matchedPrefixScale) + freshRaw,
+            calibrationFactor: matchedPrefixScale,
+            prefixMatched: true,
+          };
+        }
+      }
+      return {
+        estimatedTokens: rawTotal,
+        calibrationFactor: 1,
+        prefixMatched: false,
+      };
+    };
 
     const cleanedCurrent = currentTurnMessages.map(cloneMessageClean);
     const currentFirstMsg = cleanedCurrent[0] || null;
@@ -652,12 +791,20 @@ function createSlidingWindowManager({
       const focusTerms = resume || requestKind !== "user" ? [] : queryFocusTerms(currentQueryText);
       return buildTurnContextXml({ ...options, selectedTurns, focusTerms, catalog });
     };
+    const turnContextCatalogFingerprint = JSON.stringify({
+      version: 1,
+      catalogEnabled: Boolean(catalog),
+      historyRead: Boolean(catalog?.has("history__read_turn")),
+      historySearch: Boolean(catalog?.has("history__search_contents")),
+    });
     const canReuseCachedContext = Boolean(
       !force
       && windowState
       && windowState.cachedTurnContext
       && effectiveTurnId
-      && windowState.cachedTurnContext.catalogDigest === catalog?.metrics.digest
+      && (windowState.cachedTurnContext.contextCatalogFingerprint
+        ? windowState.cachedTurnContext.contextCatalogFingerprint === turnContextCatalogFingerprint
+        : windowState.cachedTurnContext.catalogDigest === catalog?.metrics.digest)
       && windowState.cachedTurnContext.turnId === effectiveTurnId
       && JSON.stringify(windowState.keptTurnIds) === JSON.stringify(keptUnits.map((u) => u.turnId))
     );
@@ -714,7 +861,20 @@ function createSlidingWindowManager({
     }
 
     let evictionLevel = Math.max(sameTurnState?.evictionLevel || 0, force ? 1 : 0);
-    const currentToolLimits = { ...(sameTurnState?.currentToolLimits || {}) };
+    const currentToolLimits = {};
+    if (sameTurnState?.currentToolLimits && typeof sameTurnState.currentToolLimits === "object") {
+      const savedDigests = sameTurnState.currentToolLimitDigests && typeof sameTurnState.currentToolLimitDigests === "object"
+        ? sameTurnState.currentToolLimitDigests
+        : null;
+      for (const [key, limitVal] of Object.entries(sameTurnState.currentToolLimits)) {
+        const idx = Number(key);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= cleanedCurrent.length) continue;
+        if (typeof limitVal !== "number" || !Number.isFinite(limitVal) || limitVal <= 0) continue;
+        const expected = savedDigests && typeof savedDigests[key] === "string" ? savedDigests[key] : "";
+        if (!expected || expected !== toolSourceDigest(cleanedCurrent[idx])) continue;
+        currentToolLimits[idx] = limitVal;
+      }
+    }
     if (isolatedLimits) cleanedCurrent.forEach((msg, idx) => {
       if (isolatedLimits.has(msg)) currentToolLimits[idx] = isolatedLimits.get(msg);
     });
@@ -730,14 +890,23 @@ function createSlidingWindowManager({
       }
       return refs.get(idx);
     }
-    const markerRef = idx => !catalog ? resultRef(idx)
-      : activeWindow && catalog.has("history__restore_tool_output") ? { restore_id: resultRef(idx) } : undefined;
+    const markerRef = idx => {
+      if (stablePrefix) return { fold: true, stable: true };
+      if (!catalog) return resultRef(idx);
+      return activeWindow && catalog.has("history__restore_tool_output") ? { restore_id: resultRef(idx) } : undefined;
+    };
     let workingCurrent = cleanedCurrent.map((msg, idx) => currentToolLimits[idx]
       ? truncateToolResultsInMessage(msg, currentToolLimits[idx], markerRef(idx)) : msg);
+    // Always derive clipped output directly from cleanedCurrent[idx] using the
+    // final effective minimum cap so sequential 480->240 clips stay byte-identical
+    // to direct 240 historical replay.
     const truncateCurrent = (idx, maxChars) => {
-      const before = workingCurrent[idx];
-      workingCurrent[idx] = truncateToolResultsInMessage(before, maxChars, markerRef(idx));
-      if (workingCurrent[idx] !== before) currentToolLimits[idx] = maxChars;
+      const effectiveCap = currentToolLimits[idx] ? Math.min(currentToolLimits[idx], maxChars) : maxChars;
+      const nextMsg = truncateToolResultsInMessage(cleanedCurrent[idx], effectiveCap, markerRef(idx));
+      if (nextMsg !== cleanedCurrent[idx]) {
+        workingCurrent[idx] = nextMsg;
+        currentToolLimits[idx] = effectiveCap;
+      }
     };
     const refreshTurnContext = async (compact = false) => {
       windowTurnIds = new Set(keptUnits.map((u) => u.turnId));
@@ -758,9 +927,13 @@ function createSlidingWindowManager({
       }
     };
 
-    let supplementalData = stablePrefix ? (canReuseCachedContext ? sameTurnState.cachedTurnContext.supplement || "" : turnSupplement) : "";
-    const combineSupplement = (xml) => [xml, supplementalData].filter(Boolean).join("\n\n");
-    const assembleCandidate = (candidateUnits, candidateCurrent, xml) => {
+    const pinnedSupplement = canReuseCachedContext ? (sameTurnState.cachedTurnContext.supplement || "") : "";
+    // A v2 host has already removed this evidence from its system prompt.
+    // A late index failure changes window selection, not the host's input.
+    const hostSupplement = stablePrefix || pinnedStrategyVersion === 2 ? turnSupplement : "";
+    let supplementalData = stablePrefix && canReuseCachedContext ? pinnedSupplement : hostSupplement;
+    const combineSupplement = (xml, data = supplementalData) => [xml, data].filter(Boolean).join("\n\n");
+    const assembleCandidate = (candidateUnits, candidateCurrent, xml, data = supplementalData) => {
       const histMsgs = [...pinnedSystemMessages];
       for (const unit of candidateUnits) {
         const [first, ...rest] = unit.messages;
@@ -779,14 +952,20 @@ function createSlidingWindowManager({
         histMsgs[boundaryIdx] = boundaryMsg;
       }
       const curMsgs = candidateCurrent.slice();
-      if (combineSupplement(xml) && curMsgs[0]?.role === "user") {
-        curMsgs[0] = attachTurnContextToMessage(curMsgs[0], combineSupplement(xml));
+      const combined = combineSupplement(xml, data);
+      if (combined && curMsgs[0]?.role === "user") {
+        curMsgs[0] = attachTurnContextToMessage(curMsgs[0], combined);
       }
       const all = [...histMsgs, ...curMsgs];
+      const rawTotal = sysTokens + toolTokens + estimateMessagesTokens(all);
+      const calibrated = calibrateAssembled(all, rawTotal);
       return {
         messages: all,
         histCount: histMsgs.length,
-        estimatedTokens: fixedOverhead + estTokens(all),
+        rawEstimatedTokens: rawTotal,
+        estimatedTokens: calibrated.estimatedTokens,
+        calibrationFactor: calibrated.calibrationFactor,
+        prefixMatched: calibrated.prefixMatched,
       };
     };
 
@@ -831,30 +1010,36 @@ function createSlidingWindowManager({
     }
 
     const level1DidNotShrink = force && assembled.estimatedTokens >= Math.floor(initialTokens * 0.9);
-    if (assembled.estimatedTokens > maxInputTokens || (force && (prevForcedLevel >= 1 || level1DidNotShrink))) {
+    const needsLevel2 = (!stablePrefix && assembled.estimatedTokens > maxInputTokens)
+      || (stablePrefix && assembled.estimatedTokens > maxInputTokens && (keptUnits.length > 0 || Boolean(turnContextXml)))
+      || (force && (prevForcedLevel >= 1 || level1DidNotShrink));
+    if (needsLevel2) {
       // Level 2: Trim <turn_context> and peel off oldest L1 units cleanly.
       evictionLevel = Math.max(evictionLevel, 2);
       if (force) keptUnits = keptUnits.slice(-1);
-      await refreshTurnContext(true);
-      assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
+      if (keptUnits.length > 0 || turnContextXml) {
+        await refreshTurnContext(true);
+        assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
+      }
       while (keptUnits.length > 0 && assembled.estimatedTokens > maxInputTokens) {
         keptUnits = keptUnits.slice(1);
         await refreshTurnContext(true);
         assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
       }
-      if (assembled.estimatedTokens > maxInputTokens) {
+      if (assembled.estimatedTokens > maxInputTokens && turnContextXml) {
         turnContextXml = "";
         assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
       }
     }
 
     const level2DidNotShrink = force && assembled.estimatedTokens >= Math.floor(initialTokens * 0.9);
-    const currentTurnLimit = stablePrefix ? hardInputLimit : maxInputTokens;
+    const currentTurnLimit = (stablePrefix && !force) ? hardInputLimit : maxInputTokens;
     if (assembled.estimatedTokens > currentTurnLimit || (force && (prevForcedLevel >= 2 || level2DidNotShrink))) {
       // Level 3: Emergency compression of intermediate tool outputs inside currentTurnMessages (preserve round 0 user + latest round + thinking signatures).
       evictionLevel = 3;
+      const hadKeptUnits = keptUnits.length > 0;
       keptUnits = [];
-      await refreshTurnContext(true);
+      if (hadKeptUnits) await refreshTurnContext(true);
       const currentSubUnits = historyUnits(workingCurrent);
       const preserveStart = currentSubUnits.length > 1
         ? currentSubUnits[currentSubUnits.length - 1].start
@@ -863,15 +1048,17 @@ function createSlidingWindowManager({
         truncateCurrent(idx, cfg.maxToolResultCharsLevel3);
       }
       assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
-      // Latest results are preferred intact, but cannot be exempt from the hard budget.
-      if (assembled.estimatedTokens > maxInputTokens) {
+      // Latest results are preferred intact on ordinary prepares, but forced
+      // provider-overflow recovery and hard-ceiling breaches must still shrink.
+      const needsForceShrink = force && assembled.estimatedTokens >= Math.floor(initialTokens * 0.9);
+      if (assembled.estimatedTokens > currentTurnLimit || needsForceShrink) {
         for (const cap of [cfg.maxToolResultCharsLevel3, 240]) {
           for (let idx = 1; idx < workingCurrent.length; idx += 1) truncateCurrent(idx, cap);
           assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
-          if (assembled.estimatedTokens <= maxInputTokens) break;
+          if (assembled.estimatedTokens <= currentTurnLimit && (!force || assembled.estimatedTokens < initialTokens)) break;
         }
       }
-      if (assembled.estimatedTokens > maxInputTokens) {
+      if (assembled.estimatedTokens > currentTurnLimit && turnContextXml) {
         turnContextXml = "";
         assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
       }
@@ -926,54 +1113,142 @@ function createSlidingWindowManager({
         }
       }
     }
-    const didShrink = assembled.estimatedTokens < initialTokens
+    const parent = wakeTurnId && !isolated ? indexedTurns.find(turn => turn.turnId === wakeTurnId) : null;
+    const tailEnvelopeTokens = Math.ceil(6 * scaleFactor);
+    const attemptedRawTokens = Number(lastAttemptTokens) || 0;
+    let didShrink = assembled.estimatedTokens < initialTokens
       || keptUnits.length < initialKeptCount;
+    let suppressOptionalTail = false;
+    if (force && !didShrink && assembled.estimatedTokens <= hardInputLimit) {
+      let removableTailTokens = Math.max(0, attemptedRawTokens - assembled.rawEstimatedTokens);
+      // Only probe hypothetical recovery when the caller did not supply the
+      // failed attempt's actual total estimate AND recovery would be active on
+      // an ordinary prepare (never solely because force=true).
+      if (
+        attemptedRawTokens <= 0
+        && removableTailTokens === 0
+        && projectRecovery
+        && (resume || isolated || parent || hasTaskNote || evictionLevel > 0)
+        && userInstruction(currentFirstMsg || {})
+      ) {
+        const probeRemaining = Math.min(MAX_WORKING_CONTEXT_TOKENS, hardInputLimit - assembled.estimatedTokens);
+        if (probeRemaining > tailEnvelopeTokens) {
+          const probeProgress = projectRecovery(cleanedCurrent, Math.floor((probeRemaining - tailEnvelopeTokens) / scaleFactor), parent);
+          if (probeProgress) {
+            const probeCost = estText(probeProgress) + tailEnvelopeTokens;
+            if (probeCost <= probeRemaining) removableTailTokens = probeCost;
+          }
+        }
+      }
+      if (removableTailTokens > 0) {
+        suppressOptionalTail = true;
+        didShrink = true;
+      }
+    }
     const compressionReason = force ? "provider_overflow" : windowSavedTokens ? "requested_window" : didShrink ? "input_budget" : null;
-    if (assembled.estimatedTokens > hardInputLimit || (force && !didShrink)) {
+    const noRoomToShrink = attemptedRawTokens > 0 && assembled.rawEstimatedTokens >= attemptedRawTokens;
+    if (assembled.estimatedTokens > hardInputLimit || (force && (!didShrink || noRoomToShrink))) {
       throw Object.assign(
         new Error("context exceeds the configured input budget; original history retained"),
         { code: "context_budget_exceeded" },
       );
     }
 
-    // Project after eviction, outside both caches. Never evict source evidence
-    // to make room for its summary or undo a provider-overflow reduction.
+    // Keep live recovery, restore refs, context updates and budget hints
+    // outside the stable prefix. No ephemeral text enters the source history.
     let recoveryTokens = 0;
-    let projectedXml = turnContextXml;
-    const parent = wakeTurnId && !isolated ? indexedTurns.find(turn => turn.turnId === wakeTurnId) : null;
-    if (projectRecovery && (resume || isolated || parent || hasTaskNote || force || evictionLevel > 0) && userInstruction(currentFirstMsg || {})) {
-      const ceiling = force ? Math.min(hardInputLimit, initialTokens - 1) : hardInputLimit;
-      const remaining = Math.min(MAX_WORKING_CONTEXT_TOKENS, ceiling - assembled.estimatedTokens);
-      if (remaining > 0) {
-        const progress = projectRecovery(cleanedCurrent, Math.floor(remaining / scaleFactor), parent);
+    let recoveryText = "";
+    let supplementDeltaTokens = 0;
+    let supplementDeltaText = "";
+    let restoreHintTokens = 0;
+    let restoreHintText = "";
+    let budgetTokens = 0;
+    let budgetText = "";
+    const forceReferenceTokens = attemptedRawTokens || initialTokens;
+    const ceiling = force
+      ? Math.min(hardInputLimit, suppressOptionalTail ? assembled.estimatedTokens : Math.max(assembled.estimatedTokens, forceReferenceTokens - 1))
+      : hardInputLimit;
+    let runningTailTokens = 0;
+    const addTailCost = (text) => estText(text) + (runningTailTokens > 0 ? Math.ceil(2 * scaleFactor) : tailEnvelopeTokens);
+
+    if (hostSupplement !== supplementalData && currentFirstMsg?.role === "user") {
+      // The 512-token working-context budget is for progress summaries. A
+      // replacement can use the available input headroom to carry fresh evidence.
+      const remaining = ceiling - assembled.estimatedTokens;
+      const update = projectSupplementUpdate(supplementalData, hostSupplement, {
+        fitsTail: text => addTailCost(text) <= remaining,
+        fitsInline: candidate => assembleCandidate(keptUnits, workingCurrent, turnContextXml, candidate).estimatedTokens <= ceiling,
+      });
+      if (update.delta) {
+        supplementDeltaText = update.delta;
+        supplementDeltaTokens = addTailCost(supplementDeltaText);
+        runningTailTokens += supplementDeltaTokens;
+      } else {
+        supplementalData = update.replacement;
+        assembled = assembleCandidate(keptUnits, workingCurrent, turnContextXml);
+      }
+    }
+
+    if (!suppressOptionalTail && projectRecovery && (resume || isolated || parent || hasTaskNote || force || evictionLevel > 0) && userInstruction(currentFirstMsg || {})) {
+      const remaining = Math.min(MAX_WORKING_CONTEXT_TOKENS, ceiling - assembled.estimatedTokens - runningTailTokens);
+      if (remaining > tailEnvelopeTokens) {
+        const progress = projectRecovery(cleanedCurrent, Math.floor((remaining - tailEnvelopeTokens) / scaleFactor), parent);
         if (progress) {
-          const candidate = assembleCandidate(keptUnits, workingCurrent, [turnContextXml, progress].filter(Boolean).join("\n\n"));
-          if (candidate.estimatedTokens <= assembled.estimatedTokens + remaining) {
-            projectedXml = [turnContextXml, progress].filter(Boolean).join("\n\n");
-            recoveryTokens = candidate.estimatedTokens - assembled.estimatedTokens;
-            assembled = candidate;
+          const cost = addTailCost(progress);
+          if (cost <= remaining) {
+            recoveryText = progress;
+            recoveryTokens = cost;
+            runningTailTokens += cost;
           }
         }
       }
     }
 
-    // Runtime hints are ephemeral. Do not write them into cached supplements.
-    const pressure = assembled.estimatedTokens >= hardInputLimit * 0.8;
+    if (stablePrefix && activeWindow && Object.keys(currentToolLimits).length > 0) {
+      const restoreEntries = Object.keys(currentToolLimits)
+        .map((k) => Number(k))
+        .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < cleanedCurrent.length)
+        .map((idx) => {
+          const id = resultRef(idx);
+          if (!id) return "";
+          const callId = cleanedCurrent[idx]?.tool_call_id || "";
+          const callSpec = catalog?.has("history__restore_tool_output")
+            ? `history__restore_tool_output(${JSON.stringify({ restore_id: id })})`
+            : !catalog
+              ? `new_context(${JSON.stringify({ restore: id })})`
+              : "";
+          return callSpec ? `${callId ? `${callId}: ` : ""}${callSpec}` : "";
+        })
+        .filter(Boolean);
+      if (restoreEntries.length > 0) {
+        const hint = `<restore_refs>Clipped tool outputs in this turn can be restored without rerunning: ${restoreEntries.join("; ")}</restore_refs>`;
+        const cost = addTailCost(hint);
+        if (assembled.estimatedTokens + runningTailTokens + cost <= ceiling) {
+          restoreHintText = hint;
+          restoreHintTokens = cost;
+          runningTailTokens += cost;
+        }
+      }
+    }
+
+    // Runtime hints are wire-only ephemeral tail blocks. Never write them into
+    // curMsgs[0], durable history, or cached supplements.
+    const baseWithRecoveryTokens = assembled.estimatedTokens + runningTailTokens;
+    const pressure = baseWithRecoveryTokens >= hardInputLimit * 0.8;
     const last = cleanedCurrent.at(-1);
     const largeResult = suggestNote && (last?.role === "tool" ||
       (Array.isArray(last?.content) && last.content.some(part => part.type === "tool_result")))
       && estTokens([last]) >= 2000;
     const promptNote = suggestNote && (consecutiveErrors >= 2 || largeResult || (pressure && cleanedCurrent.length > 1));
     let noteSuggested = false;
-    if ((promptNote || (windowHints && (pressure || requestWindow)) || restore || hardDeadlineMs) && userInstruction(currentFirstMsg || {})) {
-      const ceiling = force ? Math.min(hardInputLimit, initialTokens - 1) : hardInputLimit;
+    if (!suppressOptionalTail && (promptNote || (windowHints && (pressure || requestWindow)) || restore || hardDeadlineMs) && userInstruction(currentFirstMsg || {})) {
       const hints = [];
       if (hardDeadlineMs) {
         const remainingSeconds = Math.max(0, Math.floor((hardDeadlineMs - Date.now()) / 1000));
         hints.push("Local task deadline UTC " + new Date(hardDeadlineMs).toISOString() + " (" + remainingSeconds + " seconds left)");
       }
       if (windowHints && pressure) {
-        hints.push("Estimated input tokens remaining before this hint " + (hardInputLimit - assembled.estimatedTokens));
+        hints.push("Estimated input tokens remaining before this hint " + (hardInputLimit - baseWithRecoveryTokens));
       }
       if (requestWindow) {
         hints.push(windowSavedTokens ? "Window reduced" : "Existing window retained");
@@ -986,12 +1261,43 @@ function createSlidingWindowManager({
       if (promptNote && catalog?.has("notes__replace")) hints.push("Consider notes__replace before a pause if evidence may be lost");
       else if (promptNote && !catalog) hints.push("If evidence may be lost before a pause or compaction, consider update_task_note once with key facts and the next check. Skip for routine work");
       const hint = "<runtime_budget>" + hints.join(". ") + "</runtime_budget>";
-      const candidate = assembleCandidate(keptUnits, workingCurrent, [projectedXml, hint].filter(Boolean).join("\n\n"));
-      if (candidate.estimatedTokens <= ceiling) {
-        assembled = candidate;
+      const hintCost = addTailCost(hint);
+      if (baseWithRecoveryTokens + hintCost <= ceiling) {
+        budgetText = hint;
+        budgetTokens = hintCost;
+        runningTailTokens += hintCost;
         noteSuggested = promptNote;
       }
     }
+    const rawTailParts = [supplementDeltaText, recoveryText, restoreHintText, budgetText].filter(Boolean);
+    const rawEphemeralTokens = rawTailParts.length
+      ? rawTailParts.reduce((sum, part, idx) => sum + estimateTextTokens(part) + (idx === 0 ? 6 : 2), 0)
+      : 0;
+    const rawTotalEstimatedTokens = assembled.rawEstimatedTokens + rawEphemeralTokens;
+    const ephemeralTokens = supplementDeltaTokens + recoveryTokens + restoreHintTokens + budgetTokens;
+    const ephemeralTail = rawTailParts.length
+      ? {
+        ...(supplementDeltaText && { supplementDeltaText }),
+        ...(recoveryText && { recoveryText }),
+        ...(restoreHintText && { restoreHintText }),
+        ...(budgetText && { budgetText }),
+      }
+      : null;
+    const totalEstimatedTokens = assembled.estimatedTokens + ephemeralTokens;
+    const projectionChanged = Boolean(didShrink || windowSavedTokens > 0 || restored || force);
+    const hasProviderExtras = Boolean(
+      assembled.messages.some((msg) => Boolean(msg?.responsesContinuation))
+      || (["persistent", "ultra"].includes(String(request?.thinkingLevel || "").trim().toLowerCase())
+        && /astra/i.test(String(model || "")))
+    );
+    const nextCalibrationState = {
+      scope: calibrationScope,
+      rawEstimate: rawTotalEstimatedTokens,
+      prefixRawTokens: assembled.rawEstimatedTokens,
+      hasEphemeralTail: rawEphemeralTokens > 0,
+      hasProviderExtras,
+      messageDigests: assembled.messages.map(messageDigest),
+    };
 
     const finalAnchorTurnId = (keptUnits.find((u) => u.turnKind !== "system_wake") || keptUnits[0])?.turnId || "";
     const attached = Boolean(turnContextXml && workingCurrent[0]?.role === "user");
@@ -1018,7 +1324,11 @@ function createSlidingWindowManager({
       } catch {}
     }
 
-    if (turnIndexStore && !isolated) {
+    // A transient failure during host strategy selection can pin v1 just
+    // before prepare reads a healthy v2 window. Never persist that downgrade.
+    const writableWindow = !windowInspection.unavailable && (!windowInspection.exists
+      || (windowInspection.valid && strategy(windowInspection) === strategyVersion));
+    if (turnIndexStore && !isolated && indexAvailable && writableWindow) {
       try {
         const nextWindow = {
           version: 2,
@@ -1032,14 +1342,26 @@ function createSlidingWindowManager({
             }] : []),
           ] : [],
           toolLimits: stablePrefix ? [
-            ...keptUnits.filter(unit => historicToolLimits.has(unit.start)).map(unit => ({ offset: unit.start, limits: historicToolLimits.get(unit.start) })),
-            ...(Object.keys(currentToolLimits).length ? [{ offset: adjustedHistoryOffset, limits: currentToolLimits }] : []),
+            ...keptUnits.filter(unit => historicToolLimits.has(unit.start)).map(unit => historicToolLimits.get(unit.start)),
+            ...(Object.keys(currentToolLimits).length ? [{
+              offset: adjustedHistoryOffset,
+              limits: currentToolLimits,
+              sourceDigests: Object.fromEntries(
+                Object.keys(currentToolLimits)
+                  .map((k) => [k, toolSourceDigest(cleanedCurrent[Number(k)])])
+              ),
+            }] : []),
           ] : [],
           anchorTurnId: finalAnchorTurnId,
           evictionLevel,
           currentToolLimits,
+          currentToolLimitDigests: Object.fromEntries(
+            Object.keys(currentToolLimits)
+              .map((k) => [k, toolSourceDigest(cleanedCurrent[Number(k)])])
+          ),
           keptTurnIds: keptUnits.map((u) => u.turnId),
           cachedTurnContext: effectiveTurnId ? {
+            contextCatalogFingerprint: turnContextCatalogFingerprint,
             ...(catalog && { catalogDigest: catalog.metrics.digest }),
             turnId: effectiveTurnId,
             anchorTurnId: finalAnchorTurnId,
@@ -1068,14 +1390,20 @@ function createSlidingWindowManager({
           ...(noteSuggested && { noteSuggested }),
           ...(restore && { restored }),
           ...(recoveryTokens ? { recoveryTokens } : {}),
+          ...(ephemeralTokens ? { ephemeralTokens } : {}),
+          ...(projectionChanged && { projectionChanged }),
           ...(requestWindow ? { windowSavedTokens } : {}),
-          ...(windowHints ? { remainingInputTokens: hardInputLimit - assembled.estimatedTokens } : {}),
+          ...(windowHints ? { remainingInputTokens: hardInputLimit - totalEstimatedTokens } : {}),
           ...(hardDeadlineMs ? { taskDeadlineMs: hardDeadlineMs } : {}),
           evictionLevel,
           rawTurnCount: keptUnits.length,
           totalTurns: indexedTurns.length,
           offWindowCount: historyInput.offWindowCount,
-          estimatedTokens: assembled.estimatedTokens,
+          rawEstimatedTokens: rawTotalEstimatedTokens,
+          estimatedTokens: totalEstimatedTokens,
+          calibrationFactor: assembled.calibrationFactor,
+          contextWindowSource,
+          hardInputLimit,
           maxOutputTokens: reserveOutput,
           anchorTurnId: finalAnchorTurnId,
         });
@@ -1084,6 +1412,7 @@ function createSlidingWindowManager({
 
     return {
       messages: assembled.messages,
+      ephemeralTail,
       historyOffset: assembled.histCount,
       historyInput,
       // A lookup for tools requested on this projection. Never append the
@@ -1093,17 +1422,27 @@ function createSlidingWindowManager({
         if (windowTurnIds.has(id)) return "window";
         return offWindowTurns.some(turn => turn.turnId === id) ? "outside" : null;
       },
-      estimatedTokens: assembled.estimatedTokens,
+      rawEstimatedTokens: rawTotalEstimatedTokens,
+      estimatedTokens: totalEstimatedTokens,
+      calibrationState: nextCalibrationState,
       maxOutputTokens: reserveOutput,
       meta: {
         evictionLevel,
         compressionReason,
+        projectionChanged,
+        recoveryTokens,
+        ephemeralTokens,
+        rawEstimatedTokens: rawTotalEstimatedTokens,
+        calibrationFactor: assembled.calibrationFactor,
+        contextWindowSource,
         strategyVersion,
         contextWindow: modelLimit,
+        maxInputTokens,
         noteSuggested,
         ...(restore && { restored }),
         ...(requestWindow ? { windowSavedTokens } : {}),
         hardInputLimit,
+        prefixMatched: assembled.prefixMatched,
         rawTurnCount: keptUnits.length,
         offWindowCount: offWindowTurns.length,
         selectionMode: selectionResult.mode,
@@ -1113,13 +1452,116 @@ function createSlidingWindowManager({
   }
 
   return Object.freeze({ prepare, strategyVersion() {
-    try { return strategy(turnIndexStore?.loadWindowState()); } catch { return strategy(null); }
+    return strategy(readWindowInspection());
   } });
+}
+
+/**
+ * Explicit, idle-boundary migration of a legacy v1 session window state to
+ * stable-prefix v2. Never fabricates historical supplements, preserves the
+ * canonical transcript & turn index untouched, and refuses active/paused/
+ * unresolved sessions.
+ */
+function migrateWindowStateToStablePrefix({
+  turnIndexStore = null,
+  messages = null,
+  isIdle = false,
+  hasPendingInteraction = false,
+  hasUnresolvedTools = false,
+} = {}) {
+  if (!turnIndexStore) {
+    return { ok: false, migrated: false, code: "missing_turn_index_store" };
+  }
+  if (typeof turnIndexStore.updateWindowState !== "function") {
+    return { ok: false, migrated: false, code: "non_atomic_window_store" };
+  }
+  if (isIdle !== true) return { ok: false, migrated: false, code: "session_not_idle" };
+  if (hasPendingInteraction) return { ok: false, migrated: false, code: "pending_user_interaction" };
+  if (hasUnresolvedTools) return { ok: false, migrated: false, code: "unresolved_tool_batch" };
+  if (!Array.isArray(messages)) return { ok: false, migrated: false, code: "unreadable_transcript" };
+
+  let leadingSystemCount = 0;
+  while (leadingSystemCount < messages.length && messages[leadingSystemCount]?.role === "system") {
+    leadingSystemCount += 1;
+  }
+  const nonSystem = messages.slice(leadingSystemCount);
+  const atomicUnits = historyUnits(nonSystem);
+  if (atomicUnits.some((unit) => !unit.complete)) {
+    return { ok: false, migrated: false, code: "unresolved_tool_batch" };
+  }
+  let indexedTurns = [];
+  try {
+    indexedTurns = turnIndexStore.listTurns?.() || [];
+  } catch {
+    return { ok: false, migrated: false, code: "missing_turn_index_store" };
+  }
+  const units = partitionHistoricalMessages(nonSystem, indexedTurns);
+  const firstRetainedOffset = units.length > 0 ? units[0].start : nonSystem.length;
+  const anchorTurnId = (units.find((u) => u.turnKind !== "system_wake") || units[0])?.turnId || "";
+
+  const computeOutcome = (inspected) => {
+    if (inspected.unavailable) {
+      return { write: false, result: { ok: false, migrated: false, code: "missing_turn_index_store" } };
+    }
+    if (inspected.exists && !inspected.valid) {
+      return { write: false, result: { ok: false, migrated: false, code: "malformed_window_state" } };
+    }
+    const previous = inspected.state;
+    const previousStrategy = previous?.strategyVersion === 2 ? 2 : 1;
+    if (previousStrategy === 2) {
+      return {
+        write: false,
+        result: {
+          ok: true,
+          migrated: false,
+          previousStrategy: 2,
+          strategyVersion: 2,
+          firstRetainedOffset: Number.isInteger(previous?.firstRetainedOffset) ? previous.firstRetainedOffset : 0,
+        },
+      };
+    }
+    const nextState = {
+      version: 2,
+      strategyVersion: 2,
+      migratedFromStrategy: previousStrategy,
+      migratedAt: new Date().toISOString(),
+      scope: "",
+      firstRetainedOffset,
+      supplements: [],
+      toolLimits: [],
+      anchorTurnId,
+      evictionLevel: 0,
+      currentToolLimits: {},
+      currentToolLimitDigests: {},
+      keptTurnIds: units.map((u) => u.turnId),
+      cachedTurnContext: null,
+    };
+    return {
+      write: true,
+      state: nextState,
+      result: {
+        ok: true,
+        migrated: true,
+        previousStrategy,
+        strategyVersion: 2,
+        firstRetainedOffset,
+        anchorTurnId,
+      },
+    };
+  };
+
+  try {
+    const updated = turnIndexStore.updateWindowState(computeOutcome);
+    return updated?.result || { ok: false, migrated: false, code: "missing_turn_index_store" };
+  } catch {
+    return { ok: false, migrated: false, code: "missing_turn_index_store" };
+  }
 }
 
 module.exports = {
   DEFAULT_V2_POLICY,
   createSlidingWindowManager,
+  migrateWindowStateToStablePrefix,
   buildTurnContextXml,
   attachTurnContextToMessage,
   partitionHistoricalMessages,

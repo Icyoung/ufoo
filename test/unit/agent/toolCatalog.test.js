@@ -222,3 +222,182 @@ test("model hints require a real artifact ID and visible reader, and leave raw r
   expect(catalog.projectResult(restricted.snapshot(), "read", data)).toBe(data);
   expect(catalog.projectResult(catalog.snapshot(), "read", { ok: true, truncated: true }).next_tool).toBeUndefined();
 });
+
+test("append-only discovery keeps 4+ modules without LRU eviction, preserves exact wire prefix, and is idempotent", () => {
+  const { tools } = fixture("main");
+  const catalog = bindCatalog(tools, discovery);
+  const snapshots = [catalog.snapshot()];
+  const modulesToLoad = ["missions", "browser", "decisions", "schedules", "projects"];
+
+  for (const mod of modulesToLoad) {
+    const prev = snapshots.at(-1);
+    const prevWire = prev.definitions.map((t) => t.function.name);
+    const res = catalog.search({ query: mod });
+    expect(res.ok).toBe(true);
+    expect(res.tools.length).toBeGreaterThan(0);
+    const next = catalog.snapshot();
+    const nextWire = next.definitions.map((t) => t.function.name);
+    expect(nextWire.length).toBeGreaterThan(prevWire.length);
+    // Exact append-only prefix invariant: prior wire tools stay in identical order at indices 0..prevWire.length-1.
+    expect(nextWire.slice(0, prevWire.length)).toEqual(prevWire);
+    snapshots.push(next);
+  }
+
+  // All 5 discovered modules remain loaded (no 3-module LRU cap).
+  const loadedAfterAll = catalog.loadedModules();
+  expect(loadedAfterAll).toEqual(modulesToLoad);
+  const finalSnap = catalog.snapshot();
+  expect(finalSnap.has("missions__create")).toBe(true);
+  expect(finalSnap.has("browser__connect")).toBe(true);
+  expect(finalSnap.has("decisions__list_open")).toBe(true);
+  expect(finalSnap.has("schedules__list")).toBe(true);
+  expect(finalSnap.has("projects__list")).toBe(true);
+
+  // Repeated search() is strictly idempotent: identical order & digest.
+  const digestBefore = finalSnap.metrics.digest;
+  const wireBefore = finalSnap.definitions.map((t) => t.function.name);
+  catalog.search({ query: "missions" });
+  catalog.search({ query: "browser" });
+  expect(catalog.loadedModules()).toEqual(modulesToLoad);
+  expect(catalog.snapshot().metrics.digest).toBe(digestBefore);
+  expect(catalog.snapshot().definitions.map((t) => t.function.name)).toEqual(wireBefore);
+
+  // Checkpoint restore preserves exact insertion order.
+  const saved = { toolCatalog: catalog.checkpoint() };
+  const restored = bindCatalog(tools, discovery, true, saved);
+  expect(restored.loadedModules()).toEqual(modulesToLoad);
+  expect(restored.snapshot().definitions.map((t) => t.function.name)).toEqual(wireBefore);
+});
+
+test("main system prompt Available tools list stays byte-identical across tool discovery when using baseToolNames", () => {
+  const { tools } = fixture("main");
+  const catalog = bindCatalog(tools, discovery);
+  const before = buildMainAgentPrompt({
+    toolNames: catalog.baseToolNames,
+    renderTools: catalog.render,
+  });
+  expect(before).toContain("Available tools:");
+  expect(before).toContain("read_file");
+  catalog.search({ query: "missions" });
+  catalog.search({ query: "browser" });
+  const after = buildMainAgentPrompt({
+    toolNames: catalog.baseToolNames,
+    renderTools: catalog.render,
+  });
+  expect(after).toBe(before);
+  expect(after).not.toContain("browser__connect");
+});
+
+test("scoped discovery preferences merge concurrent writes, support short session IDs, isolate deferred action subsets, and clean up on session deletion", () => {
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const { createCatalogDiscoveryStore } = require("../../../src/agents/runtime/tools/discoveryPrefs");
+  const { createToolRegistry } = require("../../../src/agents/runtime/tools/registry");
+  const { deleteSessionData } = require("../../../src/code/sessionStore");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-discovery-prefs-"));
+  try {
+    const { tools, registry } = fixture("main");
+    const baseScope = { workspaceRoot: root, namespace: "main", sessionId: "sess-1234", profile: "main", delegated: false };
+
+    const first = bindCatalog(tools, discovery, false, null, baseScope);
+    first.search({ query: "missions" });
+    first.search({ query: "mcp" });
+    expect(first.loadedModules()).toEqual(["missions", "mcp"]);
+
+    // Fresh task in same session/scope automatically restores legitimate discovered modules in insertion order.
+    const second = bindCatalog(tools, discovery, false, null, baseScope);
+    expect(second.loadedModules()).toEqual(["missions", "mcp"]);
+    expect(second.snapshot().has("missions__create")).toBe(true);
+    expect(second.snapshot().has("mcp__call_tool")).toBe(true);
+
+    // Concurrent binding: two catalogs bound to an empty scope discover different modules without losing either.
+    const concurrentScope = { workspaceRoot: root, namespace: "main", sessionId: "s1", profile: "main", delegated: false };
+    const catA = bindCatalog(tools, discovery, false, null, concurrentScope);
+    const catB = bindCatalog(tools, discovery, false, null, concurrentScope);
+    catA.search({ query: "missions" });
+    catB.search({ query: "browser" });
+    // Short 2-char session ID ("s1") persists and preserves both discoveries in merge order!
+    const catC = bindCatalog(tools, discovery, false, null, concurrentScope);
+    expect(catC.loadedModules()).toEqual(["missions", "browser"]);
+    // 1-char session ID ("a") also persists cleanly.
+    const oneCharScope = { workspaceRoot: root, namespace: "main", sessionId: "a", profile: "main", delegated: false };
+    bindCatalog(tools, discovery, false, null, oneCharScope).search({ query: "schedules" });
+    expect(bindCatalog(tools, discovery, false, null, oneCharScope).loadedModules()).toEqual(["schedules"]);
+
+    // Resuming an older checkpoint and discovering another module merges into stored prefs without overwriting newer discoveries.
+    const oldCheckpoint = { toolCatalog: { version: 2, mode: "discover", loaded: [] } };
+    const resumed = bindCatalog(tools, discovery, true, oldCheckpoint, concurrentScope);
+    resumed.search({ query: "decisions" });
+    expect(bindCatalog(tools, discovery, false, null, concurrentScope).loadedModules()).toEqual(["missions", "browser", "decisions"]);
+
+    // Changed deferred action subset within the same module ("decisions") produces a distinct eligibilityFingerprint!
+    const regReadOnly = createToolRegistry({
+      tools: [
+        { name: "read", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, handler: () => ({ ok: true }) },
+        { name: "read_open_decisions", parameters: { type: "object", properties: {} }, handler: () => ({ ok: true }) },
+      ],
+    });
+    const regReadWrite = createToolRegistry({
+      tools: [
+        { name: "read", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, handler: () => ({ ok: true }) },
+        { name: "read_open_decisions", parameters: { type: "object", properties: {} }, handler: () => ({ ok: true }) },
+        { name: "update_decision", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, handler: () => ({ ok: true }) },
+      ],
+    });
+    const subsetScope = { workspaceRoot: root, namespace: "main", sessionId: "subset-test", profile: "main", delegated: false };
+    const roCat = bindCatalog(regReadOnly, discovery, false, null, subsetScope);
+    const rwCat = bindCatalog(regReadWrite, discovery, false, null, subsetScope);
+    expect(roCat.eligibilityFingerprint).not.toBe(rwCat.eligibilityFingerprint);
+    roCat.search({ query: "decisions" });
+    // Read-write registry does NOT inherit the read-only scope's preference!
+    expect(bindCatalog(regReadWrite, discovery, false, null, subsetScope).loadedModules()).toEqual([]);
+
+    // Removed bindings (registry without mcp binding) strip ineligible modules cleanly.
+    const unbound = bindCatalog(registry, discovery, false, null, baseScope);
+    expect(unbound.snapshot().has("mcp__call_tool")).toBe(false);
+
+    // Restricted toolModules isolates scope and never leaks disallowed modules.
+    const restricted = bindCatalog(tools, { ...discovery, toolModules: ["core", "history"] }, false, null, baseScope);
+    expect(restricted.snapshot().has("missions__create")).toBe(false);
+    expect(restricted.snapshot().has("mcp__call_tool")).toBe(false);
+
+    // Direct managed assignment (delegated=true) after unrestricted task does NOT inherit unrestricted prefs.
+    const delegatedTools = fixture("ucode", { directStep: true }).tools;
+    const ucodeScope = { workspaceRoot: root, namespace: "ucode", sessionId: "sess-ucode", profile: "ucode", delegated: false };
+    const ucodeUnrestricted = bindCatalog(fixture("ucode").tools, discovery, false, null, ucodeScope);
+    ucodeUnrestricted.search({ query: "plans" });
+    expect(ucodeUnrestricted.snapshot().has("plans__create_graph")).toBe(true);
+
+    const managed = bindCatalog(delegatedTools, discovery, false, null, { ...ucodeScope, delegated: true });
+    expect(managed.snapshot().has("plans__create_graph")).toBe(false);
+    expect(managed.snapshot().has("tasks__start")).toBe(false);
+
+    // Independent task following managed assignment restores its own unrestricted scope cleanly.
+    const independentAgain = bindCatalog(fixture("ucode").tools, discovery, false, null, ucodeScope);
+    expect(independentAgain.snapshot().has("plans__create_graph")).toBe(true);
+
+    // Deleting the ucode session removes its catalog-prefs file so recreating the same session ID starts clean.
+    const ucodePrefStore = createCatalogDiscoveryStore({ workspaceRoot: root, namespace: "ucode", sessionId: "sess-ucode" });
+    expect(fs.existsSync(ucodePrefStore.filePath)).toBe(true);
+    expect(deleteSessionData(root, "sess-ucode").ok).toBe(true);
+    expect(fs.existsSync(ucodePrefStore.filePath)).toBe(false);
+    expect(bindCatalog(fixture("ucode").tools, discovery, false, null, ucodeScope).loadedModules()).toEqual([]);
+
+    // Corrupted/malformed prefs file fails closed without throwing.
+    const store = createCatalogDiscoveryStore({ workspaceRoot: root, namespace: "main", sessionId: "sess-1234" });
+    expect(fs.existsSync(store.filePath)).toBe(true);
+    fs.writeFileSync(store.filePath, "{corrupt json", "utf8");
+    const recovered = bindCatalog(tools, discovery, false, null, baseScope);
+    expect(recovered.loadedModules()).toEqual([]);
+
+    // Malformed checkpoint module entries are ignored safely; unsupported checkpoint versions throw.
+    const withBadCheckpoint = bindCatalog(tools, discovery, true, {
+      toolCatalog: { version: 2, mode: "discover", loaded: ["missions", 42, null, "nonexistent_mod", "missions"] },
+    });
+    expect(withBadCheckpoint.loadedModules()).toEqual(["missions"]);
+    expect(() => bindCatalog(tools, discovery, true, { toolCatalog: { version: 99, mode: "discover", loaded: [] } })).toThrow();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

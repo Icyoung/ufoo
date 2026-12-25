@@ -1,6 +1,7 @@
 "use strict";
 
 const { createCatalog } = require("../runtime/tools/catalog");
+const { buildDiscoveryScopeId, createCatalogDiscoveryStore } = require("../runtime/tools/discoveryPrefs");
 
 const direct = {
   read: "read_file", edit: "edit_file", read_image: "view_image", ask_user: "request_user_input",
@@ -183,7 +184,7 @@ function render(text, actions, delayed) {
   return text + (delayed.size ? "\nCall tools__search to load a missing module before use. Modules: " + [...delayed].sort().join(", ") : "");
 }
 
-function bindCatalog(tools, policy = {}, resume = false, state = null) {
+function bindCatalog(tools, policy = {}, resume = false, state = null, discoveryScope = null) {
   // The router has one small module. Deferring it would require discovery on every task.
   const router = tools.names().every(name => groups[name] === "projects" || direct[name]?.startsWith("projects."));
   const mode = router || (policy.toolCatalog ?? process.env.UFOO_TOOL_CATALOG) === "v2" ? "v2" : "discover";
@@ -191,7 +192,41 @@ function bindCatalog(tools, policy = {}, resume = false, state = null) {
   if (saved && saved.version !== 2) throw Error("Unsupported tool catalog checkpoint");
   const modules = policy.toolModules;
   if (modules != null && !Array.isArray(modules)) throw Error("toolModules must be an array");
-  const catalog = createCatalog(tools, { declare, render, deferred, mode, modules, saved: saved?.loaded });
+  const probe = createCatalog(tools, { declare, render, deferred, mode, modules, saved: [] });
+  const canPersistPrefs = Boolean(
+    mode === "discover"
+    && discoveryScope
+    && discoveryScope.workspaceRoot
+    && discoveryScope.sessionId
+  );
+  const store = canPersistPrefs ? createCatalogDiscoveryStore(discoveryScope) : null;
+  const scopeId = store
+    ? buildDiscoveryScopeId({
+      profile: discoveryScope.profile || "",
+      delegated: Boolean(discoveryScope.delegated),
+      eligibilityFingerprint: probe.eligibilityFingerprint,
+    })
+    : "";
+  // On resume, honor the task's exact checkpoint (never inherit modules
+  // discovered later by an unrelated task). On fresh tasks, intersect
+  // persisted ordered module preferences with current eligible modules.
+  const initialSaved = resume
+    ? (Array.isArray(saved?.loaded) ? saved.loaded : [])
+    : (store && scopeId ? store.load(scopeId) : []);
+  const onLoadedChange = store && scopeId
+    ? (loadedList) => {
+      store.mergeSave(scopeId, loadedList);
+    }
+    : null;
+  const catalog = createCatalog(tools, {
+    declare,
+    render,
+    deferred,
+    mode,
+    modules,
+    saved: initialSaved,
+    onLoadedChange,
+  });
   // Auto-advance can execute an earlier graph after a patch or control command.
   // Recheck those nodes against this request's grants as well as newly decoded nodes.
   catalog.existingChildren = (call, state) => {

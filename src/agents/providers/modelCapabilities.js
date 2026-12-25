@@ -5,7 +5,7 @@ const os = require("os");
 const path = require("path");
 const { THINKING_LEVEL_ORDER, normalizeThinkingLevel } = require("./thinkingLevels");
 
-let codexCacheState = { path: "", mtimeMs: 0, map: {} };
+let codexCacheState = { path: "", stamp: "", fetchedAt: undefined, mtimeMs: 0, freshMap: {}, staleMap: {} };
 const ASTRA_63 = /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/i;
 const ASTRA_FIXED = ["low", "medium", "high", "xhigh", "max"];
 
@@ -40,36 +40,115 @@ function normalizeEffortList(rawList) {
   return out.sort((a, b) => THINKING_LEVEL_ORDER.indexOf(a) - THINKING_LEVEL_ORDER.indexOf(b));
 }
 
+const CODEX_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function parseValidatedContextMeta(item = {}, { stale = false } = {}) {
+  if (stale || !item || typeof item !== "object") return null;
+  const cw = item.context_window;
+  if (!Number.isSafeInteger(cw) || cw < 4096 || cw > 2_000_000) return null;
+  const rawPct = item.effective_context_window_percent;
+  if (rawPct !== undefined && (typeof rawPct !== "number" || !Number.isFinite(rawPct))) return null;
+  const pct = rawPct === undefined ? 100 : rawPct;
+  if (pct <= 0 || pct > 100) return null;
+  const maxCw = item.max_context_window;
+  if (maxCw !== undefined && (!Number.isSafeInteger(maxCw) || maxCw < cw || maxCw > 5_000_000)) {
+    return null;
+  }
+  const effective = Math.floor((cw * pct) / 100);
+  if (!Number.isSafeInteger(effective) || effective < 4096 || effective > cw) return null;
+  return {
+    context_window: cw,
+    effective_context_window_percent: pct,
+    effective_context_window: effective,
+    ...(maxCw !== undefined ? { max_context_window: maxCw } : {}),
+  };
+}
+
+function isCodexCacheStale(parsed, stat, nowMs = Date.now()) {
+  if (parsed && parsed.fetched_at !== undefined) {
+    const fetchedMs = Date.parse(String(parsed.fetched_at || ""));
+    if (!Number.isFinite(fetchedMs)) return true;
+    const age = nowMs - fetchedMs;
+    return age > CODEX_CACHE_MAX_AGE_MS || age < -24 * 60 * 60 * 1000;
+  }
+  if (stat && Number.isFinite(stat.mtimeMs)) {
+    return (nowMs - stat.mtimeMs) > CODEX_CACHE_MAX_AGE_MS;
+  }
+  return false;
+}
+
+function fileCacheStamp(file) {
+  try {
+    const stat = fs.statSync(file, { bigint: true });
+    const mtimeMs = Number(stat.mtimeNs) / 1e6;
+    return {
+      stamp: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
+      mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
+    };
+  } catch {
+    const stat = fs.statSync(file);
+    return {
+      stamp: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
+      mtimeMs: stat.mtimeMs,
+    };
+  }
+}
+
 function readCodexModelsCacheMeta(codexHome = "") {
   const home = String(codexHome || process.env.CODEX_HOME || path.join(os.homedir(), ".codex")).trim();
   const file = path.join(home, "models_cache.json");
   try {
-    const stat = fs.statSync(file);
-    if (codexCacheState.path === file && codexCacheState.mtimeMs === stat.mtimeMs) {
-      return codexCacheState.map;
+    const { stamp, mtimeMs } = fileCacheStamp(file);
+    if (codexCacheState.path === file && codexCacheState.stamp === stamp) {
+      const staleNow = isCodexCacheStale(
+        codexCacheState.fetchedAt !== undefined ? { fetched_at: codexCacheState.fetchedAt } : null,
+        { mtimeMs: codexCacheState.mtimeMs },
+      );
+      return staleNow ? codexCacheState.staleMap : codexCacheState.freshMap;
     }
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     const items = Array.isArray(parsed?.models) ? parsed.models : [];
-    const map = {};
+    const freshMap = {};
+    const staleMap = {};
     for (const item of items) {
       const id = String(item?.slug || item?.id || item?.model || "").trim();
       if (!id) continue;
       const listed = item.supported_reasoning_levels ?? item.supportedReasoningEfforts;
       const def = normalizeThinkingLevel(item.default_reasoning_level ?? item.defaultReasoningEffort);
-      if (Array.isArray(listed) || def || Array.isArray(item.input_modalities)) {
-        map[id] = {
-          ...(Array.isArray(item.input_modalities) && { input_modalities: item.input_modalities }),
-          ...(Array.isArray(listed) && { supported_reasoning_levels: normalizeEffortList(listed) }),
-          default_reasoning_level: def,
-          ...(item.multi_agent_reasoning_effort ? { multi_agent_reasoning_effort: normalizeThinkingLevel(item.multi_agent_reasoning_effort) } : {}),
-        };
-      }
+      const base = {
+        ...(Array.isArray(item.input_modalities) && { input_modalities: item.input_modalities }),
+        ...(Array.isArray(listed) && { supported_reasoning_levels: normalizeEffortList(listed) }),
+        default_reasoning_level: def,
+        ...(item.multi_agent_reasoning_effort ? { multi_agent_reasoning_effort: normalizeThinkingLevel(item.multi_agent_reasoning_effort) } : {}),
+      };
+      const hasBase = Array.isArray(listed) || Boolean(def) || Array.isArray(item.input_modalities);
+      const ctx = parseValidatedContextMeta(item, { stale: false });
+      if (hasBase) staleMap[id] = base;
+      if (hasBase || ctx) freshMap[id] = { ...base, ...(ctx || {}) };
     }
-    codexCacheState = { path: file, mtimeMs: stat.mtimeMs, map };
-    return map;
+    const fetchedAt = parsed && parsed.fetched_at !== undefined ? parsed.fetched_at : undefined;
+    codexCacheState = { path: file, stamp, fetchedAt, mtimeMs, freshMap, staleMap };
+    const staleNow = isCodexCacheStale(
+      fetchedAt !== undefined ? { fetched_at: fetchedAt } : null,
+      { mtimeMs },
+    );
+    return staleNow ? staleMap : freshMap;
   } catch {
     return {};
   }
+}
+
+function resolveCodexSubscriptionContextWindow(modelId = "", { codexHome = "" } = {}) {
+  const id = String(modelId || "").trim();
+  if (!id) return null;
+  const meta = readCodexModelsCacheMeta(codexHome)[id];
+  if (!meta || !Number.isSafeInteger(meta.effective_context_window) || meta.effective_context_window < 4096) {
+    return null;
+  }
+  return {
+    contextWindow: meta.effective_context_window,
+    source: "codex_models_cache",
+  };
 }
 
 function acceptsImageInput({ provider, model, codexHome, inputModalities, input_modalities } = {}) {
@@ -309,6 +388,7 @@ module.exports = {
   normalizeProviderFamily,
   normalizeEffortList,
   readCodexModelsCacheMeta,
+  resolveCodexSubscriptionContextWindow,
   resolveModelCapabilities,
   clampEffortForModel,
   buildModelDetails,

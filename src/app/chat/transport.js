@@ -2,7 +2,7 @@ const net = require("net");
 const path = require("path");
 const fs = require("fs");
 const { spawn, spawnSync } = require("child_process");
-const { resolveNodeExecutable } = require("../../runtime/process/nodeExecutable");
+const { resolveNodeExecutable, resolveNodeSystemCaArgs } = require("../../runtime/process/nodeExecutable");
 const { resolveDaemonEndpoint } = require("../../runtime/daemon/endpoint");
 const { routeDaemonRequest } = require("../../runtime/daemon/endpoint");
 
@@ -66,7 +66,8 @@ function startDaemon(projectRoot, options = {}) {
     UFOO_DAEMON_TOPOLOGY: endpoint.topology,
     ...(options.forceResume ? { UFOO_FORCE_RESUME: "1" } : {}),
   };
-  const child = spawn(resolveNodeExecutable(), [daemonBin, "daemon", "--start"], {
+  const nodeBin = resolveNodeExecutable();
+  const child = spawn(nodeBin, [...resolveNodeSystemCaArgs(nodeBin), daemonBin, "daemon", "--start"], {
     detached: true,
     stdio: "ignore",
     cwd: daemonRoot,

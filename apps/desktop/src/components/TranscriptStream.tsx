@@ -152,11 +152,14 @@ function cleanToolSummary(raw: string): string {
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/^\s*•\s*/, "")
     .replace(/^Failed:\s*/i, "")
+    // Older saved command rows embedded the terminal label after the public name.
+    .replace(/^exec_command\s*·\s*•\s*Bash(?:\s+([\s\S]+))?$/, (_, command) =>
+      command ? `exec_command · ${command}` : "exec_command")
     .replace(/\s*\(Ctrl\+O expand\)\s*$/i, "")
     .trim();
   // Unwrap noisy shell wrappers like `/bin/zsh -lc '...'` or `/bin/bash -lc "..."`
   const shellMatch = text.match(
-    /^((?:Ran|Run|Bash|Exec)\s+)(?:\/usr\/bin\/env\s+)?(?:\/bin\/|\/usr\/bin\/)?(?:zsh|bash|sh)\s+-(?:lc|cl|c)\s+([\s\S]+)$/i
+    /^((?:Ran|Run|Bash|Exec|exec_command\s*·)\s+)(?:\/usr\/bin\/env\s+)?(?:\/bin\/|\/usr\/bin\/)?(?:zsh|bash|sh)\s+-(?:lc|cl|c)\s+([\s\S]+)$/i
   );
   if (shellMatch) {
     let inner = shellMatch[2].trim();
@@ -230,7 +233,11 @@ function parsePlanLinesFallback(lines: string[]): PlanItem[] {
 
 function PlanStepStatusIcon({ status, isLive }: { status: PlanItemStatus; isLive: boolean }) {
   if (status === "in_progress") {
-    return <DotGridLoader size="sm" active={isLive} label={t("In progress")} />;
+    return (
+      <span className="flex h-[15px] w-[15px] shrink-0 items-center justify-center">
+        <DotGridLoader size="xxs" active={isLive} label={t("In progress")} />
+      </span>
+    );
   }
   if (status === "completed") {
     return (
@@ -1212,6 +1219,7 @@ interface ConversationTurn {
   endedAt: string;
   outcome: TurnOutcome | "";
   hasTurnMeta: boolean;
+  metaTurnId?: string;
   copyText: string;
 }
 
@@ -1303,6 +1311,7 @@ function groupConversationTurns(
       const normOutcome = normalizeTurnOutcome(entry.turn_outcome);
       if (normOutcome) current.outcome = normOutcome;
       current.hasTurnMeta = true;
+      current.metaTurnId = entry.turn_id;
       return;
     }
 
@@ -1312,9 +1321,17 @@ function groupConversationTurns(
       return;
     }
 
-    // If the previous turn already settled (e.g. sequential delegated tasks in a worker pane),
-    // start a fresh turn for the next incoming prompt or response.
-    if (!current || current.hasTurnMeta) {
+    // Live resumes remove the matching meta row. Only a matching turn ID can
+    // establish the same relationship when replaying a partial transcript.
+    if (current?.hasTurnMeta && current.outcome === "paused" && entry.kind !== "user"
+      && entry.turn_id && entry.turn_id === current.metaTurnId) {
+      current.hasTurnMeta = false;
+      current.outcome = "";
+      current.endedAt = "";
+      current.durationMs = null;
+    } else if (!current || current.hasTurnMeta) {
+      // If the previous turn already settled (e.g. sequential delegated tasks in a worker pane),
+      // start a fresh turn for the next incoming prompt or response.
       startTurn(null, idx);
     }
 
@@ -1728,7 +1745,9 @@ export function TranscriptStream({
         <div className={`mx-auto w-full max-w-3xl ${compact ? "px-3.5 py-3" : "px-6 py-5"} space-y-4`}>
           {turns.map((turn, turnIndex) => {
             const isLastTurn = turnIndex === turns.length - 1;
-            const turnIsLive = isLastTurn && busy;
+            const waitingForThisTurn = turn.outcome === "paused" && Boolean(turn.metaTurnId)
+              && turn.metaTurnId === pendingInteraction?.taskRunId;
+            const turnIsLive = isLastTurn && busy && !waitingForThisTurn;
             const imagePath = (file: string) => file.startsWith("/") ? file : `${imageRoot}/${file}`;
             const generated = new Set(turn.blocks.flatMap(block =>
               block.type === "image" ? [imagePath(block.image.open_path || block.image.path)] : []));
@@ -1893,6 +1912,13 @@ export function TranscriptStream({
                     settledBlocks.length > 0 &&
                     settledBlocks[0].type === "peer_cluster" &&
                     settledBlocks[0].items.some((item) => item.entry.kind === "user");
+                  const isActivelyWaitingReply = waitingForThisTurn || (
+                    isLastTurn &&
+                    !busy &&
+                    (Boolean(pendingInteraction) || /^waiting for reply/i.test(String(statusText || "").trim()))
+                  );
+                  const displayOutcome: TurnOutcome | "" =
+                    turn.outcome === "paused" && !isActivelyWaitingReply ? "completed" : turn.outcome;
                   const showTurnHeader =
                     !turnIsLive &&
                     (turn.hasTurnMeta || turn.durationMs !== null || turn.activityItems.length > 0);
@@ -1900,7 +1926,7 @@ export function TranscriptStream({
                     <TurnHeaderSummary
                       key={`${turn.id}-header`}
                       durationMs={turn.durationMs}
-                      outcome={turn.outcome}
+                      outcome={displayOutcome}
                       activityItems={turn.activityItems}
                       onOpenFile={onOpenFile}
                     />

@@ -74,9 +74,12 @@ test("an evicted failure explanation is recoverable only from the matching note"
     projectRecovery: (current, budget) => buildWorkingContext({ ...scope, messages: current, note, budget }) });
   const notes = createTaskNotes(scope);
   notes.update("root", "c1", { expected_version: 0, failure: "fixture-mismatch" });
-  expect(JSON.stringify((await project()).messages)).not.toContain("fixture-mismatch");
+  const withoutNote = await project();
+  expect(JSON.stringify([withoutNote.messages, withoutNote.ephemeralTail])).not.toContain("fixture-mismatch");
   const active = await project(notes.read("root"));
-  expect(active.messages[0].content).toContain("fixture-mismatch");
-  expect(JSON.stringify((await project(notes.read("child"))).messages)).not.toContain("fixture-mismatch");
+  expect(active.messages[0].content).toBe("resolve test failure");
+  expect(active.ephemeralTail.recoveryText).toContain("fixture-mismatch");
+  const other = await project(notes.read("child"));
+  expect(JSON.stringify([other.messages, other.ephemeralTail])).not.toContain("fixture-mismatch");
   expect(active.estimatedTokens).toBeLessThanOrEqual(active.meta.hardInputLimit);
 });

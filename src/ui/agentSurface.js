@@ -238,6 +238,9 @@ function createAgentSurface(options = {}) {
   let lastTurnOutcome = "";
   let lastTurnEndedAt = "";
   let lastTurnId = "";
+  // null means a fresh task. A resumed segment may have had 0 ms of work.
+  let priorActiveMs = null;
+  let pausedTurnId = "";
   let waiting = false;
   let submitted = [];
   let activityOwnsStatus = false;
@@ -304,19 +307,69 @@ function createAgentSurface(options = {}) {
     return row;
   }
 
-  function recordTurnEnd({ outcome = "completed", durationMs = null, endedAt = "", updateEntry = rawMarkdown } = {}) {
-    if (Number.isFinite(durationMs) && durationMs >= 0) {
-      lastTurnDurationMs = Math.round(durationMs);
+  // An optimistic submission may be an answer to the same worker task.
+  // Settle its visible row, but retain the timer until the task ID is known.
+  function settlePausedTurn() {
+    if (!pausedTurnId) return;
+    const row = entries.find(item => item.kind === "turn_meta" && item.turn_id === pausedTurnId);
+    if (row) row.turn_outcome = "completed";
+    lastTurnOutcome = "completed";
+  }
+
+  function startSegment(id, at) {
+    // A working activity notification can precede task_started for a reply.
+    const resuming = id === pausedTurnId || (id === turn && priorActiveMs !== null);
+    if (id === pausedTurnId) {
+      priorActiveMs = lastTurnDurationMs ?? 0;
+      entries = entries.filter(row => row.kind !== "turn_meta" || row.turn_id !== id);
+      lastTurnOutcome = "";
+      segment += 1;
+    } else if (!resuming) {
+      settlePausedTurn();
+      priorActiveMs = null;
+      segment = 0;
     }
-    lastTurnOutcome = String(outcome || "completed");
+    pausedTurnId = "";
+    turnStartedAt = at;
+    return resuming;
+  }
+
+  function resumeActivity(event) {
+    if (pausedTurnId === turn) startSegment(turn, eventTime(event));
+    else if (waiting && !turnStartedAt) turnStartedAt = eventTime(event);
+    waiting = false;
+    pendingInteraction = null;
+  }
+
+  function recordTurnEnd({ outcome = "completed", durationMs = null, endedAt = "", updateEntry = rawMarkdown } = {}) {
+    const cleanOutcome = String(outcome || "completed");
+    let effectiveDurationMs = Number.isFinite(durationMs) && durationMs >= 0 ? Math.round(durationMs) : null;
+    // interaction and task_paused can describe the same segment. Only advance
+    // the cumulative baseline on resume, never on either pause notification.
+    if (pausedTurnId === turn && !turnStartedAt) {
+      effectiveDurationMs = lastTurnDurationMs ?? effectiveDurationMs;
+    } else if (priorActiveMs !== null) {
+      effectiveDurationMs = priorActiveMs + (effectiveDurationMs ?? 0);
+    }
+    pausedTurnId = cleanOutcome === "paused" ? turn : "";
+    if (!pausedTurnId) priorActiveMs = null;
+    if (effectiveDurationMs !== null) {
+      lastTurnDurationMs = effectiveDurationMs;
+    }
+    lastTurnOutcome = cleanOutcome;
     if (endedAt) lastTurnEndedAt = String(endedAt);
     lastTurnId = turn;
-    if (updateEntry && (Number.isFinite(durationMs) || endedAt)) {
+    if (updateEntry && (effectiveDurationMs !== null || endedAt)) {
       const metaRow = entry(`${turn}-meta`, "turn_meta", "");
       metaRow.turn_id = turn;
-      if (Number.isFinite(durationMs) && durationMs >= 0) metaRow.duration_ms = Math.round(durationMs);
+      if (effectiveDurationMs !== null) metaRow.duration_ms = effectiveDurationMs;
       if (endedAt) metaRow.ended_at = String(endedAt);
       metaRow.turn_outcome = lastTurnOutcome;
+      const idx = entries.indexOf(metaRow);
+      if (idx >= 0 && idx < entries.length - 1) {
+        entries.splice(idx, 1);
+        entries.push(metaRow);
+      }
     }
   }
 
@@ -337,6 +390,8 @@ function createAgentSurface(options = {}) {
         lastTurnEndedAt = "";
         lastTurnId = "";
       }
+      priorActiveMs = null;
+      pausedTurnId = lastTurnOutcome === "paused" ? lastTurnId : "";
     } else if (name === "transcript.append") {
       const row = payload.entry || payload;
       Object.assign(entry(row.id || `entry-${++sequence}`, row.kind || "system"), row);
@@ -525,6 +580,7 @@ function createAgentSurface(options = {}) {
       return apply("transcript.reset", { entries: [] });
     }
     if (type === "task_submitted") {
+      settlePausedTurn();
       if (event.echo) apply("transcript.append", { kind: "user", text: event.echo, sender_kind: "user" });
       submitted.push({ message: String(event.message || ""), at: Date.now() });
       waiting = false;
@@ -556,19 +612,19 @@ function createAgentSurface(options = {}) {
         bound();
         return true;
       }
+      const nextTurn = String(event.task_id || `turn-${++sequence}`);
+      const startMs = eventTime(event);
+      const resuming = startSegment(nextTurn, startMs);
       activityOwnsStatus = false;
       runningTask = true;
       waiting = false;
       pendingInteraction = null;
-      const startMs = eventTime(event);
       startedAt = 0;
-      turnStartedAt = startMs;
       lastTurnDurationMs = null;
       lastTurnOutcome = "";
       lastTurnEndedAt = "";
-      turn = String(event.task_id || `turn-${++sequence}`);
+      turn = nextTurn;
       taskRunId = String(event.taskRunId || "");
-      segment = 0;
       activePlanEntryId = "";
       tools.clear();
       const message = String(event.message || "");
@@ -576,7 +632,7 @@ function createAgentSurface(options = {}) {
       const sender = classifyIncomingSender(event);
       if (message && queued < 0 && !(last?.kind === "user" && last.text === message)) {
         apply("transcript.append", {
-          id: `${turn}-user`,
+          id: resuming ? `${turn}-input-${event.queueSequence || segment}` : `${turn}-user`,
           kind: "user",
           text: message,
           sender_kind: sender.sender_kind,
@@ -587,7 +643,7 @@ function createAgentSurface(options = {}) {
       return apply("stream.start", { started_at: startMs });
     }
     if (type === "turn_started" || type === "thread_started") {
-      waiting = false;
+      resumeActivity(event);
       activityOwnsStatus = false;
       return apply("status.set", { text: "Waiting for model…", busy: true });
     }
@@ -621,22 +677,24 @@ function createAgentSurface(options = {}) {
       return true;
     }
     if (type === "text_delta") {
+      resumeActivity(event);
       status = "Generating response…";
       return apply("stream.delta", { id: `${turn}-text-${segment}`, text: event.delta });
     }
     if (type === "thinking_delta") {
+      resumeActivity(event);
       status = "Thinking…";
       busy = true;
       return apply("thinking.delta", { id: `${turn}-thinking-${segment}`, text: event.delta });
     }
     if (type === "tool_call") {
+      resumeActivity(event);
       segment += 1;
       const id = `${turn}-tool-${String(event.toolCallId || segment)}`;
       const name = String(event.name || "tool");
       const args = event.args || {};
       const detail = fmt.normalizeToolLogDetail(name.toLowerCase(), { ...args, path: args.path || args.file_path }, {});
-      const normalized = fmt.normalizeToolMergeEntry({ tool: name.toLowerCase(), detail, isError: false });
-      const summary = fmt.buildUcodeToolRowText([normalized]) || `• ${name}`;
+      const summary = fmt.buildUcodeToolRowText([{ tool: name, logicalName: event.logicalName, detail }]);
       const argChanges = extractFilePathsFromToolArgs(name, args);
       const toolFiles = new Map();
       for (const ch of argChanges) toolFiles.set(ch.path, ch);
@@ -761,13 +819,14 @@ function createAgentSurface(options = {}) {
           endedAt: new Date(pausedMs).toISOString(),
         });
       }
-      const parsed = parseStructuredInteraction(event, `${turn}-interaction`);
+      const interactionId = `${turn}-interaction-${segment}`;
+      const parsed = parseStructuredInteraction(event, interactionId);
       pendingInteraction = parsed;
       if (rawMarkdown && parsed) {
         bound();
         return true;
       }
-      return apply("transcript.append", { id: `${turn}-interaction`, kind: "system", text: (event.lines || []).join("\n") });
+      return apply("transcript.append", { id: interactionId, kind: "system", text: (event.lines || []).join("\n") });
     }
     if (type === "usage") {
       const u = event.usage || {};
@@ -779,6 +838,7 @@ function createAgentSurface(options = {}) {
       const at = Date.parse(event.ts || "");
       if (submitted.length && state !== "working" && state !== "busy" && (!at || at < submitted[0].at)) return false;
       if (["working", "busy", "processing"].includes(state)) {
+        if (waiting || lastTurnOutcome === "paused") resumeActivity(event);
         if (!activityOwnsStatus && submitted.length) submitted.shift();
         activityOwnsStatus = true;
         runningTask = true;

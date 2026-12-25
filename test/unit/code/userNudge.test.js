@@ -458,11 +458,13 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
       turn += 1;
       const body = JSON.parse(String(init && init.body || "{}"));
       const msgs = body.messages || [];
-      // TaskFocus isolation: provider sees a fresh one-message turn, not the
-      // accumulating Agent Loop transcript.
-      expect(msgs).toHaveLength(1);
-      expect(String(msgs[0].content || "")).toMatch(/Isolated TaskFocus turn/);
-      expect(String(msgs[0].content || "")).toMatch(/trun_wait|Runtime wake|Do the work/);
+      // TaskFocus isolation: provider sees a fresh one-message episode seed (plus optional wire-only <working_context> tail),
+      // never the accumulating Agent Loop transcript.
+      const baseMsgs = msgs.filter((m) => !String(m.content || "").startsWith("<working_context>"));
+      expect(baseMsgs).toHaveLength(1);
+      expect(JSON.stringify(msgs)).not.toContain("earlier context");
+      expect(String(baseMsgs[0].content || "")).toMatch(/Isolated TaskFocus turn/);
+      expect(String(baseMsgs[0].content || "")).toMatch(/trun_wait|Runtime wake|Do the work/);
       if (turn === 1) {
         return makeSseResponse([
           { choices: [{ delta: { content: "I started a task." } }] },
@@ -561,9 +563,11 @@ describe("nativeRunner injects pending reminders before LLM turns", () => {
       }
 
       if (step === 3) {
-        // First step of TaskRun TaskFocus episode: 1 isolated message, prior transcript excluded.
-        expect(msgs).toHaveLength(1);
-        expect(String(msgs[0].content || "")).toMatch(/Isolated TaskFocus turn/);
+        // First step of TaskRun TaskFocus episode: 1 isolated seed message (plus optional wire-only <working_context> tail), prior transcript excluded.
+        const baseMsgs = msgs.filter((m) => !String(m.content || "").startsWith("<working_context>"));
+        expect(baseMsgs).toHaveLength(1);
+        expect(String(baseMsgs[0].content || "")).toMatch(/Isolated TaskFocus turn/);
+        expect(JSON.stringify(msgs)).not.toContain("call_create");
         const activeRuns = Object.values(executionState.taskRuns.byId);
         expect(activeRuns).toHaveLength(1);
         taskRunId = activeRuns[0].id;

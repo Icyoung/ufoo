@@ -385,7 +385,7 @@ describe("project main agent host", () => {
       const payload = JSON.parse(options.body);
       return response(payload.tools?.length ? "已验证当前步骤。" : "已完成前序检查，后续继续验证；接口字段保持原样。");
     });
-    const contextPolicy = { limitTokens: 1000000, rawTurnCount: 3, hardMaxTurns: 5, keepRecentUnits: 2 };
+    const contextPolicy = { cacheStrategy: "sliding", limitTokens: 1000000, rawTurnCount: 3, hardMaxTurns: 5, keepRecentUnits: 2 };
     host = make({ contextPolicy });
     const goal = "修复登录界面\n接口字段保持原样：session_nonce 保留现有命名。";
     for (let i = 0; i < 12; i++) await host.runPrompt({ prompt: i ? `继续检查步骤 ${i}` : goal, requestId: `history-${i}` });
@@ -407,6 +407,26 @@ describe("project main agent host", () => {
     expect(JSON.stringify(last.messages)).toContain("<turn_context>");
     expect(last.messages.at(-1).content).toContain("<turn_context>");
     expect(host.getSession().events().filter((event) => event.type === "task.completed")).toHaveLength(13);
+  });
+  test("new main sessions default to stable-prefix v2 and inject <turn_context> under token pressure through host restart", async () => {
+    let calls = 0;
+    global.fetch = jest.fn(async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      calls += 1;
+      const body = payload.tools?.length && calls <= 8 ? "验证记录 ".repeat(2600) : "已验证当前步骤。";
+      return response(body);
+    });
+    const contextPolicy = { maxInputTokens: 30000, keepRecentUnits: 2 };
+    host = make({ contextPolicy });
+    const goal = "修复登录界面\n接口字段保持原样：session_nonce 保留现有命名。";
+    for (let i = 0; i < 8; i++) await host.runPrompt({ prompt: i ? `继续检查步骤 ${i}` : goal, requestId: `v2-history-${i}` });
+    await host.close();
+    host = make({ contextPolicy });
+    await host.recover();
+    await host.runPrompt({ prompt: "继续验证恢复后的会话", requestId: "v2-history-resume" });
+    const last = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
+    expect(JSON.stringify(last.messages)).toContain("session_nonce");
+    expect(JSON.stringify(last.messages)).toContain("<turn_context>");
   });
   test("custom models and thinking apply to the next request and preserve conversation across host restart", async () => {
     const { saveConfig } = require("../../../src/config");
@@ -1007,8 +1027,13 @@ describe("project main agent host", () => {
     await host.runPrompt({ prompt: "Continue after the interaction", requestId: "after-interaction" });
     const next = JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
     expect(JSON.stringify(next)).not.toContain("<working_context>");
-    expect(next.messages.filter(message => message.content === "Keep earlier_user_constraint")).toHaveLength(1);
-    expect(next.messages.some(message => message.content === "ask before editing")).toBe(true);
+    const acceptedTexts = host.getSession().events()
+      .filter((event) => event.type === "request.accepted")
+      .map((event) => event.request?.text);
+    expect(acceptedTexts.filter((text) => text === "Keep earlier_user_constraint")).toHaveLength(1);
+    expect(acceptedTexts).toContain("ask before editing");
+    expect(next.messages.filter(message => message.role === "user" && String(message.content || "").endsWith("Keep earlier_user_constraint"))).toHaveLength(1);
+    expect(next.messages.some(message => message.role === "user" && String(message.content || "").endsWith("ask before editing"))).toBe(true);
   });
   test("an insertion racing an approval waits through a restart and cannot supply the answer", async () => {
     let receipt;
@@ -1033,9 +1058,12 @@ describe("project main agent host", () => {
     const { interaction, taskRunId } = run.payload.runtime;
     await host.getSession().resume({ interactionId: interaction.id, answer: "2" });
     expect((await host.getSession().wait(taskRunId)).status).toBe("completed");
-    expect(JSON.parse(global.fetch.mock.calls[1][1].body).messages.slice(-2)).toMatchObject([
+    const resumePayload = JSON.parse(global.fetch.mock.calls[1][1].body);
+    expect(resumePayload.messages[1].content).not.toContain("<working_context>");
+    expect(resumePayload.messages.slice(-3)).toMatchObject([
       { role: "tool", tool_call_id: "approve", content: expect.stringContaining('"selected":"2"') },
       { role: "user", content: "Retain both backups" },
+      { role: "user", content: expect.stringContaining("<working_context>") },
     ]);
   });
 
@@ -1066,7 +1094,7 @@ describe("project main agent host", () => {
       const foreground = Boolean(payload.tools?.length);
       if (foreground) payloads.push(payload);
       const item = foreground && payloads.length === 1
-        ? { type: "function_call", name: "list_agents", call_id: "list-1", arguments: "{}" }
+        ? { type: "function_call", name: "agents__list", call_id: "list-1", arguments: "{}" }
         : { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] };
       return new Response(JSON.stringify({ object: "response", status: "completed", output: [item] }), { headers: { "content-type": "application/json" } });
     });
@@ -1243,5 +1271,18 @@ describe("project main agent host", () => {
     fs.mkdirSync(brokenDir, { recursive: true });
     const res = await cap.tools[0].handler({ mode: "search", query: "anything" }, { workspaceRoot: root, sessionId: "bad-session" });
     expect(res).toMatchObject({ ok: false, code: "recall_turn_failed" });
+  });
+
+  test("daemon host falls back to v1 and completes prompt when turn-index storage is unreadable", async () => {
+    const brokenDir = path.join(getUfooPaths(root).agentDir, "main", "context", "broken-index.turns.jsonl");
+    fs.mkdirSync(brokenDir, { recursive: true });
+    global.fetch = jest.fn().mockResolvedValue(response("Completed without index."));
+    host = make();
+    const result = await host.runPrompt({ prompt: "run safely", requestId: "req-broken-index", sessionId: "broken-index" });
+    expect(result.ok).toBe(true);
+    expect(result.payload.reply).toContain("Completed without index.");
+    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    // Fell back to v1: raw user prompt sent without v2 turnSupplement wrapper.
+    expect(sent.messages.at(-1).content).toBe("run safely");
   });
 });

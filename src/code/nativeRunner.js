@@ -17,6 +17,7 @@ const { createImageGenerationCapability } = require("../agents/capabilities/imag
 const { createExternalMcpManager } = require("../runtime/mcp");
 const { createMcpCapability, createExternalMcpBindings } = require("../agents/capabilities/mcp");
 const { requestNewContext } = require("../agents/capabilities/planning/contextWindow");
+const { resolveCodexSubscriptionContextWindow } = require("../agents/providers/modelCapabilities");
 const { updateTaskNote } = require("../agents/capabilities/planning/taskNote");
 const { createImageBindings } = require("../agents/providers/imageGeneration");
 const codingProfile = require("../agents/profiles/coding");
@@ -29,7 +30,7 @@ const { clearUserPrompts } = require("./context/userNudge");
 const { runProviderTurnGate, resolveCall, checkFaultPoint, materializeAnswerToolResult } = require("./protocol");
 const { appendUsageRecord } = require("./usageStore");
 const { buildCoreToolSpecs, buildAnthropicToolSpecs } = require("./tools/specs");
-const { createTurnIndexStore } = require("../agents/runtime/context/turnIndexStore");
+const { createTurnIndexStore, safeInspectWindowState } = require("../agents/runtime/context/turnIndexStore");
 const { buildDeterministicTurnRecord, backfillMissingTurns, createAsyncTurnEnricher } = require("../agents/runtime/context/turnAnalyzer");
 const { createTopicSelector } = require("../agents/runtime/context/topicSelector");
 const { createSlidingWindowManager } = require("../agents/runtime/context/slidingWindowManager");
@@ -177,7 +178,14 @@ async function runNativeLoop(options = {}) {
     },
   });
   const bound = options.toolBindings ? runtime.tools.withBindings(options.toolBindings) : runtime.tools;
-  const catalog = review ? null : bindCatalog(bound, options.catalogPolicy, options.resume, options.executionState);
+  const directStep = isDirectMissionStep(options, options.executionState);
+  const catalog = review ? null : bindCatalog(bound, options.catalogPolicy, options.resume, options.executionState, {
+    workspaceRoot: options.workspaceRoot,
+    namespace: options.artifactNamespace || "ucode",
+    sessionId: options.sessionId,
+    profile: "ucode",
+    delegated: Boolean(options.managedStep || directStep),
+  });
   if (catalog?.render) {
     const blocks = options.systemBlocks;
     const plan = renderPlanModeContext(options.executionState);
@@ -443,12 +451,25 @@ async function runNativeAgentTask({
       abortEnricherListener = () => { if (enricher) enricher.close(); };
       signal.addEventListener("abort", abortEnricherListener, { once: true });
     }
+    const windowInspection = safeInspectWindowState(turnIndexStore);
+    let indexedTurnCount = -1;
+    if (turnIndexStore && !windowInspection.unavailable) {
+      try { indexedTurnCount = turnIndexStore.listTurns().length; } catch { indexedTurnCount = -1; }
+    }
+    const provenNewSession = !review
+      && !resume
+      && !windowInspection.unavailable
+      && !windowInspection.exists
+      && indexedTurnCount === 0
+      && baseMessages.length === 0;
     const contextManager = createSlidingWindowManager({
       policy: effectivePolicy,
       turnIndexStore,
       topicSelector,
+      isNewSession: provenNewSession,
     });
-    const stablePrefix = contextManager.strategyVersion() === 2;
+    const resolvedStrategyVersion = contextManager.strategyVersion();
+    const stablePrefix = resolvedStrategyVersion === 2;
     const evidence = stablePrefix ? systemBlocks?.filter(block => block.layer === "turnEvidence") : null;
     const trustedBlocks = evidence?.length ? systemBlocks.filter(block => block.layer !== "turnEvidence") : systemBlocks;
 
@@ -476,8 +497,14 @@ async function runNativeAgentTask({
         ...(activeWindow && { new_context: requestNewContext }) }
       : undefined;
 
+    const subscriptionModelLimits = runtime.requestProfile === "codex-subscription"
+      ? resolveCodexSubscriptionContextWindow(runtime.model)
+      : null;
+
     const runResult = await runNativeLoop({
       review,
+      ...(subscriptionModelLimits ? { modelLimits: subscriptionModelLimits } : {}),
+      strategyVersion: resolvedStrategyVersion,
       toolBindings: mergedToolBindings,
       catalogPolicy: effectivePolicy,
       runtimeHooks,

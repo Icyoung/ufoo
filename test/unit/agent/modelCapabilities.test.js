@@ -1,9 +1,13 @@
 "use strict";
 
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const {
   resolveModelCapabilities,
   clampEffortForModel,
   buildModelDetails,
+  resolveCodexSubscriptionContextWindow,
 } = require("../../../src/agents/providers/modelCapabilities");
 const { normalizeThinkingLevel, THINKING_LEVEL_ORDER } = require("../../../src/agents/providers/thinkingLevels");
 
@@ -98,5 +102,78 @@ describe("thinkingLevels & modelCapabilities", () => {
         supports_effort: false,
       },
     ]);
+  });
+
+  test("resolveCodexSubscriptionContextWindow validates Codex models_cache.json, enforces expiry without mtime change, and detects same-mtime replacement", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-codex-home-"));
+    const cacheFile = path.join(tmpHome, "models_cache.json");
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      // Missing file returns null.
+      expect(resolveCodexSubscriptionContextWindow("gpt-6.3-astra", { codexHome: tmpHome })).toBeNull();
+
+      // Valid observed gpt-6.3-astra metadata: 272000 * 95% = 258400 (must NOT use max_context_window 872000).
+      fs.writeFileSync(cacheFile, JSON.stringify({
+        fetched_at: new Date(fakeNow).toISOString(),
+        models: [
+          {
+            slug: "gpt-6.3-astra",
+            context_window: 272000,
+            max_context_window: 872000,
+            effective_context_window_percent: 95,
+          },
+          {
+            slug: "bad-percent",
+            context_window: 272000,
+            effective_context_window_percent: 150,
+          },
+          {
+            slug: "bool-percent",
+            context_window: 272000,
+            effective_context_window_percent: true,
+          },
+          {
+            slug: "bad-window",
+            context_window: 1024,
+            effective_context_window_percent: 95,
+          },
+        ],
+      }), "utf8");
+      expect(resolveCodexSubscriptionContextWindow("gpt-6.3-astra", { codexHome: tmpHome })).toEqual({
+        contextWindow: 258400,
+        source: "codex_models_cache",
+      });
+      expect(resolveCodexSubscriptionContextWindow("bad-percent", { codexHome: tmpHome })).toBeNull();
+      expect(resolveCodexSubscriptionContextWindow("bool-percent", { codexHome: tmpHome })).toBeNull();
+      expect(resolveCodexSubscriptionContextWindow("bad-window", { codexHome: tmpHome })).toBeNull();
+
+      // Advance clock by 31 days WITHOUT modifying file or mtime -> cache MUST expire!
+      fakeNow += 31 * 24 * 60 * 60 * 1000;
+      expect(resolveCodexSubscriptionContextWindow("gpt-6.3-astra", { codexHome: tmpHome })).toBeNull();
+
+      // Restore clock and replace file preserving the exact same mtime -> stamp (size/ino/ctime) detects replacement!
+      fakeNow = realNow();
+      const origStat = fs.statSync(cacheFile);
+      const tmpReplace = path.join(tmpHome, "models_cache.tmp.json");
+      fs.writeFileSync(tmpReplace, JSON.stringify({
+        fetched_at: new Date(fakeNow).toISOString(),
+        models: [{ slug: "gpt-6.3-astra", context_window: 300000, effective_context_window_percent: 90 }],
+      }), "utf8");
+      fs.utimesSync(tmpReplace, origStat.atime, origStat.mtime);
+      fs.renameSync(tmpReplace, cacheFile);
+      expect(resolveCodexSubscriptionContextWindow("gpt-6.3-astra", { codexHome: tmpHome })).toEqual({
+        contextWindow: 270000,
+        source: "codex_models_cache",
+      });
+
+      // Malformed JSON is rejected safely.
+      fs.writeFileSync(cacheFile, "{not-valid-json", "utf8");
+      expect(resolveCodexSubscriptionContextWindow("gpt-6.3-astra", { codexHome: tmpHome })).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 });

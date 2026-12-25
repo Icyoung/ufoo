@@ -24,10 +24,12 @@ describe("launchdService", () => {
       cliEntrypoint: "/Users/alice/Code/ufoo/bin/ufoo.js",
       logPath: "/Users/alice/.ufoo-controller/.ufoo/run/ufoo-daemon-launchd.log",
       envPath: "/custom/bin:/usr/bin",
+      spawnSyncImpl: () => ({ status: 0, stdout: "v22.23.5\n" }),
     });
 
     expect(xml).toContain(`<string>${LAUNCHD_LABEL}</string>`);
     expect(xml).toContain("<string>/opt/homebrew/bin/node</string>");
+    expect(xml).toContain("<string>--use-system-ca</string>");
     expect(xml).toContain("<string>/Users/alice/Code/ufoo/bin/ufoo.js</string>");
     expect(xml).toContain("<string>daemon</string>");
     expect(xml).toContain("<string>start</string>");

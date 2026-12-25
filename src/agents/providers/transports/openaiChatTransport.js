@@ -112,7 +112,7 @@ function createOpenAiChatTransport(deps = {}) {
         source: toolCall,
       }));
     },
-    appendToolResult({ messages, call, toolResult }) {
+    appendToolResult({ messages, collected, call, toolResult }) {
       const vision = extractVisionPayload(toolResult);
       const payload = vision ? stripVisionBase64(toolResult) : toolResult;
       messages.push({
@@ -122,14 +122,19 @@ function createOpenAiChatTransport(deps = {}) {
       });
       if (vision) {
         const imagePart = toOpenAiImagePart(vision);
-        messages.push({
+        const companion = {
           role: "user",
           content: [
             { type: "text", text: visionSummaryText(vision, toolResult) },
             imagePart,
           ],
-        });
+        };
+        if (Array.isArray(collected)) collected.push(companion);
+        else messages.push(companion);
       }
+    },
+    flushToolResults({ messages, collected }) {
+      for (const item of collected) messages.push(item);
     },
   };
 

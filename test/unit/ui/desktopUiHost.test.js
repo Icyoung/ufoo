@@ -109,6 +109,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(COMMAND_NAMES).toContain(cmd);
     }
     for (const evt of [
+      "transcript.remove",
       "projects.tree",
       "worker.view.frame",
       "workspace.changes.snapshot",

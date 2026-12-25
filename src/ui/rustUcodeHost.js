@@ -110,7 +110,7 @@ function normalizeToolLogEntry(entry = {}) {
   const isError = phase === "error" || resObj.ok === false;
   const detail = fmt.normalizeToolLogDetail(tool, entry.args, resObj);
   const errorText = String(entry.error || resObj.error || "").trim();
-  return fmt.normalizeToolMergeEntry({ tool, detail, isError, errorText });
+  return fmt.normalizeToolMergeEntry({ tool, logicalName: entry.logicalName, detail, isError, errorText });
 }
 
 function splitUcodeBannerRow(line, index) {

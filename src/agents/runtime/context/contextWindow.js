@@ -59,10 +59,38 @@ function resolveModelContextLimit(model = "", options = {}) {
   return 200000;
 }
 
-function resolveModelInputLimits(model, { url = "", transport = "" } = {}) {
-  if (transport !== "openai-responses" || !/^https:\/\/api\.openai\.com\/v1\/responses(?:$|[?#])/.test(url)) return null;
-  if (/^gpt-6\.(?:2-(?:sol|astra)|3-astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model)) return { contextWindow: 1_050_000, maxInputTokens: 922_000 };
+function resolveModelInputLimitsWithSource(model, { url = "", transport = "", requestProfile = "", modelLimits = null } = {}) {
+  if (transport !== "openai-responses") return null;
+  if (/^https:\/\/api\.openai\.com\/v1\/responses(?:$|[?#])/.test(url)) {
+    if (/^gpt-6\.(?:2-(?:sol|astra)|3-astra)(?:-\d{4}-\d\d-\d\d)?$/i.test(model)) {
+      return { contextWindow: 1_050_000, maxInputTokens: 922_000, source: "openai_public_api" };
+    }
+    return null;
+  }
+  if (
+    requestProfile === "codex-subscription"
+    && /^https:\/\/chatgpt\.com\/backend-api\/codex\/responses(?:$|[?#])/.test(url)
+    && modelLimits
+    && Number.isSafeInteger(modelLimits.contextWindow)
+    && modelLimits.contextWindow >= 4096
+    && modelLimits.contextWindow <= 2_000_000
+  ) {
+    return {
+      contextWindow: modelLimits.contextWindow,
+      ...(Number.isSafeInteger(modelLimits.maxInputTokens) && modelLimits.maxInputTokens > 0
+        ? { maxInputTokens: Math.min(modelLimits.maxInputTokens, modelLimits.contextWindow) }
+        : {}),
+      source: String(modelLimits.source || "codex_models_cache"),
+    };
+  }
   return null;
+}
+
+function resolveModelInputLimits(model, options = {}) {
+  const resolved = resolveModelInputLimitsWithSource(model, options);
+  if (!resolved) return null;
+  const { source: _source, ...limits } = resolved;
+  return limits;
 }
 
 function formatTokensK(tokens = 0) {
@@ -126,6 +154,7 @@ module.exports = {
   contextTokensFromUsage,
   resolveModelContextLimit,
   resolveModelInputLimits,
+  resolveModelInputLimitsWithSource,
   formatTokensK,
   formatContextMeter,
   buildContextMeter,

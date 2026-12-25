@@ -2,6 +2,20 @@
 
 const { createAgentSurface, projectSurfaceEvent } = require("../../../src/ui/agentSurface");
 
+test.each([
+  ["bash", "exec_command", { command: "rg -l foo" }, "exec_command · rg -l foo"],
+  ["read", "read_file", { path: "app.js" }, "read_file · app.js"],
+  ["mcp", "mcp.list_servers", { operation: "list_servers" }, "mcp.list_servers"],
+  ["bash", undefined, { command: "pwd" }, "Bash pwd"],
+])("tool rows show one label for %s (%s)", (name, logicalName, args, expected) => {
+  const view = createAgentSurface();
+  view.accept({ type: "task_started", task_id: "one", message: "work" });
+  view.accept({ type: "tool_call", toolCallId: "1", name, logicalName, args });
+  expect(view.snapshot().entries.at(-1).text).toBe(`• ${expected}`);
+  view.accept({ type: "tool_result", toolCallId: "1", output: "ok" });
+  expect(view.snapshot().entries.at(-1).text).toBe(`• ${expected} (Ctrl+O expand)`);
+});
+
 test("streaming and replay render split Markdown without changing source or user/tool text", () => {
   const view = createAgentSurface();
   const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -540,4 +554,107 @@ test("records turn duration, outcome, and end timestamp across active and passiv
     expect.objectContaining({ id: "t3-meta", turn_id: "t3", duration_ms: 4500, turn_outcome: "failed", ended_at: "2026-12-18T02:06:44.500Z" }),
   ]);
   expect(tui.snapshot().entries.filter((e) => e.kind === "turn_meta")).toHaveLength(0);
+});
+
+test("clears or settles paused turn_meta when a worker resumes the same turn or starts a new turn after user reply", () => {
+  const surface = createAgentSurface({ rawMarkdown: true });
+  const t0 = Date.parse("2026-12-21T10:00:00.000Z");
+
+  // Same-turn resume after interaction pause
+  surface.accept({ type: "task_started", task_id: "t-resume", message: "package it", observed_at: t0 });
+  surface.accept({ type: "interaction", interaction: { id: "ask-choice", kind: "choice", prompt: "Which target?", options: [{ key: "1", label: "mac" }] }, observed_at: t0 + 127000 });
+  surface.accept({ type: "task_paused", durationMs: 127000, endedAt: "2026-12-21T10:02:07.000Z", observed_at: t0 + 127000 });
+  expect(surface.snapshot().entries.filter((e) => e.kind === "turn_meta")).toEqual([
+    expect.objectContaining({ id: "t-resume-meta", turn_id: "t-resume", turn_outcome: "paused", duration_ms: 127000 }),
+  ]);
+
+  // Resuming work on the same turn removes the stale paused turn_meta immediately
+  surface.accept({ type: "tool_call", toolCallId: "cmd-1", name: "exec_command", args: { command: "go run ./cmd" }, observed_at: t0 + 187000 });
+  expect(surface.snapshot().busy).toBe(true);
+  expect(surface.snapshot().pending_interaction).toBeNull();
+  expect(surface.snapshot().entries.filter((e) => e.kind === "turn_meta")).toHaveLength(0);
+
+  // Completing the resumed turn places one completed turn_meta at the tail with accumulated active duration
+  surface.accept({ type: "tool_result", toolCallId: "cmd-1", output: "ok", observed_at: t0 + 274000 });
+  surface.accept({ type: "task_completed", durationMs: 87000, endedAt: "2026-12-21T10:04:34.000Z", observed_at: t0 + 274000 });
+  const afterComplete = surface.snapshot();
+  expect(afterComplete.last_turn_outcome).toBe("completed");
+  expect(afterComplete.last_turn_duration_ms).toBe(214000);
+  expect(afterComplete.entries[afterComplete.entries.length - 1]).toMatchObject({
+    id: "t-resume-meta",
+    kind: "turn_meta",
+    turn_id: "t-resume",
+    turn_outcome: "completed",
+    duration_ms: 214000,
+  });
+
+  // New-turn user reply after a paused turn settles the earlier paused turn_meta to completed
+  surface.accept({ type: "task_started", task_id: "t-q1", message: "check", observed_at: t0 + 300000 });
+  surface.accept({ type: "interaction", interaction: { id: "ask-2", kind: "choice", prompt: "Continue?" }, observed_at: t0 + 305000 });
+  surface.accept({ type: "task_paused", durationMs: 5000, endedAt: "2026-12-21T10:05:05.000Z", observed_at: t0 + 305000 });
+  surface.accept({ type: "task_submitted", message: "yes", echo: "yes" });
+  const settledMeta = surface.snapshot().entries.find((e) => e.id === "t-q1-meta");
+  expect(settledMeta).toMatchObject({ turn_outcome: "completed", duration_ms: 5000 });
+});
+
+test.each([
+  { rawMarkdown: true, optimistic: true },
+  { rawMarkdown: true, optimistic: false },
+  { rawMarkdown: false, optimistic: true },
+  { rawMarkdown: false, optimistic: false },
+])("same worker task accumulates only active segments across repeated questions (%j)", ({ rawMarkdown, optimistic }) => {
+  const view = createAgentSurface({ rawMarkdown });
+  const start = Date.parse("2026-12-21T10:00:00.000Z");
+  const send = (seconds, type, fields = {}) => view.accept({ type, observed_at: start + seconds * 1000, ...fields });
+  const pause = (seconds, durationMs) => {
+    send(seconds, "interaction", {
+      lines: ["Question at " + seconds],
+      interaction: { id: "ask-" + seconds, kind: "chat", prompt: "Continue?" },
+    });
+    send(seconds, "task_paused", { durationMs });
+  };
+  const resume = (seconds, message) => {
+    if (optimistic) send(seconds - 1, "task_submitted", { message, echo: message });
+    send(seconds, "task_started", { task_id: "deploy", message });
+    send(seconds, "turn_started");
+    expect(view.snapshot().entries.filter(row => row.kind === "turn_meta")).toHaveLength(0);
+  };
+  send(0, "task_started", { task_id: "deploy", message: "package" });
+  send(1, "text_delta", { delta: "First." });
+  pause(5, 5000);
+  resume(65, "yes");
+  send(66, "text_delta", { delta: "Second." });
+  pause(72, 7000);
+  expect(view.snapshot().last_turn_duration_ms).toBe(12000);
+  resume(130, "continue");
+  send(140, "task_completed", { durationMs: 10000 });
+  const snapshot = view.snapshot();
+  expect(snapshot).toMatchObject({ last_turn_duration_ms: 22000, last_turn_outcome: "completed" });
+  expect(snapshot.entries.filter(row => row.kind === "turn_meta")).toHaveLength(rawMarkdown ? 1 : 0);
+  if (rawMarkdown) {
+    expect(snapshot.entries.at(-1)).toMatchObject({ turn_id: "deploy", duration_ms: 22000, turn_outcome: "completed" });
+    expect(snapshot.entries.filter(row => ["user", "assistant"].includes(row.kind)).map(row => row.text))
+      .toEqual(["package", "First.", "yes", "Second.", "continue"]);
+  } else {
+    expect(snapshot.entries.map(row => row.text))
+      .toEqual(["package", "First.", "Question at 5", "yes", "Second.", "Question at 72", "continue"]);
+  }
+  send(150, "task_started", { task_id: "another-task", message: "next" });
+  send(151, "task_completed", { durationMs: 1000 });
+  expect(view.snapshot().last_turn_duration_ms).toBe(1000);
+});
+
+test.each([0, 5000])("a resume signal before task_started preserves the prompt and counts a %i ms pause once", durationMs => {
+  const view = createAgentSurface({ rawMarkdown: true });
+  const start = Date.parse("2026-12-21T10:00:00.000Z");
+  view.accept({ type: "task_started", task_id: "same", message: "initial", observed_at: start });
+  view.accept({ type: "text_delta", delta: "before", observed_at: start });
+  view.accept({ type: "task_paused", durationMs, observed_at: start + durationMs });
+  view.accept({ type: "activity", authoritative: true, state: "working", observed_at: start + 20000 });
+  view.accept({ type: "task_started", task_id: "same", message: "answer", observed_at: start + 20000 });
+  view.accept({ type: "text_delta", delta: "after", observed_at: start + 21000 });
+  view.accept({ type: "task_completed", observed_at: start + 30000 });
+  const snapshot = view.snapshot();
+  expect(snapshot.last_turn_duration_ms).toBe(durationMs + 10000);
+  expect(snapshot.entries.map(row => row.text)).toEqual(["initial", "before", "answer", "after", ""]);
 });
