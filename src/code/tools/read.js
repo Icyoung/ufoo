@@ -1,5 +1,5 @@
 const fs = require("fs");
-const { resolveWorkspacePath } = require("./common");
+const { resolveFilePath } = require("./fileAccess");
 
 const MAX_FULL_READ_BYTES = 4 * 1024 * 1024;
 
@@ -21,7 +21,7 @@ function readFileBounded(resolved) {
 function runReadTool(input = {}, options = {}) {
   try {
     const filePath = String(input.path || input.file || "").trim();
-    const { workspaceRoot, resolved } = resolveWorkspacePath(options.workspaceRoot, filePath, options.cwd);
+    const { workspaceRoot, resolved } = resolveFilePath(options, filePath, "read");
     const startLine = Number.isFinite(input.startLine) ? Math.max(1, Math.floor(input.startLine)) : 1;
     const endLine = Number.isFinite(input.endLine) ? Math.max(startLine, Math.floor(input.endLine)) : 0;
     const maxBytes = Number.isFinite(input.maxBytes) ? Math.max(256, Math.floor(input.maxBytes)) : 200000;

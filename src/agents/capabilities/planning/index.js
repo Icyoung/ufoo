@@ -24,7 +24,7 @@ const DATA_TOOLS = new Set(["read", "read_image", "generate_image", "write", "ed
 const SIDE_EFFECT_DATA_TOOLS = new Set(["write", "edit", "bash", "generate_image"]);
 const CONTROL_TOOLS = new Set(["plan_graph", "task_run"]);
 
-function createPlanningPolicy() {
+function createPlanningPolicy({ onUserPrompt } = {}) {
   const isolatedEpisodes = new WeakMap();
   function resolveFocusKey(state) {
     const run = pickPrimaryAwaitingRun(state);
@@ -41,6 +41,7 @@ function createPlanningPolicy() {
   function userReminder(state, guard) {
     const nudges = drainUserPrompts(state);
     if (!nudges.length) return "";
+    if (onUserPrompt) nudges.forEach(onUserPrompt);
     guard.reset();
     return formatUserReminderMessage(nudges, { waitingFor: state.planGraph && state.planGraph.waitingFor || null }) || "";
   }
@@ -191,7 +192,7 @@ function createPlanningPolicy() {
   };
 }
 
-function createPlanningCapability({ directStep = false } = {}) {
+function createPlanningCapability({ directStep = false, onUserPrompt } = {}) {
   return {
     id: "planning", version: "1.0", requires: { capabilities: ["coding"] },
     tools: [taskNoteTool, newContextTool, ...buildCoreToolSpecs().filter((spec) => spec.function.name === "ask_user"
@@ -201,7 +202,7 @@ function createPlanningCapability({ directStep = false } = {}) {
       deferable: tool.name === "ask_user", tight: tool.name === "plan_graph",
       handler: (args, context) => runCoreToolAsync({ ...context, tool: tool.name, args }),
     }))],
-    policy: createPlanningPolicy(),
+    policy: createPlanningPolicy({ onUserPrompt }),
   };
 }
 

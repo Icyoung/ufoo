@@ -185,6 +185,7 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
             hasPending: () => activeInputs.length > 0,
             take: () => activeInputs.splice(0).map(input => ({
               id: input.requestId, content: host.prepareStepInput ? host.prepareStepInput(input) : input.text,
+              ...(input.userFilePaths?.length ? { userFilePaths: input.userFilePaths } : {}),
             })),
           };
           try {

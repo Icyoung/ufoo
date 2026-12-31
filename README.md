@@ -483,6 +483,10 @@ The main agent and new internal workers default to **Auto-Edit**. Workers share 
 | Claude SDK | `default` | `acceptEdits` | `bypassPermissions` |
 | ACP | Host writes require an approver | Automatically allows read and edit requests | Automatically allows permission requests sent to ufoo |
 
+Native file tools and the ACP host file API use the project, its linked Git worktrees and designated project data directories. **Auto-Edit** also allows read-only access to individual external files explicitly named by the user for this task. Use an absolute or `~/` path and quote paths containing spaces, for example `Read "/Volumes/Extra HD/report.md"`. Sibling files, worker messages and conversation history grant no additional access.
+
+**Full Access** lets file tools read and write wherever the OS permits. Checked-in `.ufoo/config.json` can only reduce permissions. Use user-owned settings to increase them. File tool checks do not sandbox the shell, which starts in the project directory. Remote previews and mission verification retain their own path constraints.
+
 Codex SDK network access is enabled by default. The table shows the options ufoo requests. Explicit SDK options, OS permissions and the ACP implementation can affect behavior. Configure existing workers separately. External agents manage their own permissions.
 
 ## License

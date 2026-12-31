@@ -20,6 +20,28 @@ const {
 } = require("../../src/config");
 
 describe("config save/load", () => {
+  test("checked-in settings cannot promote a project or its main agent", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-file-policy-"));
+    const repo = path.join(root, ".ufoo", "config.json");
+    const previous = process.env.UFOO_GLOBAL_CONFIG_PATH;
+    process.env.UFOO_GLOBAL_CONFIG_PATH = path.join(root, "user.json");
+    try {
+      fs.mkdirSync(path.dirname(repo), { recursive: true });
+      fs.writeFileSync(repo, JSON.stringify({ permissionMode: "full_access", agentPermissionMode: "full_access" }));
+      expect(loadConfig(root)).toMatchObject({ permissionMode: "auto_edit", agentPermissionMode: "" });
+      fs.writeFileSync(process.env.UFOO_GLOBAL_CONFIG_PATH, JSON.stringify({ permissionMode: "supervised" }));
+      expect(loadConfig(root)).toMatchObject({ permissionMode: "supervised", agentPermissionMode: "" });
+      fs.writeFileSync(process.env.UFOO_GLOBAL_CONFIG_PATH, JSON.stringify({ permissionMode: "full_access" }));
+      fs.writeFileSync(repo, JSON.stringify({ permissionMode: "auto_edit", agentPermissionMode: "supervised" }));
+      expect(loadConfig(root)).toMatchObject({ permissionMode: "auto_edit", agentPermissionMode: "supervised" });
+      saveConfig(root, { permissionMode: "full_access", agentPermissionMode: "full_access" });
+      expect(loadConfig(root)).toMatchObject({ permissionMode: "full_access", agentPermissionMode: "full_access" });
+    } finally {
+      if (previous === undefined) delete process.env.UFOO_GLOBAL_CONFIG_PATH;
+      else process.env.UFOO_GLOBAL_CONFIG_PATH = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   test("removed router fields are neither read nor persisted", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-config-main-"));
     const file = getWorkspacePaths(root).configFile;

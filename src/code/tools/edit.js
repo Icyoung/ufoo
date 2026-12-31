@@ -1,5 +1,5 @@
 const fs = require("fs");
-const { resolveWorkspacePath } = require("./common");
+const { resolveFilePath } = require("./fileAccess");
 
 function replaceOnce(text, find, replace) {
   const index = text.indexOf(find);
@@ -40,7 +40,7 @@ function runEditTool(input = {}, options = {}) {
         error: "find pattern is required",
       };
     }
-    const { workspaceRoot, resolved } = resolveWorkspacePath(options.workspaceRoot, filePath, options.cwd);
+    const { workspaceRoot, resolved } = resolveFilePath(options, filePath, "write");
     const original = fs.readFileSync(resolved, "utf8");
     const all = input.all === true;
     const applied = all

@@ -54,7 +54,7 @@ async function runAgentLoop({
   strategyVersion: pinnedStrategyVersion = null,
   indexUnavailable = false,
   onConversationUpdate = null, stepInput = null,
-  runtimeHooks = null,
+  runtimeHooks = null, fileAccess,
 } = {}) {
   const requestModel = String(model || "").trim();
   if (!requestModel) throw new Error("agent model is not configured");
@@ -208,7 +208,7 @@ async function runAgentLoop({
     }
     return null;
   };
-  const toolContext = (extra = {}) => ({ workspaceRoot, runtimeHooks, deadlineMs,
+  const toolContext = (extra = {}) => ({ workspaceRoot, runtimeHooks, deadlineMs, fileAccess,
     ...(deadline && { ensureActive: activeGuards.ensureActive }), onToolEvent: typeof onToolEvent === "function" ? event => onToolEvent({ ...event,
     ...(event.origin ? { parentToolCallId: extra.toolCallId } : { toolCallId: extra.toolCallId,
       ...(extra.logicalName && { logicalName: extra.logicalName, wireName: extra.wireName, actionId: extra.actionId }) }) }) : null, sessionId, onArtifactPersisted, executionState, signal,
@@ -253,7 +253,8 @@ async function runAgentLoop({
       if (inputs.length) {
         loopGuard.reset();
         emptyContinues = 0;
-        for (const { content } of inputs) {
+        for (const { content, userFilePaths } of inputs) {
+          if (userFilePaths?.length) fileAccess?.include(userFilePaths);
           // Reuse the transport's normal image/text normalization.
           transport.prepareMessages({ messages: providerMessages,
             ...(Array.isArray(content) ? { userContent: content } : { prompt: content }) });

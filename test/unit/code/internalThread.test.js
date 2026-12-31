@@ -13,6 +13,16 @@ const agent = require("../../../src/code/agent");
 const { createInternalCodingThread } = require("../../../src/code/internalThread");
 const { getUfooPaths } = require("../../../src/coordination/state/paths");
 
+test("switching file permissions is local to one coding thread", () => {
+  const before = process.env.UFOO_PERMISSION_MODE;
+  const one = createInternalCodingThread({ permissionMode: "auto_edit" });
+  const two = createInternalCodingThread({ permissionMode: "supervised" });
+  one.configure({ permissionMode: "full_access" });
+  expect(one.permissionMode).toBe("full_access");
+  expect(two.permissionMode).toBe("supervised");
+  expect(process.env.UFOO_PERMISSION_MODE).toBe(before);
+});
+
 test("internal ucode polls the shared inbox only between turns and never answers an interaction", async () => {
   const fs = require("fs"), path = require("path"), os = require("os");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ufoo-internal-wake-"));

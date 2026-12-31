@@ -255,6 +255,81 @@ describe("ACP Client, Server, Registry, and AgentMode", () => {
     receiver.close();
   });
 
+  test("ACP scopes external reads to the current prompt and permits writes only in full_access", async () => {
+    const fs = require("fs"), path = require("path"), os = require("os");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acp-external-"));
+    const cwd = path.join(tmp, "project");
+    const file = path.join(tmp, "report.txt");
+    fs.mkdirSync(cwd);
+    fs.writeFileSync(file, "original");
+    const streams = createPairedStreams();
+    const server = new JsonRpcStdioConnection({ input: streams.serverInput, output: streams.serverOutput });
+    const thread = createAcpThreadProvider({ agentId: "opencode", cwd, permissionMode: "auto_edit",
+      connectionFactory: () => new JsonRpcStdioConnection({ input: streams.clientInput, output: streams.clientOutput }),
+    }).startThread();
+    server.onRequest("initialize", async () => ({ protocolVersion: 1 }));
+    server.onRequest("session/new", async () => ({ sessionId: "s-external" }));
+    const read = () => server.sendRequest("fs/read_text_file", { path: file });
+    const attempts = [];
+    server.onRequest("session/prompt", async () => {
+      const data = await read().catch(() => null);
+      const wrote = await server.sendRequest("fs/write_text_file", { path: file, content: "updated" }).then(() => true, () => false);
+      attempts.push([data?.content, wrote]);
+      return { stopReason: "end_turn" };
+    });
+    const run = async (text, options) => { for await (const _event of thread.runStreamed(text, options)) { /* drain */ } };
+    try {
+      await run("read " + file);
+      await expect(read()).rejects.toThrow(/outside workspace root/i);
+      await run("continue");
+      await run("read " + file, { runtimeContext: { requestKind: "worker-task" } });
+      await thread.configure({ permissionMode: "full_access" });
+      await run("update");
+      expect(attempts).toEqual([["original", false], [undefined, false], [undefined, false], ["original", true]]);
+      expect(fs.readFileSync(file, "utf8")).toBe("updated");
+    } finally {
+      await thread.close();
+      server.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("draining an older ACP stream cannot clear a new prompt's file grant", async () => {
+    const fs = require("fs"), path = require("path"), os = require("os");
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "acp-overlap-"));
+    const streams = createPairedStreams();
+    const server = new JsonRpcStdioConnection({ input: streams.serverInput, output: streams.serverOutput });
+    const thread = createAcpThreadProvider({ agentId: "opencode", cwd, permissionMode: "auto_edit",
+      connectionFactory: () => new JsonRpcStdioConnection({ input: streams.clientInput, output: streams.clientOutput }),
+    }).startThread();
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    server.onRequest("initialize", async () => ({ protocolVersion: 1 }));
+    server.onRequest("session/new", async () => ({ sessionId: "s-overlap" }));
+    server.onRequest("session/prompt", async ({ prompt }) => {
+      if (prompt[0].text !== "first") await hold;
+      return { stopReason: "end_turn" };
+    });
+    const read = () => server.sendRequest("fs/read_text_file", { path: __filename });
+    try {
+      const previous = thread.runStreamed("first");
+      while ((await previous.next()).value.type !== "turn_completed") { /* keep the generator open */ }
+      await new Promise(resolve => setImmediate(resolve));
+      const next = thread.runStreamed('read "' + __filename + '"');
+      await next.next();
+      await previous.return();
+      await expect(read()).resolves.toMatchObject({ content: expect.stringContaining("createPairedStreams") });
+      await expect(thread.runStreamed("overlap").next()).rejects.toThrow(/already running/i);
+      await next.return();
+      await expect(read()).rejects.toThrow(/outside workspace root/i);
+    } finally {
+      release();
+      await thread.close();
+      server.close();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test("ACP fs/write_text_file enforces supervised approval and blocks symlink / prefix escapes", async () => {
     const fs = require("fs");
     const os = require("os");

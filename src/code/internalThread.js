@@ -3,6 +3,7 @@
 // Embedded host for the same native coding runner used by standalone ucode.
 const { randomUUID } = require("crypto");
 const agent = require("./agent");
+const { loadConfig } = require("../config");
 const { buildPlanSetPayload } = require("../ui/agentPresentation");
 
 function sanitizeMessagesForProviderSwitch(messages = []) {
@@ -41,7 +42,7 @@ function createInternalCodingThread(options = {}) {
   const state = {
     workspaceRoot, ...resolved, engine: "ufoo-core",
     thinking: initialThinking,
-    permissionMode: String(options.permissionMode || process.env.UFOO_PERMISSION_MODE || "auto_edit").trim().toLowerCase(),
+    permissionMode: String(options.permissionMode || process.env.UFOO_PERMISSION_MODE || loadConfig(workspaceRoot).permissionMode || "auto_edit").trim().toLowerCase(),
     ...(typeof options.authorizeTool === "function" ? { authorizeTool: options.authorizeTool } : {}),
     context: agent.buildNlContext({ workspaceRoot, ...resolved }),
     nlMessages: [], sessionId: options.sessionId || `ucode-${randomUUID()}`,
@@ -75,6 +76,7 @@ function createInternalCodingThread(options = {}) {
     const publishPlan = () => push({ type: "plan", ...buildPlanSetPayload(state.executionState) });
     const callbacks = {
       signal: controller.signal,
+      userFilePaths: runOptions.userFilePaths,
       stepInput: runOptions.stepInput,
       runtimeContext: runOptions.workerAssignment?.binding?.missionId && runOptions.workerAssignment.binding.stepId
         ? { ...runOptions.runtimeContext, managedStep: true }
@@ -228,7 +230,6 @@ function createInternalCodingThread(options = {}) {
       const nextPerm = String(permissionMode || "").trim().toLowerCase();
       if (nextPerm) {
         state.permissionMode = nextPerm;
-        try { process.env.UFOO_PERMISSION_MODE = nextPerm; } catch {}
       }
     }
     return {

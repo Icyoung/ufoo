@@ -34,6 +34,17 @@ const EXECUTABLE_GRAPH_TOOLS = new Set([
   "artifact_read",
 ]);
 const CONTROL_PLANE_TOOLS = new Set(["plan_graph", "task_run"]);
+const FILE_TOOLS = new Set(["read", "read_image", "write", "edit"]);
+
+function dispatchOptions(tool, workspaceRoot, fileAccess) {
+  const options = { workspaceRoot, cwd: workspaceRoot };
+  if (fileAccess && FILE_TOOLS.has(tool)) {
+    const { mode, files } = fileAccess;
+    if (mode === "full_access" || (mode === "auto_edit" && files.size)) options.fileAccess = { mode, files };
+  }
+  return options;
+}
+
 function normalizeToolName(value = "") {
   const name = String(value || "").trim().toLowerCase();
   if (!CORE_TOOL_NAMES.has(name)) return "";
@@ -55,6 +66,7 @@ function runCoreToolUnlocked({
   tool = "",
   args = {},
   workspaceRoot = process.cwd(),
+  fileAccess,
   onToolEvent = null,
   sessionId = "",
   onArtifactPersisted = null,
@@ -104,6 +116,7 @@ function runCoreToolUnlocked({
           tool: nestedTool,
           args: nestedArgs,
           workspaceRoot,
+          fileAccess,
           onToolEvent,
           sessionId,
           onArtifactPersisted,
@@ -161,6 +174,7 @@ function runCoreToolUnlocked({
           tool: nestedTool,
           args: nestedArgs,
           workspaceRoot,
+          fileAccess,
           onToolEvent,
           sessionId,
           onArtifactPersisted,
@@ -223,7 +237,7 @@ function runCoreToolUnlocked({
     };
   }
 
-  const toolOptions = { workspaceRoot, cwd: workspaceRoot };
+  const toolOptions = dispatchOptions(normalizedTool, workspaceRoot, fileAccess);
   if (artifactNamespace !== "ucode") toolOptions.artifactNamespace = artifactNamespace;
   if ((normalizedTool === "artifact_read" || (normalizedTool === "bash" && safeArgs.background)) && sessionId) {
     toolOptions.sessionId = sessionId;
@@ -309,11 +323,8 @@ async function runCoreToolAsyncUnlocked(options = {}) {
     origin,
   });
 
-  const toolOptions = {
-    workspaceRoot,
-    cwd: workspaceRoot,
-    ...(options.backgroundId ? { backgroundId: options.backgroundId } : {}),
-  };
+  const toolOptions = dispatchOptions(normalizedTool, workspaceRoot, options.fileAccess);
+  if (options.backgroundId) toolOptions.backgroundId = options.backgroundId;
   if (artifactNamespace !== "ucode") toolOptions.artifactNamespace = artifactNamespace;
   if (signal) toolOptions.signal = signal;
   if ((normalizedTool === "artifact_read" || (normalizedTool === "bash" && safeArgs.background)) && sessionId) {

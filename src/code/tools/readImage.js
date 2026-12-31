@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { resolveWorkspacePath } = require("./common");
+const { resolveFilePath } = require("./fileAccess");
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -45,11 +45,7 @@ function runReadImageTool(input = {}, options = {}) {
     if (!filePath) {
       return { ok: false, error: "path is required" };
     }
-    const { workspaceRoot, resolved } = resolveWorkspacePath(
-      options.workspaceRoot,
-      filePath,
-      options.cwd,
-    );
+    const { workspaceRoot, resolved } = resolveFilePath(options, filePath, "read");
     const stat = fs.statSync(resolved);
     if (!stat.isFile()) {
       return { ok: false, error: `not a file: ${resolved}` };

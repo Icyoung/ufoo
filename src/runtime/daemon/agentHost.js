@@ -1,6 +1,7 @@
 "use strict";
 
 const { bindCatalog } = require("../../agents/capabilities/toolCatalog");
+const { createFileAccess, explicitFilePaths } = require("../../code/tools/fileAccess");
 
 const fs = require("fs");
 const path = require("path");
@@ -75,12 +76,10 @@ const VERIFICATION_EVIDENCE_TOOLS = new Set([
   "list_agents", "read_bus_summary", "read_prompt_history",
 ]);
 
-function createPermissionAuthorizer(root, explicitMode = "", explicitAuthorize = null) {
+function createPermissionAuthorizer(getMode, explicitAuthorize = null) {
   if (typeof explicitAuthorize === "function") return explicitAuthorize;
   return async ({ permissions = [] } = {}) => {
-    const cfg = loadConfig(root);
-    const mode = String(explicitMode || cfg.agentPermissionMode || process.env.UFOO_PERMISSION_MODE || cfg.permissionMode || "").trim().toLowerCase();
-    if (mode !== "supervised") return true;
+    if (getMode() !== "supervised") return true;
     return !permissions.some((perm) => SUPERVISED_MUTATING_PERMISSIONS.has(perm));
   };
 }
@@ -141,7 +140,11 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
     }, 15000);
     missionTimer.unref?.();
   }
-  const mainAuthorizeTool = createPermissionAuthorizer(root, permissionMode, authorizeTool);
+  const getMode = () => {
+    const cfg = loadConfig(root);
+    return String(permissionMode || cfg.agentPermissionMode || process.env.UFOO_PERMISSION_MODE || cfg.permissionMode || "").trim().toLowerCase();
+  };
+  const mainAuthorizeTool = createPermissionAuthorizer(getMode, authorizeTool);
   const missionEngine = !global
     ? (ports.missions || createMissionEngine({
       projectRoot: root,
@@ -566,6 +569,7 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
         ...(turnIndexHealthy ? {} : { indexUnavailable: true }),
         requestKind: request.runtimeEvent ? "system_wake" : request.report ? "worker-report" : request.parentTaskRunId ? "task-result" : "user",
         prompt: fullPromptText, toolBindings, catalog,
+        fileAccess: global ? undefined : createFileAccess(getMode, request.userFilePaths),
         ...(userContent ? { userContent } : {}),
         historyMessages: history,
         systemPrompt,
@@ -840,9 +844,16 @@ function createAgentHost({ projectRoot, provider, model, ports = {}, onEvent = (
       const runtime = getSession(sessionId);
       const normalizedAttachments = normalizeAttachmentList(attachments);
       const effectiveText = formatAttachmentPromptSummary(prompt, normalizedAttachments);
+      // Only the human prompt entry point may introduce external read grants.
+      // Never scan a rewritten router prompt, worker message or replay history.
+      const direct = !requestMeta.source || requestMeta.source === "chat-dialog";
+      const userFilePaths = global || !direct ? [] : requestMeta.via_global_router
+        ? (Array.isArray(requestMeta.routedUserFiles) ? requestMeta.routedUserFiles : [])
+        : explicitFilePaths(prompt);
       const accepted = runtime.submit({
         requestId,
         text: effectiveText,
+        ...(userFilePaths.length > 0 ? { userFilePaths } : {}),
         ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
         ...(requestMeta.source === "chat-dialog" && requestMeta.steer_task_run_id
           ? { steerTaskRunId: requestMeta.steer_task_run_id } : {}),

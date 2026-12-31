@@ -1220,6 +1220,80 @@ describe("project main agent host", () => {
     expect(JSON.stringify(claudeReq.messages)).toContain("alpha_token");
   });
 
+  test("main only shares files named by this user task, including routed input and excluding worker text", async () => {
+    const external = root + "-outside";
+    fs.mkdirSync(external);
+    const report = path.join(external, "BLK0-incident.md");
+    const counts = path.join(external, "syslog-counts.txt");
+    try {
+      fs.writeFileSync(report, "incident report");
+      fs.writeFileSync(counts, "log counts");
+      host = make({ permissionMode: "auto_edit" });
+      const fetchCalls = (id, files) => [
+        response(null, files.map((file, i) => call(id + i, "read_file", { path: file }))), response("done"),
+      ];
+      const replies = [...fetchCalls("direct", [report, counts]), ...fetchCalls("later", [report]),
+        ...fetchCalls("routed", [report, counts]), ...fetchCalls("bus", [report])];
+      global.fetch = jest.fn(async () => replies.shift());
+      await host.runPrompt({ prompt: "请读：" + report, requestMeta: { source: "chat-dialog" } });
+      await host.runPrompt({ prompt: "Continue" });
+      await host.runPrompt({ prompt: "Routed prompt also names " + counts,
+        requestMeta: { source: "chat-dialog", via_global_router: true, routedUserFiles: [report] } });
+      const runtime = host.getSession();
+      await runtime.wait(runtime.submit({ requestId: "worker-report", text: "Read " + report, requestMeta: { source: "bus" } }).taskRunId);
+      const results = Object.fromEntries(runtime.events().filter(e => e.type === "tool.completed").map(e => [e.toolCallId, e.result]));
+      expect(results.direct0).toMatchObject({ ok: true, content: "incident report" });
+      expect(results.routed0).toMatchObject({ ok: true, content: "incident report" });
+      for (const name of ["direct1", "later0", "routed1", "bus0"]) {
+        expect(results[name]).toMatchObject({ ok: false, error: "path escapes workspace root" });
+      }
+    } finally { fs.rmSync(external, { recursive: true, force: true }); }
+  });
+
+  test("an explicit file in a user correction becomes readable once the input is applied", async () => {
+    const file = root + "-external.txt";
+    fs.writeFileSync(file, "new input");
+    try {
+      let release, started;
+      const ready = new Promise(resolve => { started = resolve; });
+      global.fetch = jest.fn().mockImplementationOnce(() => new Promise(resolve => {
+        release = resolve;
+        started();
+      })).mockResolvedValueOnce(response(null, [call("steered-read", "read_file", { path: file })]))
+        .mockResolvedValueOnce(response("done"));
+      host = make({ permissionMode: "auto_edit" });
+      const work = host.runPrompt({ prompt: "Investigate" });
+      await ready;
+      const receipt = await host.runPrompt({ prompt: "Also read " + file,
+        requestMeta: { source: "chat-dialog", steer_task_run_id: "current" } });
+      release(response("First result"));
+      expect(receipt.payload.runtime.steering).toBe(true);
+      expect((await work).ok).toBe(true);
+      const log = host.getSession().events();
+      expect(log.find(e => e.type === "tool.completed" && e.toolCallId === "steered-read").result)
+        .toMatchObject({ ok: true, content: "new input" });
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  test("main applies the configured full_access mode and respects a subsequent downgrade", async () => {
+    const file = root + "-external.txt";
+    host = make();
+    const settings = require("../../../src/ui/settingsBridge");
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response(null, [call("external-write", "write_file", { path: file, content: "saved" })]))
+      .mockResolvedValueOnce(response("saved"))
+      .mockResolvedValueOnce(response(null, [call("external-read", "read_file", { path: file })]))
+      .mockResolvedValueOnce(response("blocked"));
+    try {
+      expect(settings.applySettingsPatch(root, { agent_permission_mode: "full_access" }).ok).toBe(true);
+      await host.runPrompt({ prompt: "Write the file" });
+      expect(fs.readFileSync(file, "utf8")).toBe("saved");
+      expect(settings.applySettingsPatch(root, { agent_permission_mode: "supervised" }).ok).toBe(true);
+      await host.runPrompt({ prompt: "Read " + file });
+      expect(host.getSession().events().find(e => e.type === "tool.completed" && e.toolCallId === "external-read").result.ok).toBe(false);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
   test("supervised permissionMode blocks mutating main tools while permitting reads", async () => {
     fs.writeFileSync(path.join(root, "notes.txt"), "safe content");
     global.fetch = jest.fn()

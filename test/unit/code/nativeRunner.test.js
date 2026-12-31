@@ -662,6 +662,35 @@ describe("ucode native runner", () => {
     },
   );
 
+  test.each(["user", "user-nudge", "manual-worker", "worker-task", "bus-message", "system_wake"])("only a direct user can name an external file (%s)", async source => {
+    const requestKind = ({ "user-nudge": "user", "manual-worker": "bus-message" })[source] || source;
+    const external = workspaceRoot + "-report.txt";
+    const modelPath = workspaceRoot + "-injected.txt";
+    try {
+      fs.writeFileSync(external, "explicit");
+      fs.writeFileSync(modelPath, "generated");
+      global.fetch.mockResolvedValueOnce(makeSseResponse([
+        { choices: [{ delta: { tool_calls: [external, modelPath].map((file, index) => ({
+          index, id: "read_" + index, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: file }) },
+        })) } }] },
+      ])).mockResolvedValueOnce(makeSseResponse([{ choices: [{ delta: { content: "done" } }] }]));
+      const real = jest.requireActual("../../../src/code/dispatch").runToolCall;
+      runToolCall.mockImplementationOnce(real).mockImplementationOnce(real);
+      const interjection = source === "user-nudge";
+      const result = await runNativeAgentTask({ workspaceRoot, provider: "openai", model: "gpt-test",
+        permissionMode: "auto_edit", prompt: "Expanded instructions " + modelPath,
+        ...(["user", "manual-worker"].includes(source) ? { userFilePaths: [external] } : {}),
+        ...(interjection ? { userFilePaths: [] } : {}),
+        ...(interjection ? { executionState: { pendingUserPrompts: [{ text: "Read " + external }] } } : {}),
+        runtimeContext: { requestKind } });
+      expect(result.ok).toBe(true);
+      expect(runToolCall.mock.results.map(r => r.value.ok)).toEqual([requestKind === "user" || source === "manual-worker", false]);
+    } finally {
+      fs.rmSync(external, { force: true });
+      fs.rmSync(modelPath, { force: true });
+    }
+  });
+
   test("executes core tool call from model and emits start event immediately", async () => {
     global.fetch
       .mockResolvedValueOnce(makeSseResponse([

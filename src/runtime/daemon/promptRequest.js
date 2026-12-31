@@ -6,6 +6,7 @@ const {
   consumeControllerInboxEntries,
 } = require("../../coordination/report/store");
 const { isGlobalControllerProjectRoot } = require("../projects");
+const { explicitFilePaths } = require("../../code/tools/fileAccess");
 
 function normalizeProjectRoute(route) {
   if (!route || typeof route !== "object") return null;
@@ -57,13 +58,15 @@ async function handlePromptRequest({
     if (typeof forwardProjectPrompt !== "function") {
       throw new Error("project forwarding is unavailable");
     }
+    const files = !requestMeta.via_global_router && (!requestMeta.source || requestMeta.source === "chat-dialog")
+      ? explicitFilePaths(text) : [];
     const routed = await forwardProjectPrompt({
       targetProjectRoot: route.project_root,
       targetProjectName: route.project_name,
       prompt: route.prompt || text,
       ...(attachments.length > 0 ? { attachments } : {}),
       routeReason: route.reason,
-      requestMeta,
+      requestMeta: files.length ? { ...requestMeta, routedUserFiles: files } : requestMeta,
     });
     if (!routed || routed.ok !== true) {
       throw new Error(routed?.error || "project forward failed");

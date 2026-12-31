@@ -3,7 +3,7 @@
 const WRITE_TOOL_NAME = "write";
 
 function getWriteToolDescription() {
-  return `Write content to a file in the workspace.
+  return `Write content to a file. Writing outside the workspace requires Full Access.
 
 Usage notes:
 - Overwrites the existing file by default. Use append: true to append instead.

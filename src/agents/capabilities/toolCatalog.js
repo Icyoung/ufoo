@@ -122,8 +122,8 @@ function declare({ name, parameters, description }) {
   switch (name) {
     case "write": return ["overwrite", "append"].map(mode => ({
       name: mode === "overwrite" ? "write_file" : "files.append", fixed: { mode }, defaults: { mode: "overwrite" }, omit: ["append"], allowNested: true,
-      description: (mode === "overwrite" ? "Create or overwrite a workspace text file." : "Append text to a workspace file.")
-        + " Prefer edit_file for small changes. Never write secrets or credentials.",
+      description: (mode === "overwrite" ? "Create or overwrite a text file." : "Append text to a file.")
+        + " External writes require Full Access. Prefer edit_file for small changes. Never write secrets or credentials.",
     }));
     case "bash": return [
       { name: "exec_command", fixed: { action: "run" }, defaults: { action: "run" }, fields: ["command", "timeoutMs", "background", "startupWaitMs", "wake"],

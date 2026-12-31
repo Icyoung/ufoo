@@ -3,10 +3,10 @@
 const READ_TOOL_NAME = "read";
 
 function getReadToolDescription() {
-  return `Read a text file from the workspace.
+  return `Read a text file.
 
 Usage notes:
-- The path parameter is relative to the workspace root.
+- Use a workspace-relative path or the exact absolute path named by the user. External access follows the host permission mode.
 - By default reads the entire file. Files larger than ~4MB are only partially read from the start; in that case truncated is true.
 - Use startLine and endLine to read specific line ranges.
 - Use maxBytes to limit the amount of data returned (default ~200KB).

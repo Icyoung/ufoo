@@ -1,5 +1,6 @@
 const fs = require("fs");
-const { resolveWorkspacePath, ensureParentDir } = require("./common");
+const { ensureParentDir } = require("./common");
+const { resolveFilePath } = require("./fileAccess");
 
 function runWriteTool(input = {}, options = {}) {
   try {
@@ -7,7 +8,7 @@ function runWriteTool(input = {}, options = {}) {
     const content = String(input.content || "");
     const mode = String(input.mode || "").trim().toLowerCase();
     const append = mode === "append" || input.append === true;
-    const { workspaceRoot, resolved } = resolveWorkspacePath(options.workspaceRoot, filePath, options.cwd);
+    const { workspaceRoot, resolved } = resolveFilePath(options, filePath, "write");
     ensureParentDir(resolved);
     if (append) {
       fs.appendFileSync(resolved, content, "utf8");

@@ -14,6 +14,7 @@ const { readJSON } = require("../../coordination/bus/utils");
 const { createActivityStatePublisher } = require("../activity/activityStatePublisher");
 const { createActivityTracker } = require("../activity/activityTracker");
 const { normalizeTraceContext } = require("../runtime/protocol/traceContext");
+const { explicitFilePaths } = require("../../code/tools/fileAccess");
 const { AUTOMATIC_REPORT_GUIDANCE } = require("../prompts/reporting");
 const { claimExecution, executionState } = require("../../coordination/missions/execution");
 const { buildRunObservation, observationFingerprint } = require("../runtime/protocol/runObservation");
@@ -315,6 +316,7 @@ function createWorkerStepInput(projectRoot, subscriber, taskRunId, emitSurface) 
       return claims.map(({ event }) => ({
         id: `bus-${event.seq}`,
         content: buildStepInputContent(event.data.message, event.data.attachments, projectRoot),
+        userFilePaths: explicitFilePaths(event.data.message),
       }));
     },
     acknowledge() {
@@ -561,6 +563,8 @@ async function handleEvent(
       },
       prompt,
       userMessage: evt.data.message,
+      userFilePaths: (provider === "ucode" || isAcpAgentType(provider) || provider === "agy-cli") && isWorkerUserInput(evt)
+        ? explicitFilePaths(evt.data.message) : [],
       attachments: incomingAttachments,
       busSender,
       emitStreamDelta,
@@ -653,6 +657,7 @@ async function handleThreadedEvent({
   incomingWorkflowMeta = {},
   prompt,
   userMessage = "",
+  userFilePaths = [],
   attachments = [],
   busSender,
   emitStreamDelta,
@@ -682,6 +687,7 @@ async function handleThreadedEvent({
       runtimeContext,
       ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
       ...(provider === "ucode" ? { userInput: userMessage } : {}),
+      ...(userFilePaths.length ? { userFilePaths } : {}),
       ...(stepInput && { stepInput }),
       ...(workerAssignment && { workerAssignment }),
     })) {

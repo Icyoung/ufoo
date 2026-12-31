@@ -149,6 +149,7 @@ function shouldEarlyExitStep(step, stepResult = {}) {
  */
 async function runDecomposedTask({
   task,
+  userFilePaths = [],
   onProgress,
   onToolEvent,
   signal,
@@ -237,6 +238,7 @@ async function runDecomposedTask({
         permissionMode: state?.permissionMode || "",
         authorizeTool: authorizeTool || state?.authorizeTool || null,
         prompt: stepPrompt,
+        userFilePaths,
         systemPrompt: stepSystemPrompt,
         systemBlocks: stepSystemBlocks,
         messages: stepMessages,

@@ -248,6 +248,23 @@ describe("agent internalRunner stream forwarding", () => {
     expect(threadRuntime.thread.runStreamed.mock.calls[0][0]).toContain("task body");
   });
 
+  test.each([
+    ["ufoo-agent", "chat-direct", true],
+    ["ufoo-agent", "ufoo-desktop-handoff", false],
+    ["ucode:peer", "chat-direct", false],
+  ])("file grants require a direct user message (%s, %s)", async (publisher, source, permitted) => {
+    const root = makeProjectWithAgent("ucode:target");
+    const runStreamed = jest.fn(async function* () { yield { type: "text_delta", delta: "done" }; });
+    const file = path.join(root, "report.txt");
+    try {
+      await handleEvent(root, "ucode", "ucode", "", "ucode:target", "peer",
+        { publisher, target: "ucode:target", data: { message: "Read " + file, source } },
+        { enqueue: jest.fn(), flush: jest.fn(async () => {}) }, [], { enabled: true, thread: { runStreamed } },
+        "Bootstrap /tmp/other.txt");
+      expect(runStreamed.mock.calls[0][1].userFilePaths || []).toEqual(permitted ? [file] : []);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   test("wraps chat-direct thread prompts with manual envelope", async () => {
     const projectRoot = makeProjectWithAgent("codex:target");
     const busSender = { enqueue: jest.fn(), flush: jest.fn(async () => {}) };

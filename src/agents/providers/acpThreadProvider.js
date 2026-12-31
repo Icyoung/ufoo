@@ -10,39 +10,13 @@ const { loadAttachmentModelContext } = require("../../runtime/attachments");
 
 const ACP_PROTOCOL_VERSION = 1;
 
-function isPathWithinRoot(root, target) {
-  const normalizedRoot = path.resolve(root);
-  const normalizedTarget = path.resolve(target);
-  return normalizedTarget === normalizedRoot
-    || normalizedTarget.startsWith(`${normalizedRoot}${path.sep}`);
-}
+const { createFileAccess, explicitFilePaths, resolveFilePath } = require("../../code/tools/fileAccess");
 
-function realpathOrNull(value) {
-  try {
-    return fs.realpathSync(value);
-  } catch {
-    return null;
-  }
-}
-
-function realpathNearestExisting(value) {
-  let current = path.resolve(value);
-  for (;;) {
-    const real = realpathOrNull(current);
-    if (real) return real;
-    const parent = path.dirname(current);
-    if (parent === current) return null;
-    current = parent;
-  }
-}
-
-const { resolveWorkspacePath } = require("../../code/tools/common");
-
-function resolveSafeAcpWorkspacePath(cwd, targetPath) {
+function resolveSafeAcpWorkspacePath(cwd, targetPath, fileAccess, operation) {
   const raw = String(targetPath || "").trim();
   if (!raw) throw new Error("Path is required");
   try {
-    return resolveWorkspacePath(String(cwd || process.cwd()), raw).resolved;
+    return resolveFilePath({ workspaceRoot: cwd, fileAccess }, raw, operation).resolved;
   } catch (err) {
     if (err && /escapes workspace root/i.test(String(err.message || ""))) {
       throw new Error("Path outside workspace root");
@@ -476,7 +450,7 @@ class AcpThread {
     });
 
     conn.onRequest("fs/read_text_file", async (params = {}) => {
-      const requested = resolveSafeAcpWorkspacePath(this.cwd, params.path);
+      const requested = resolveSafeAcpWorkspacePath(this.cwd, params.path, this.activeFileAccess, "read");
       const raw = fs.readFileSync(requested, "utf8");
       if (Number.isInteger(params.line) || Number.isInteger(params.limit)) {
         const lines = raw.split(/\r?\n/);
@@ -488,7 +462,7 @@ class AcpThread {
     });
 
     conn.onRequest("fs/write_text_file", async (params = {}) => {
-      const requested = resolveSafeAcpWorkspacePath(this.cwd, params.path);
+      const requested = resolveSafeAcpWorkspacePath(this.cwd, params.path, this.activeFileAccess, "write");
       if (this.permissionMode === "supervised") {
         if (!this.onPermissionRequest) {
           throw new Error("Permission denied: supervised mode requires approval for fs/write_text_file");
@@ -520,7 +494,7 @@ class AcpThread {
       }
       fs.mkdirSync(path.dirname(requested), { recursive: true });
       // Re-verify canonical realpath right before writing to guard against symlink races
-      const verified = resolveSafeAcpWorkspacePath(this.cwd, params.path);
+      const verified = resolveSafeAcpWorkspacePath(this.cwd, params.path, this.activeFileAccess, "write");
       fs.writeFileSync(verified, String(params.content ?? ""), "utf8");
       return {};
     });
@@ -528,6 +502,8 @@ class AcpThread {
 
   async *runStreamed(input, opts = {}) {
     const conn = await this._ensureConnection();
+    opts.signal?.throwIfAborted?.();
+    if (this.activePush) throw new Error("ACP thread is already running");
     const queue = [];
     let wake = null;
     let done = false;
@@ -548,14 +524,13 @@ class AcpThread {
     this.activePush = push;
 
     const onAbort = () => {
+      if (this.activePush !== push) return;
+      this.activeFileAccess = null;
       if (this.sessionId && conn && !conn.closed) {
         conn.sendNotification("session/cancel", { sessionId: this.sessionId });
       }
     };
-    if (opts.signal) {
-      if (opts.signal.aborted) onAbort();
-      else opts.signal.addEventListener("abort", onAbort, { once: true });
-    }
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
 
     if (this.sessionId && this._announcedSessionId !== this.sessionId) {
       this._announcedSessionId = this.sessionId;
@@ -593,6 +568,9 @@ class AcpThread {
     }
     promptBlocks.push({ type: "text", text: promptText });
 
+    const userInput = !opts.workerAssignment && (!opts.runtimeContext || opts.runtimeContext.requestKind === "user");
+    this.activeFileAccess = createFileAccess(() => this.permissionMode,
+      opts.userFilePaths ?? (userInput ? explicitFilePaths(input) : []));
     const promptPromise = conn.sendRequest("session/prompt", {
       sessionId: this.sessionId,
       prompt: promptBlocks,
@@ -608,7 +586,10 @@ class AcpThread {
       failure = err;
     }).finally(() => {
       done = true;
-      this.activePush = null;
+      if (this.activePush === push) {
+        this.activeFileAccess = null;
+        this.activePush = null;
+      }
       if (opts.signal) opts.signal.removeEventListener("abort", onAbort);
       if (wake) {
         wake();
@@ -629,11 +610,14 @@ class AcpThread {
       await promptPromise;
       if (failure) throw failure;
     } finally {
-      this.activePush = null;
+      // The consumer may finish draining this queue after the next prompt
+      // has started. Only cancel a still-pending request owned by this turn.
+      if (!done) onAbort();
     }
   }
 
   async close() {
+    this.activeFileAccess = null;
     this.activePush = null;
     if (this.conn) {
       this.conn.close();

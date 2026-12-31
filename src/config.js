@@ -107,6 +107,25 @@ function normalizePermissionMode(value) {
   return DEFAULT_CONFIG.permissionMode;
 }
 
+// A checkout may request less access. Only user-owned settings can grant
+// more access, including to the project main agent.
+function projectPermissions(repo, workspace, global) {
+  const order = ["supervised", "auto_edit", "full_access"];
+  const limit = (mode, requested) => {
+    if (!requested) return mode;
+    const next = normalizePermissionMode(requested);
+    return order.indexOf(next) < order.indexOf(mode) ? next : mode;
+  };
+  const permissionMode = Object.hasOwn(workspace, "permissionMode")
+    ? normalizePermissionMode(workspace.permissionMode)
+    : limit(normalizePermissionMode(global.permissionMode), repo.permissionMode);
+  const agentPermissionMode = workspace.agentPermissionMode
+    ? normalizePermissionMode(workspace.agentPermissionMode)
+    : limit(permissionMode, repo.agentPermissionMode);
+  return { permissionMode, agentPermissionMode: workspace.agentPermissionMode || agentPermissionMode !== permissionMode
+    ? agentPermissionMode : "" };
+}
+
 function normalizeWorkerAgentSpec(value = "") {
   const raw = String(value || "").trim().toLowerCase();
   if (!raw) return "";
@@ -394,12 +413,7 @@ function loadConfig(projectRoot) {
       worktreePolicy: normalizeWorktreePolicy(
         Object.prototype.hasOwnProperty.call(raw, "worktreePolicy") ? raw.worktreePolicy : globalRaw.worktreePolicy
       ),
-      permissionMode: normalizePermissionMode(
-        Object.prototype.hasOwnProperty.call(raw, "permissionMode") ? raw.permissionMode : globalRaw.permissionMode
-      ),
-      agentPermissionMode: Object.prototype.hasOwnProperty.call(raw, "agentPermissionMode") && raw.agentPermissionMode
-        ? normalizePermissionMode(raw.agentPermissionMode)
-        : "",
+      ...projectPermissions(repoRaw, workspaceRaw, globalRaw),
       defaultWorkerAgent: normalizeDefaultWorkerAgent(
         Object.prototype.hasOwnProperty.call(raw, "defaultWorkerAgent") && normalizeWorkerAgentSpec(raw.defaultWorkerAgent)
           ? raw.defaultWorkerAgent

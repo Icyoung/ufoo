@@ -35,7 +35,7 @@ function buildCoreToolSpecs() {
           properties: {
             path: {
               type: "string",
-              description: "Workspace-relative path to a png, jpeg, gif, or webp image.",
+              description: "Workspace-relative or permitted absolute path to a png, jpeg, gif, or webp image.",
             },
           },
           required: ["path"],

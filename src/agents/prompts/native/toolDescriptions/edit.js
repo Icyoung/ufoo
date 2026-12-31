@@ -3,7 +3,7 @@
 const EDIT_TOOL_NAME = "edit";
 
 function getEditToolDescription() {
-  return `Replace text in a file in the workspace using exact string matching.
+  return `Replace text in a file using exact string matching. Editing outside the workspace requires Full Access.
 
 Usage notes:
 - You must read the file first before editing. This tool will produce incorrect results if you guess at file contents.

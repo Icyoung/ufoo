@@ -3,6 +3,7 @@ const path = require("path");
 const { randomUUID } = require("crypto");
 const { runToolCall } = require("./dispatch");
 const { runNativeAgentTask } = require("./nativeRunner");
+const { explicitFilePaths } = require("./tools/fileAccess");
 const { resolveTaskTimeoutMs: resolveNlTaskTimeoutMs, DEFAULT_TASK_TIMEOUT_MS: DEFAULT_NL_TASK_TIMEOUT_MS } = require("../agents/runtime/core/executionBudget");
 const { runDecomposedTask } = require("./taskDecomposer");
 const { loadConfig, defaultAgentModelForProvider, sameModelProvider } = require("../config");
@@ -521,6 +522,14 @@ function dismissWorkerQuestion(state, executionId) {
   return true;
 }
 
+function inputFiles(text, options) {
+  // The worker host distinguishes manual UI input from the bus envelope.
+  if (options.userFilePaths) return options.userFilePaths;
+  const ctx = options.runtimeContext || {};
+  if (ctx.managedStep || (ctx.requestKind ? ctx.requestKind !== "user" : ctx.taskRunId)) return [];
+  return explicitFilePaths(text);
+}
+
 async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
   const taskText = String(task || "").trim();
   if (!taskText) {
@@ -696,6 +705,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
       permissionMode: state.permissionMode || "",
       authorizeTool: options.authorizeTool || state.authorizeTool || null,
       prompt: effectiveTaskPrompt,
+      userFilePaths: inputFiles(taskText, options),
       ...(Array.isArray(options.attachments) && options.attachments.length > 0
         ? { attachments: options.attachments }
         : {}),
@@ -769,6 +779,7 @@ async function runNaturalLanguageTask(task = "", state = {}, options = {}) {
         requestKind: parent.requestKind || "user" };
       const decomposedResult = await runDecomposedTask({
         task: effectiveTaskPrompt,
+        userFilePaths: inputFiles(taskText, options),
         timeoutMs,
         onProgress: options.onProgress,
         onToolEvent: (event) => {
@@ -1297,6 +1308,7 @@ async function resumeAfterUserInteraction(answerText = "", state = {}, options =
     permissionMode: state.permissionMode || "",
     authorizeTool: options.authorizeTool || state.authorizeTool || null,
     prompt: "",
+    userFilePaths: inputFiles(answerText, options),
     systemPrompt: systemContext,
     systemBlocks: assembled.systemBlocks || null,
     messages,

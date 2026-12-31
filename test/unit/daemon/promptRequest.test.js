@@ -93,6 +93,15 @@ describe("main agent prompt requests", () => {
     expect(h.response()).toMatchObject({ type: IPC_RESPONSE_TYPES.ERROR, error: "project offline" });
     expect(listControllerInboxEntries(root, "ufoo-agent")).toHaveLength(1);
   });
+  test("global routing forwards file references from the original input alone", async () => {
+    isGlobalControllerProjectRoot.mockReturnValue(true);
+    const file = path.join(root, "incident report.md");
+    const forwardProjectPrompt = jest.fn().mockResolvedValue({ ok: true, payload: {} });
+    const h = harness({ req: { text: '请读 "' + file + '"', request_meta: { source: "chat-dialog" } }, forwardProjectPrompt });
+    h.runMainAgent.mockResolvedValue({ ok: true, payload: { project_route: { project_root: root, prompt: "Read /tmp/extra" } } });
+    expect(await handlePromptRequest(h.options)).toBe(true);
+    expect(forwardProjectPrompt.mock.calls[0][0].requestMeta.routedUserFiles).toEqual([file]);
+  });
   test("global answers never execute or expose project-local dispatch and ops", async () => {
     isGlobalControllerProjectRoot.mockReturnValue(true);
     const h = harness();

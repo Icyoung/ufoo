@@ -23,6 +23,7 @@ const { createImageBindings } = require("../agents/providers/imageGeneration");
 const codingProfile = require("../agents/profiles/coding");
 const { loadConfig, defaultAuxModelForProvider, sameModelProvider } = require("../config");
 const { runCoreToolAsync } = require("./tools/executor");
+const { createFileAccess, explicitFilePaths } = require("./tools/fileAccess");
 const { sanitizeModelMessages } = require("./context/assembler");
 const { retireMessageImages } = require("../agents/providers/transports/visionBlocks");
 const { executionDeadline, resolveToolBudget, DEFAULT_TASK_TIMEOUT_MS } = require("../agents/runtime/core/executionBudget");
@@ -156,7 +157,10 @@ async function runNativeLoop(options = {}) {
       createCodingCapability({
         editBudget: budgetMs < DEFAULT_NATIVE_TIMEOUT_MS ? { budgetMs, deadlineAt } : null,
       }),
-      createPlanningCapability({ directStep: isDirectMissionStep(options, options.executionState) }),
+      createPlanningCapability({
+        directStep: isDirectMissionStep(options, options.executionState),
+        onUserPrompt: text => options.fileAccess?.include(explicitFilePaths(text)),
+      }),
       createSkillsCapability(),
       createTurnRecallCapability({ projectRoot: options.workspaceRoot }, { defaultNamespace: "ucode" }),
       createBrowserCapability(),
@@ -230,6 +234,7 @@ async function runNativeAgentTask({
   review = null,
   workspaceRoot = process.cwd(),
   prompt = "",
+  userFilePaths,
   attachments = [],
   systemPrompt = "",
   systemBlocks = null,
@@ -342,6 +347,10 @@ async function runNativeAgentTask({
     }
 
     const productConfig = loadConfig(workspaceRoot);
+    const mode = String(permissionMode || process.env.UFOO_PERMISSION_MODE || productConfig.permissionMode || "auto_edit").trim().toLowerCase();
+    const directUser = requestKind === "user" && !runtimeContext.managedStep;
+    const fileAccess = review ? undefined
+      : createFileAccess(mode, userFilePaths ?? (directUser ? explicitFilePaths(promptText) : []));
     const effectivePolicy = {
       ...(productConfig.context && typeof productConfig.context === "object" ? productConfig.context : {}),
       ...(contextPolicy && typeof contextPolicy === "object" ? contextPolicy : {}),
@@ -508,7 +517,8 @@ async function runNativeAgentTask({
       toolBindings: mergedToolBindings,
       catalogPolicy: effectivePolicy,
       runtimeHooks,
-      permissionMode,
+      permissionMode: mode,
+      fileAccess,
       authorizeTool,
       transport,
       workspaceRoot,

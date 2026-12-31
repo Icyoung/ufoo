@@ -7,10 +7,10 @@
 const READ_IMAGE_TOOL_NAME = "read_image";
 
 function getReadImageToolDescription() {
-  return `Read an image file from the workspace so the model can see it.
+  return `Read an image file so the model can see it.
 
 Usage notes:
-- The path parameter is relative to the workspace root.
+- Use a workspace-relative path or the exact absolute path named by the user. External access follows the host permission mode.
 - Supports png, jpeg, gif, and webp. Max size ~5MB.
 - Use this instead of read for screenshots, UI mocks, diagrams, and other binary images.
 - Text files still use read. Do not call read_image on non-image files.
