@@ -169,9 +169,10 @@ async function requestDaemon(projectRoot, payload, options = {}) {
           finish(err);
           return;
         }
-        const matches = payload.type === "agent_runtime"
-          ? response.type === "runtime_result" && (!payload.request_id || response.request_id === payload.request_id)
-          : response.type === "response";
+        const expectedType = payload.type === "agent_runtime" ? "runtime_result"
+          : payload.type === "bus_send" ? "bus_send_ok" : "response";
+        const matches = response.type === expectedType
+          && (expectedType === "response" || !payload.request_id || response.request_id === payload.request_id);
         if (matches) {
           finish(null, options.fullResponse ? response : (response.data || {}));
           return;

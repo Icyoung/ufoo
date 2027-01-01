@@ -366,7 +366,8 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
       }
       if (host.validateAnswer) await host.validateAnswer(task, answer);
       store.transaction((current) => {
-        if (current.tasks[task.taskRunId].status !== "waiting_user") throw new Error("interaction already answered");
+        const pending = current.tasks[task.taskRunId];
+        if (pending?.status !== "waiting_user" || pending.interactionId !== interactionId) throw new Error("interaction already answered");
         return [{ type: "interaction.answered", taskRunId: task.taskRunId, interactionId, answer }];
       });
       startPump();
@@ -384,6 +385,9 @@ function createAgentRuntime({ profile, transport, capabilities, host = {}, defau
         ) || null;
       }
       if (!task) throw new Error("task not found");
+      if (reason === "interaction_dismissed" && (task.status !== "waiting_user" || task.interactionId !== interactionId)) {
+        throw new Error("interaction is no longer pending");
+      }
       const targetId = task.taskRunId;
       hooks?.cancelOwner(targetId);
       const cancelAtIso = new Date().toISOString();

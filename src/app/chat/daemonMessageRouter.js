@@ -124,7 +124,10 @@ function createDaemonMessageRouter(options = {}) {
       }
       if (["task.failed", "task.interrupted"].includes(event.type)) logMessage("error", escapeBlessed(`${runtimeLabel()}: ${event.error || event.type}`));
       if (event.type === "task.paused") {
-        showInteraction(event.result?.executionState?.pendingUserInteraction, { sessionId: event.sessionId, taskRunId: event.taskRunId });
+        showInteraction(event.result?.executionState?.pendingUserInteraction, {
+          sessionId: event.sessionId, taskRunId: event.taskRunId,
+          ...(event.projectRoot && { projectRoot: event.projectRoot }),
+        });
       } else if (typeof onInteractionClear === "function") {
         onInteractionClear({ id: event.interactionId || "", sessionId: event.sessionId, taskRunId: event.taskRunId });
       }
@@ -267,19 +270,21 @@ function createDaemonMessageRouter(options = {}) {
 
     updateDashboard(data);
     const liveInteractions = [];
+    const projectRoot = data.projectRoot || data.project_root;
+    function addLiveInteraction(task, sessionId) {
+      const context = { sessionId, taskRunId: task.taskRunId, ...(projectRoot && { projectRoot }) };
+      liveInteractions.push({ ...task.interaction, ...context });
+      showInteraction(task.interaction, context);
+    }
     for (const session of data.agent_runtime?.sessions || []) {
       for (const task of session.tasks || []) {
         if (!task?.interaction || (task.status && task.status !== "waiting_user")) continue;
-        const item = { ...task.interaction, sessionId: session.sessionId, taskRunId: task.taskRunId };
-        liveInteractions.push(item);
-        showInteraction(task.interaction, { sessionId: session.sessionId, taskRunId: task.taskRunId });
+        addLiveInteraction(task, session.sessionId);
       }
     }
     for (const task of data.agent_runtime?.children || []) {
       if (!task?.interaction || (task.status && task.status !== "waiting_user")) continue;
-      const item = { ...task.interaction, sessionId: task.sessionId, taskRunId: task.taskRunId };
-      liveInteractions.push(item);
-      showInteraction(task.interaction, { sessionId: task.sessionId, taskRunId: task.taskRunId });
+      addLiveInteraction(task, task.sessionId);
     }
     if (typeof onInteractionsSync === "function" && data.agent_runtime) {
       onInteractionsSync(liveInteractions);

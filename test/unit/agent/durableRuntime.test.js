@@ -168,6 +168,8 @@ describe("durable shared runtime", () => {
       host: { sessionStore: store },
     });
     runtimes.push(runtime);
+    expect(() => runtime.cancel({ taskRunId: "paused-1", interactionId: "old-question", reason: "interaction_dismissed" }))
+      .toThrow("interaction is no longer pending");
     expect(runtime.snapshot().tasks["paused-1"].status).toBe("waiting_user");
     expect(runtime.cancel({ interactionId: "ui_question_1", reason: "user_cancel" })).toEqual({
       taskRunId: "paused-1",

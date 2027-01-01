@@ -165,7 +165,8 @@ function ApprovalCard({
           </p>
         )}
 
-        {error && <div role="alert" className="text-xs text-ui-rose-300">{error}</div>}
+        {submitting && <div role="status" className="text-xs text-zinc-400">{t("Sending response…")}</div>}
+        {error && <div role="alert" className="break-words text-xs text-ui-rose-300">{error}</div>}
         {interaction.blocker?.draining && (
           <div role="status" className="text-xs text-ui-amber-300">{t("Waiting for the current check to stop")}</div>
         )}
@@ -190,17 +191,17 @@ function ApprovalCard({
                 </button>
               ))}
             </div>
-          ) : (
+          ) : kind === "approval" ? (
             <button
               type="button"
               disabled={submitting}
-              onClick={() => void handleAction("allow", false)}
+              onClick={() => void handleAction("yes", false)}
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-[13.5px] font-semibold text-zinc-950 shadow-[0_6px_20px_rgba(16,185,129,0.28)] hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-45 transition-all cursor-pointer"
             >
               <Check size={16} weight="bold" />
               <span>{t("Allow")}</span>
             </button>
-          )}
+          ) : null}
 
           <div className="flex items-center gap-2">
             <button
@@ -264,6 +265,45 @@ function ApprovalCard({
   );
 }
 
+function useInboxItems() {
+  const { state } = useWorkspace();
+  const items: PendingInteraction[] = useMemo(() => {
+    if (state.pendingInteractions.length > 0) return state.pendingInteractions;
+    return state.pendingInteraction ? [state.pendingInteraction] : [];
+  }, [state.pendingInteractions, state.pendingInteraction]);
+
+  const waitingOtherProjects: ProjectTreeNode[] = useMemo(
+    () =>
+      state.projects.filter(
+        (p) => p.waitingUser && p.root !== state.activeRoot && !items.some(item => item.projectRoot === p.root)
+      ),
+    [state.projects, state.activeRoot, items]
+  );
+  return { items, waitingOtherProjects };
+}
+
+export function ApprovalInboxButton({ mobile = false }: { mobile?: boolean }) {
+  const { dispatch } = useWorkspace();
+  const { items, waitingOtherProjects } = useInboxItems();
+  const count = items.length + waitingOtherProjects.length;
+  if (!count) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: true })}
+      title={t("Open Approval Inbox")}
+      aria-label={`${t("Open Approval Inbox")} (${count})`}
+      aria-haspopup="dialog"
+      className={`inline-flex items-center justify-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 font-semibold text-ui-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer ${
+        mobile ? "h-10 min-w-10 text-xs" : "py-0.5 text-[10.5px]"
+      }`}
+    >
+      <BellSimple size={mobile ? 16 : 11} weight="fill" />
+      <span className="font-mono">{count}</span>
+    </button>
+  );
+}
+
 export function ApprovalInbox({
   onCloseModal,
 }: {
@@ -278,18 +318,7 @@ export function ApprovalInbox({
     notifyToast,
   } = useWorkspace();
 
-  const items: PendingInteraction[] = useMemo(() => {
-    if (state.pendingInteractions.length > 0) return state.pendingInteractions;
-    return state.pendingInteraction ? [state.pendingInteraction] : [];
-  }, [state.pendingInteractions, state.pendingInteraction]);
-
-  const waitingOtherProjects: ProjectTreeNode[] = useMemo(
-    () =>
-      state.projects.filter(
-        (p) => p.waitingUser && p.root !== state.activeRoot && !items.some(item => item.projectRoot === p.root)
-      ),
-    [state.projects, state.activeRoot, items]
-  );
+  const { items, waitingOtherProjects } = useInboxItems();
 
   const resolveProjectLabel = (root?: string): string => {
     const target = root || state.activeRoot;

@@ -335,6 +335,8 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
     // Capture daemon requests + keep the persistent daemonConnection socket handle to push interaction requests
     const daemonRequests = [];
     let promptDaemonSocket = null;
+    let acknowledgeResume;
+    const resumeReceived = new Promise((resolve) => { acknowledgeResume = resolve; });
     const daemonSock = path.join(tmp, "ufoo.sock");
     const fakeDaemon = net.createServer((socket) => {
       socket.on("error", (err) => {
@@ -369,6 +371,18 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
             socket.write(`${JSON.stringify({
               type: "response",
               data: { recoverable: { recoverable: [], groups: [] } },
+            })}\n`);
+          } else if (req.type === "agent_runtime" && req.operation === "resume") {
+            if (req.answer === "bad") {
+              socket.write(`${JSON.stringify({ type: "error", request_id: req.request_id, error: "Invalid choice" })}\n`);
+            } else {
+              acknowledgeResume(() => socket.write(`${JSON.stringify({
+                type: "runtime_result", request_id: req.request_id, data: { accepted: true, taskRunId: req.task_run_id },
+              })}\n`));
+            }
+          } else if (req.type === "agent_runtime" && req.operation === "cancel") {
+            socket.write(`${JSON.stringify({
+              type: "runtime_result", request_id: req.request_id, data: { status: "cancelled", taskRunId: req.task_run_id },
             })}\n`);
           } else if (req.type === "prompt") {
             promptDaemonSocket = socket;
@@ -518,17 +532,41 @@ describe("Phase 5 End-to-End Integration: Remote E2EE Client <-> ufoo-online <->
       expect(Array.isArray(interactionEvt.payload.queue)).toBe(true);
       expect(interactionEvt.payload.queue.length).toBeGreaterThanOrEqual(1);
 
-      const approveRes = await remoteClient.sendCommand("interaction.respond", {
+      const beforeAnswer = remoteClient.events.length;
+      const rejected = await remoteClient.sendCommand("interaction.respond", { id: "int-approve-77", text: "bad" });
+      expect(rejected).toMatchObject({ ok: false, error: "Invalid choice" });
+      const approval = remoteClient.sendCommand("interaction.respond", {
         id: "int-approve-77",
         text: "1",
       });
-      expect(approveRes.ok).toBe(true);
+      const acknowledge = await resumeReceived;
+      expect(remoteClient.events.slice(beforeAnswer).some(e => e.name === "interaction.clear")).toBe(false);
+
+      // A second question for the same task can arrive before the first reply's receipt.
+      promptDaemonSocket.write(`${JSON.stringify({
+        type: "runtime_event",
+        data: {
+          type: "task.paused", agentId: "ufoo-agent", projectRoot: fs.realpathSync(projectDir),
+          sessionId: "main-default", taskRunId: "run-e2e-1", sequence: 3,
+          result: { executionState: { pendingUserInteraction: { id: "int-next", kind: "choice", prompt: "Next?" } } },
+        },
+      })}\n`);
+      await remoteClient.waitForEvent(e => e.name === "interaction.request" && e.payload.queue?.some(i => i.id === "int-next"));
+      acknowledge();
+      expect(await approval).toMatchObject({ ok: true, interaction_id: "int-approve-77" });
+      await remoteClient.waitForEvent(e => e.name === "interaction.request" && e.payload.id === "int-next");
 
       const resumeReq = daemonRequests.find(
-        (r) => r.type === "agent_runtime" && r.operation === "resume" && r.interaction_id === "int-approve-77"
+        (r) => r.type === "agent_runtime" && r.operation === "resume" && r.answer === "1"
       );
-      expect(resumeReq).toBeDefined();
-      expect(resumeReq.answer).toBe("1");
+      expect(resumeReq).toMatchObject({
+        request_id: expect.any(String), interaction_id: "int-approve-77", task_run_id: "run-e2e-1",
+        session_id: "main-default", project_root: fs.realpathSync(projectDir),
+      });
+      expect(await remoteClient.sendCommand("interaction.respond", { id: "int-next", cancelled: true }))
+        .toMatchObject({ ok: true, interaction_id: "int-next" });
+      expect(await remoteClient.sendCommand("interaction.respond", { id: "int-approve-77", text: "1" }))
+        .toMatchObject({ ok: false });
 
       // 6. Disconnect & reconnect remote client -> verify ui.events.since catches up missed seqs!
       const lastSeqBeforeDrop = Math.max(...remoteClient.events.map((e) => Number(e.seq || 0)));

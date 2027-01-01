@@ -582,6 +582,7 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
     // Mock lightweight fake GlobalDaemon socket so we test desktopUiHost hermetically and fast
     const daemonSock = path.join(tmp, "ufoo.sock");
     const workerSends = [];
+    let workerSocket;
     const image = { path: "assets/hero.png", width: 1024, height: 1024, bytes: 4000, revision: "42-4000-1234" };
     const fakeDaemon = net.createServer((socket) => {
       // Switching projects disconnects the previous daemon socket, even if
@@ -630,6 +631,11 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
             })}\n`);
           } else if (req.type === "bus_send") {
             workerSends.push(req);
+            if (req.message === "status ping") workerSocket = socket;
+            if (req.message === "denied-choice") {
+              socket.write(`${JSON.stringify({ type: "error", request_id: req.request_id, error: "Worker unavailable" })}\n`);
+              continue;
+            }
             socket.write(`${JSON.stringify({ type: "bus_send_ok", request_id: req.request_id })}\n`);
             socket.write(`${JSON.stringify({
               type: "bus",
@@ -1045,6 +1051,30 @@ describe("Desktop GUI Phase 0 Core & Shared UI Host", () => {
       expect(workerRowAfterStatus).toMatchObject({ model: "gpt-6.2-sol", thinking_level: "high" });
       await waitForEnvelope(() => workerSends.some(req => req.message === "status ping"));
       expect(workerSends.find(req => req.message === "status ping").steer_task_run_id).toBe("current");
+      const workerId = "ucode:a1b2c3d4";
+      workerSocket.write(`${JSON.stringify({
+        type: "bus", data: { event: "agent_surface", publisher: workerId, data: { surface: {
+          type: "interaction", interaction: {
+            id: "choice-1", kind: "choice", prompt: "Choose an option",
+            options: [{ key: "denied-choice", label: "Try one" }, { key: "retry", label: "Try another" }],
+          },
+        } } },
+      })}\n`);
+      await waitForEnvelope(e => e.name === "worker.view.frame" && e.payload.pending_interaction?.id === "choice-1");
+      const answerWorker = async (requestId, input) => {
+        client.write(encodeMessage(createEnvelope({
+          kind: "command", name: "multi.raw", requestId,
+          payload: { agent_id: workerId, input, submit: true, force_send: true, interaction_id: "choice-1" },
+        })));
+        return (await waitForEnvelope(e => e.kind === "result" && e.request_id === requestId)).payload;
+      };
+      expect(await answerWorker("choice-rejected", "denied-choice")).toMatchObject({ ok: false, error: "Worker unavailable" });
+      expect(envelopes.filter(e => e.name === "worker.view.frame").at(-1).payload.pending_interaction.id).toBe("choice-1");
+      expect(await answerWorker("choice-accepted", "retry")).toMatchObject({ ok: true, interaction_id: "choice-1" });
+      expect(await answerWorker("choice-stale", "retry")).toMatchObject({ ok: false });
+      const answers = workerSends.filter(req => req.message === "retry");
+      expect(answers).toHaveLength(1);
+      expect(answers[0]).not.toHaveProperty("steer_task_run_id");
       expect(cancelWorker).not.toHaveBeenCalled();
       client.write(encodeMessage(createEnvelope({
         kind: "command", name: "multi.cancel", requestId: "explicit-worker-stop", payload: { agent_id: "ucode:a1b2c3d4" },

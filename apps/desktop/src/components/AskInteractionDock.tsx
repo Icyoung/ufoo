@@ -33,7 +33,8 @@ export function AskInteractionDock({
   onOpenFile,
 }: AskInteractionDockProps) {
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
-  const submittingRef = useRef(false);
+  const [error, setError] = useState("");
+  const submittingRef = useRef<symbol | null>(null);
 
   const interactionKey = interaction
     ? `${interaction.id || ""}:${interaction.kind || ""}:${interaction.prompt || ""}`
@@ -41,7 +42,8 @@ export function AskInteractionDock({
 
   useEffect(() => {
     setSubmittingKey(null);
-    submittingRef.current = false;
+    setError("");
+    submittingRef.current = null;
   }, [interactionKey]);
 
   const kind = String(interaction?.kind || "chat").toLowerCase();
@@ -59,13 +61,22 @@ export function AskInteractionDock({
     busyToken = "__submit__"
   ) => {
     if (!interaction || submittingRef.current) return;
-    submittingRef.current = true;
+    const request = Symbol();
+    submittingRef.current = request;
+    setError("");
     setSubmittingKey(busyToken);
     try {
       await onRespond(answer, cancelled, dismissAll);
-    } catch {
-      submittingRef.current = false;
-      setSubmittingKey(null);
+    } catch (err) {
+      if (submittingRef.current === request) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      // A new question may have arrived while the previous reply was in flight.
+      if (submittingRef.current === request) {
+        submittingRef.current = null;
+        setSubmittingKey(null);
+      }
     }
   };
 
@@ -119,7 +130,7 @@ export function AskInteractionDock({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [interactionKey, isChoice, isApproval, canDismiss, options.length]);
+  }, [interactionKey, isChoice, isApproval, canDismiss, options, onRespond]);
 
   if (!interaction) return null;
 
@@ -228,6 +239,9 @@ export function AskInteractionDock({
               <MarkdownBlock text={interaction.prompt} onOpenFile={onOpenFile} />
             </div>
           )}
+
+          {isSubmitting && <div role="status" className="mt-2 text-xs text-zinc-400">{t("Sending response…")}</div>}
+          {error && <div role="alert" className="mt-2 break-words text-xs text-ui-rose-300">{error}</div>}
 
           {/* Choice list */}
           {isChoice && (

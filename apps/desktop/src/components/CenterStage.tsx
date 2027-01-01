@@ -7,7 +7,6 @@ import {
   CaretRight,
   ArrowUp,
   ArrowsOutSimple,
-  BellSimple,
   Paperclip,
 } from "@phosphor-icons/react";
 import { useWorkspace } from "../store/workspaceStore";
@@ -25,6 +24,7 @@ import type {
 import { TranscriptStream } from "./TranscriptStream";
 import { BackgroundTaskStrip } from "./BackgroundTaskStrip";
 import { QueuedMessagesTray } from "./QueuedMessagesTray";
+import { ApprovalInboxButton } from "./ApprovalInbox";
 import { AskInteractionDock } from "./AskInteractionDock";
 import { SkillsMarket, type SkillsModalTab } from "./SkillsMarket";
 import { ModelEffortPicker, PermissionPicker } from "./ModelEffortPicker";
@@ -312,7 +312,7 @@ function WorkerComposer({
   const handleInteractionOptionRespond = async (answer: string) => {
     const trimmed = String(answer || "").trim();
     if (!trimmed) return;
-    await submitWorkerInput(agentId, trimmed, [], { forceSend: true });
+    await submitWorkerInput(agentId, trimmed, [], { forceSend: true, interactionId: pendingInteraction?.id });
   };
 
   const afterStep = agentType === "ucode" || agentId.startsWith("ucode:");
@@ -779,7 +779,7 @@ function MainComposer({
     if (isTargetedSideInternal && targetedWorker) {
       const trimmed = String(answer || "").trim();
       if (!trimmed) return;
-      await submitWorkerInput(targetedWorker.id, trimmed, [], { forceSend: true });
+      await submitWorkerInput(targetedWorker.id, trimmed, [], { forceSend: true, interactionId: activePendingInteraction?.id });
       return;
     }
     if (!state.pendingInteraction && !dismissAll) return;
@@ -811,7 +811,12 @@ function MainComposer({
       state.pendingInteraction.allowFreeChat !== false &&
       pendingAttachments.length === 0
     ) {
-      await respondInteraction(state.pendingInteraction.id, trimmed, false, false);
+      try {
+        await respondInteraction(state.pendingInteraction.id, trimmed, false, false);
+      } catch (err) {
+        if (textareaRef.current && !textareaRef.current.value) applyInputProgrammatically(input);
+        notifyToast(err instanceof Error ? err.message : String(err));
+      }
       return;
     }
     await submitMainInput(trimmed, pendingAttachments, { forceSend });
@@ -1580,14 +1585,6 @@ export function CenterStage() {
 
   const showRightToggleInCenter = state.scope === "project" && !state.rightInspectorOpen;
 
-  const pendingAttentionCount = useMemo(() => {
-    const queue = state.pendingInteractions.length ? state.pendingInteractions : state.pendingInteraction ? [state.pendingInteraction] : [];
-    const waitingOthers = state.projects.filter(
-      (p) => p.waitingUser && p.root !== state.activeRoot && !queue.some(item => item.projectRoot === p.root)
-    ).length;
-    return queue.length + waitingOthers;
-  }, [state.pendingInteractions, state.pendingInteraction, state.projects, state.activeRoot]);
-
   const isProjectMainSelected = !isWorkerSingle && !state.targetAgent;
   const conversationStrip = state.scope === "project" && (
     <div className="mx-auto w-full max-w-3xl">
@@ -1761,19 +1758,7 @@ export function CenterStage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Quick Approval Inbox Badge Button when approvals are pending */}
-            {pendingAttentionCount > 0 && (
-              <button
-                type="button"
-                onClick={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: true })}
-                title={t("Open Approval Inbox")}
-                aria-label={`${pendingAttentionCount} pending approval${pendingAttentionCount === 1 ? "" : "s"}`}
-                className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-ui-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
-              >
-                <BellSimple size={11} weight="fill" />
-                <span className="font-mono">{pendingAttentionCount}</span>
-              </button>
-            )}
+            <ApprovalInboxButton />
 
             {/* Rotating 3-State Layout Switcher Icon (Main -> Side -> Multi) */}
             {state.scope === "project" && !isWorkerSingle && (
@@ -2015,6 +2000,7 @@ export function CenterStage() {
                         if (!trimmed) return;
                         await submitWorkerInput(activeSideWorker.id, trimmed, [], {
                           forceSend: true,
+                          interactionId: activeSideFrame.pending_interaction?.id,
                         });
                       }}
                       onFocusInput={() => {

@@ -716,6 +716,7 @@ async function startDesktopUiHost(options = {}) {
   let stageTarget = { kind: "project_main", agentId: "" };
   let routerRef = null;
   const pendingInteractions = new Map();
+  const respondingInteractions = new Set();
   const dismissedInteractions = new Map();
   const DISMISSED_INTERACTION_TTL_MS = 20000;
   let lastPublishedInteractionKey = "";
@@ -1051,18 +1052,7 @@ async function startDesktopUiHost(options = {}) {
     const list = normalizeAttachmentList(attachments);
     const effectiveMsg = formatAttachmentPromptSummary(text, list);
     const echoMsg = formatWorkerDisplayEcho(text, list);
-    const internal = isInternalChild(id);
     const runId = insert && workerStepTarget(id);
-    if (internal) {
-      const submission = { type: "task_submitted", message: effectiveMsg, echo: echoMsg };
-      if (standaloneSurfaces.has(id) || (stageTarget.kind === "worker_single" && stageTarget.agentId === id)) {
-        ensureStandaloneSurface(id).surface.accept(submission);
-      }
-      if (multiSession && multiSession.listInternalAgentIds?.().includes(id)) {
-        multiSession.acceptEvent(id, submission);
-        multiSession.publishFrames();
-      }
-    }
     daemonSend({
       type: IPC_REQUEST_TYPES.BUS_SEND,
       request_id: `worker-send-${crypto.randomUUID()}`,
@@ -1073,6 +1063,52 @@ async function startDesktopUiHost(options = {}) {
       injection_mode: "immediate",
       source: "ufoo-desktop-worker",
     });
+    recordWorkerSubmission(id, effectiveMsg, echoMsg);
+  }
+
+  async function answerWorkerInteraction(payload) {
+    const id = String(payload.agent_id || "").trim();
+    const interactionId = String(payload.interaction_id || "").trim();
+    const message = String(payload.input || "").trim();
+    const root = activeProjectRoot;
+    const key = `worker:${id}:${interactionId}`;
+    const question = stageTarget.kind === "worker_single" && stageTarget.agentId === id
+      ? standaloneSurfaces.get(id)?.surface.snapshot()?.pending_interaction
+      : multiSession?.getPaneSnapshot?.(id)?.pending_interaction;
+    if (!interactionId || !message || !isInternalChild(id) || question?.id !== interactionId) {
+      return { ok: false, error: "Interaction no longer pending" };
+    }
+    if (respondingInteractions.has(key)) return { ok: false, error: "A response is already in progress" };
+    respondingInteractions.add(key);
+    try {
+      // A worker answer belongs in its regular inbox, never in a running step.
+      await requestDaemon(root, {
+        type: IPC_REQUEST_TYPES.BUS_SEND, request_id: `worker-answer-${crypto.randomUUID()}`,
+        target: id, message, injection_mode: "immediate", source: "ufoo-desktop-worker",
+      }, { controllerRoot, retries: 2, timeoutMs: 6000 });
+      if (activeProjectRoot === root) recordWorkerSubmission(id, message, message, interactionId);
+      return { ok: true, interaction_id: interactionId };
+    } catch (err) {
+      return { ok: false, error: err.message || "Response failed" };
+    } finally {
+      respondingInteractions.delete(key);
+    }
+  }
+
+  function recordWorkerSubmission(id, effectiveMsg, echoMsg, interactionId = "") {
+    const internal = isInternalChild(id);
+    if (internal) {
+      const submission = { type: "task_submitted", message: effectiveMsg, echo: echoMsg };
+      if (standaloneSurfaces.has(id) || (stageTarget.kind === "worker_single" && stageTarget.agentId === id)) {
+        const { surface } = ensureStandaloneSurface(id);
+        if (!interactionId || surface.snapshot().pending_interaction?.id === interactionId) surface.accept(submission);
+      }
+      if (multiSession?.listInternalAgentIds?.().includes(id) &&
+          (!interactionId || multiSession.getPaneSnapshot(id)?.pending_interaction?.id === interactionId)) {
+        multiSession.acceptEvent(id, submission);
+        multiSession.publishFrames();
+      }
+    }
     if (activeProjectRoot && globalScope === "project") {
       try {
         touchSessionActivity(activeProjectRoot, id, new Date().toISOString(), { bumpRevision: true });
@@ -1306,7 +1342,8 @@ async function startDesktopUiHost(options = {}) {
       pendingInteractions.delete(targetId);
       removed = true;
     }
-    if (targetTask) {
+    // An answer can be delivered after the same task has already asked its next question.
+    if (!targetId && targetTask) {
       for (const [key, item] of pendingInteractions.entries()) {
         if (item?.taskRunId && item.taskRunId === targetTask) {
           pendingInteractions.delete(key);
@@ -1318,6 +1355,48 @@ async function startDesktopUiHost(options = {}) {
     if (markDismissed && targetId) markInteractionDismissed(targetId);
     if (removed) syncPublishedInteraction();
     return removed;
+  }
+
+  async function answerPendingInteraction(target, cancelled, answer = "") {
+    const { id, taskRunId, sessionId } = target;
+    if (respondingInteractions.has(id)) return { ok: false, error: "A response is already in progress" };
+    const root = target.projectRoot || activeProjectRoot;
+    const requestId = crypto.randomUUID();
+    respondingInteractions.add(id);
+    try {
+      // Use a correlated receipt. A successful socket write does not mean the
+      // runtime validated the answer, and a timeout must never replay it.
+      const receipt = await requestDaemon(root, {
+        type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
+        request_id: requestId,
+        interaction_id: id,
+        task_run_id: taskRunId || "",
+        session_id: sessionId || "",
+        ...(cancelled ? { operation: "cancel", reason: "interaction_dismissed" } : { operation: "resume", answer }),
+      }, { controllerRoot, fullResponse: true, retries: 2, timeoutMs: 6000 });
+      const data = receipt?.data;
+      const accepted = cancelled ? ["cancelled", "cancelling"].includes(data?.status) : data?.accepted === true;
+      if (receipt?.type !== IPC_RESPONSE_TYPES.RUNTIME_RESULT || receipt.request_id !== requestId ||
+          !accepted || !data.taskRunId || (taskRunId && data.taskRunId !== taskRunId)) {
+        return { ok: false, code: "missing_receipt", error: "Response not confirmed. Check the task before retrying." };
+      }
+      // The event stream may already have advanced to a new question or a
+      // completed turn. Only update the turn we just answered.
+      const removed = removePendingInteraction({ id }, { markDismissed: true });
+      if (removed && !cancelled && !data.status &&
+          ![...pendingInteractions.values()].some(item => item.taskRunId === data.taskRunId)) {
+        const startedAt = setMainBusyState(root, true, data.taskRunId);
+        if (safeCanonicalRoot(root) === safeCanonicalRoot(activeProjectRoot)) {
+          clearPausedMainTurnMeta(root, data.taskRunId);
+          publish("status.set", { text: "Thinking…", busy: true, ...(startedAt ? { started_at: startedAt } : {}) });
+        }
+      }
+      return { ok: true, interaction_id: id };
+    } catch (err) {
+      return { ok: false, code: err.code || "daemon_unavailable", error: err.message || "Response failed" };
+    } finally {
+      respondingInteractions.delete(id);
+    }
   }
 
   function reconcilePendingInteractions(liveList = []) {
@@ -3320,6 +3399,7 @@ async function startDesktopUiHost(options = {}) {
       if (name === "multi.expand") return multiSession.handleExpand(payload);
 
       if (name === "multi.raw") {
+        if (payload.submit === true && payload.interaction_id) return answerWorkerInteraction(payload);
         const attachments = normalizeAttachmentList(payload.attachments || []);
         const forceSend = payload.force_send === true;
         if (stageTarget.kind === "worker_single" && payload.agent_id === stageTarget.agentId) {
@@ -3895,74 +3975,26 @@ async function startDesktopUiHost(options = {}) {
           }
           return sendMissionAction(reply.root, reply.args);
         }
-        const settingsReply = await agentSettings.respond(payload);
-        if (settingsReply) return settingsReply;
+        const id = String(payload.id || "").trim();
+        if (id.startsWith("settings-")) {
+          return await agentSettings.respond(payload) || { ok: false, error: "Stale settings input" };
+        }
+        let result;
         if (payload.dismiss_all === true) {
-          const allItems = [...pendingInteractions.values()];
-          for (const item of allItems) {
-            if (!item || !item.id || item.id.startsWith("settings-")) continue;
-            markInteractionDismissed(item.id);
-            pendingInteractions.delete(item.id);
-            daemonSend({
-              type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
-              operation: "cancel",
-              interaction_id: item.id,
-              task_run_id: item.taskRunId || "",
-              session_id: item.sessionId || "",
-              reason: "interaction_dismissed",
-            });
-          }
-          syncPublishedInteraction(true);
-          publishProjectsTree();
-          controller.requestDaemonStatus();
-          return { ok: true, dismissed: allItems.length };
+          const items = [...pendingInteractions.values()].filter(item => !item.id.startsWith("settings-"));
+          const results = await Promise.all(items.map(item => answerPendingInteraction(item, true)));
+          result = results.find(item => !item.ok) || { ok: true, dismissed: results.length };
+        } else {
+          const target = pendingInteractions.get(id);
+          result = target
+            ? await answerPendingInteraction(target, Boolean(payload.cancelled), String(payload.text ?? payload.answer ?? "").trim())
+            : { ok: false, error: "Interaction no longer pending" };
         }
-        const currentHead = getActivePendingInteraction();
-        const interactionId = String(payload.id || currentHead?.id || "").trim();
-        const allItems = getAllPendingInteractions();
-        const target = interactionId ? allItems.find(item => item.id === interactionId) : currentHead;
-        if (interactionId && !target) return { ok: false, error: "Interaction no longer pending" };
-        const answerText = String(payload.text ?? payload.answer ?? "").trim();
-        if (interactionId) {
-          if (payload.cancelled) {
-            daemonSend({
-              type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
-              operation: "cancel",
-              interaction_id: interactionId,
-              task_run_id: target?.taskRunId || "",
-              session_id: target?.sessionId || "",
-              reason: "interaction_dismissed",
-            });
-          } else {
-            daemonSend({
-              type: IPC_REQUEST_TYPES.AGENT_RUNTIME,
-              operation: "resume",
-              interaction_id: interactionId,
-              task_run_id: target?.taskRunId || "",
-              session_id: target?.sessionId || "",
-              answer: answerText,
-            });
-            const targetRoot = target?.projectRoot || activeProjectRoot;
-            const isActiveTarget = safeCanonicalRoot(targetRoot) === safeCanonicalRoot(activeProjectRoot);
-            const resumedAt = setMainBusyState(targetRoot, true, target?.taskRunId || undefined);
-            if (isActiveTarget) {
-              clearPausedMainTurnMeta(targetRoot, target?.taskRunId || "");
-              publish("status.set", {
-                text: "Thinking…",
-                busy: true,
-                ...(resumedAt ? { started_at: resumedAt } : {}),
-              });
-            }
-          }
-          removePendingInteraction(
-            { id: interactionId, taskRunId: target?.taskRunId || "" },
-            { markDismissed: true }
-          );
-        }
+        // Reconcile on failure too, including a lost receipt after the daemon committed.
         syncPublishedInteraction(true);
         publishProjectsTree();
         controller.requestDaemonStatus();
-        return { ok: true };
+        return result;
       }
 
       if (name === "agents.catalog") {

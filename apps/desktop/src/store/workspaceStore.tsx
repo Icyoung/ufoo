@@ -1049,7 +1049,7 @@ interface WorkspaceContextValue {
     agentId: string,
     text: string,
     attachments?: ComposerAttachment[],
-    options?: { forceSend?: boolean }
+    options?: { forceSend?: boolean; interactionId?: string }
   ) => Promise<void>;
   removeQueuedMessage: (
     scope: "main" | "worker",
@@ -1264,21 +1264,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       agentId: string,
       text: string,
       attachments?: ComposerAttachment[],
-      options?: { forceSend?: boolean }
+      options?: { forceSend?: boolean; interactionId?: string }
     ) => {
       const prev = state.localPaneDrafts[agentId] || { text: "", rev: 0 };
       const nextRev = prev.rev + 1;
       const wireAttachments = stripAttachmentPreviews(attachments);
-      dispatch({ type: "UPDATE_LOCAL_PANE_DRAFT", agentId, text: "" });
-      await ufooBridge.sendCommand("multi.raw", {
+      if (!options?.interactionId) dispatch({ type: "UPDATE_LOCAL_PANE_DRAFT", agentId, text: "" });
+      const result = await ufooBridge.sendCommand("multi.raw", {
         agent_id: agentId,
         input: text,
+        ...(options?.interactionId ? { interaction_id: options.interactionId } : {}),
         ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
         ...(options?.forceSend ? { force_send: true } : {}),
         cursor: text.length,
         input_revision: nextRev,
         submit: true,
       });
+      if (options?.interactionId && (result?.ok !== true ||
+          (result.interaction_id != null && result.interaction_id !== options.interactionId))) {
+        throw new Error(t(result?.error || "Response not confirmed. Check the task before retrying."));
+      }
     },
     [state.localPaneDrafts]
   );
@@ -1417,12 +1422,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         cancelled,
         ...(dismissAll ? { dismiss_all: true } : {}),
       });
-      if (result?.ok === false) throw new Error(result.error || "Response failed");
-      if (missionAction && (result?.ok !== true || result.action !== missionAction || !result.mission_id)) {
-        throw new Error(t("Action not confirmed. Check the mission before retrying."));
+      if (result?.ok === false && result.error) throw new Error(t(result.error));
+      if (missionAction) {
+        const missionId = state.pendingInteractions.find(item => item.id === id)?.missionId;
+        if (result?.ok !== true || result.action !== missionAction || !missionId || result.mission_id !== missionId) {
+          throw new Error(t("Action not confirmed. Check the mission before retrying."));
+        }
+        return;
+      }
+      if (result?.ok !== true || (result.interaction_id != null && result.interaction_id !== id)) {
+        throw new Error(t("Response not confirmed. Check the task before retrying."));
+      }
+      // A matching receipt can arrive without the clear event after a reconnect.
+      // Older hosts only send { ok: true }; let their queue updates drive removal.
+      if (id && result.interaction_id === id) {
+        dispatch({ type: "ENVELOPE", envelope: {
+          protocol: "ufoo-ui/1", kind: "event", name: "interaction.clear", payload: { id },
+        } });
       }
     },
-    []
+    [state.pendingInteractions]
   );
 
   const value = useMemo(

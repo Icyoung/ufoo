@@ -811,6 +811,30 @@
     "终止后不再派发新工作。已启动的命令可能继续执行，已有改动会保留。此任务无法恢复。",
     "終止後不再派發新工作。已啟動的命令可能繼續執行，現有變更會保留。此任務無法恢復。"
   ],
+  "Sending response…": [
+    "正在提交…",
+    "正在提交…"
+  ],
+  "Response sent": [
+    "回复已发送",
+    "回覆已傳送"
+  ],
+  "Request declined": [
+    "已拒绝请求",
+    "已拒絕請求"
+  ],
+  "Response not confirmed. Check the task before retrying.": [
+    "未收到回复确认，请先检查任务状态再试。",
+    "未收到回覆確認，請先檢查任務狀態再試。"
+  ],
+  "Interaction no longer pending": [
+    "这个问题已经失效，请查看最新任务状态。",
+    "這個問題已經失效，請查看最新任務狀態。"
+  ],
+  "A response is already in progress": [
+    "正在提交回复，请稍候。",
+    "正在提交回覆，請稍候。"
+  ],
   "Action not confirmed. Check the mission before retrying.": [
     "未收到操作回执，请核对任务状态后再试。",
     "未收到操作回執，請核對任務狀態後再試。"

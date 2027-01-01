@@ -3,40 +3,8 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { desktopBrowser, launchDesktopBrowser } = require("./desktopBrowser");
+const { desktopBrowser, withDesktop } = require("./desktopBrowser");
 const desktopTest = desktopBrowser || process.env.UFOO_TEST_WEBKIT_EXECUTABLE ? test : test.skip;
-
-async function withDesktop(contents, run) {
-  const src = path.resolve(__dirname, "../../apps/desktop/src");
-  const esbuild = require(require.resolve("esbuild", { paths: [src] }));
-  const { outputFiles } = await esbuild.build({
-    bundle: true, write: false, jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.url": '"https://desktop.invalid/desktop.js"' },
-    stdin: { resolveDir: src, loader: "tsx", contents },
-    plugins: [{ name: "isolated-preview", setup(build) {
-      build.onResolve({ filter: /\/ufooClient$/ }, args => ({ path: args.path, namespace: "fixture" }));
-      build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
-        contents: `
-          export const ufooBridge = {
-            sendCommand: (...args) => window.command(...args),
-            getTransportSnapshot: () => ({ mode: "tauri" }),
-            subscribe(fn) { window.emit = (name, payload) => fn({ kind: "event", name, payload }); return () => {}; },
-            subscribeTransport: () => () => {},
-            init() { window.emit("app.snapshot", { scope: "project", active_root: "/fixture", entries: [] }); },
-          };
-        `,
-      }));
-    } }],
-  });
-  const browser = await launchDesktopBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(3000);
-    await run(page, () => page.addScriptTag({ content: outputFiles[0].text }));
-  } finally {
-    await browser.close();
-  }
-}
 
 desktopTest("Markdown image markers stay out of file buttons while literal punctuation and code survive", async () => {
   await withDesktop(`

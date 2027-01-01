@@ -6,7 +6,8 @@ name: Release
 #   - Push tag vX.Y.Z (package.json version must match X.Y.Z)
 #   - workflow_dispatch (publishes current package.json version)
 #
-# Required secret: NPM_TOKEN (npm automation token with publish rights for u-foo)
+# Configure npm trusted publishing for this workflow. NPM_TOKEN remains
+# available as a fallback for repositories using granular publish tokens.
 
 on:
   push:
@@ -157,7 +158,8 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          # Bundled npm supports GitHub OIDC trusted publishing (npm >= 11.5.1).
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
           cache: npm
 

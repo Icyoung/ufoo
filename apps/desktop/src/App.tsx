@@ -14,7 +14,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { RemoteConnectScreen } from "./components/RemoteConnectScreen";
-import { ApprovalInbox } from "./components/ApprovalInbox";
+import { ApprovalInbox, ApprovalInboxButton } from "./components/ApprovalInbox";
 import { BrandIcon } from "./components/BrandIcon";
 import { RightSidebarIcon } from "./components/WindowChromeIcons";
 
@@ -220,6 +220,7 @@ function WorkbenchShell() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <ApprovalInboxButton mobile />
           <button
             type="button"
             onClick={() => dispatch({ type: "SET_MOBILE_TAB", tab: state.mobileTab === "changes" ? "chat" : "changes" })}
@@ -282,13 +283,16 @@ function WorkbenchShell() {
         )}
       </div>
 
-      {/* Desktop Quick Approval Inbox Modal */}
+      {/* Approval inbox */}
       {state.approvalInboxOpen && (
         <div
           onClick={() => dispatch({ type: "SET_APPROVAL_INBOX_OPEN", open: false })}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 md:p-6"
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("Approval Inbox")}
             onClick={(e) => e.stopPropagation()}
             className="flex h-[560px] max-h-[85vh] w-full max-w-[600px] overflow-hidden rounded-2xl border border-white/[0.11] bg-ui-canvas shadow-2xl"
           >
@@ -304,7 +308,7 @@ function WorkbenchShell() {
       <OnboardingWizard />
 
       {state.toastMessage && (
-        <div className="fixed bottom-5 right-4 md:right-5 z-50 rounded-xl border border-white/[0.12] bg-zinc-900/95 px-3.5 py-2 text-[12px] text-zinc-100 shadow-2xl backdrop-blur-xl">
+        <div role="status" className="pointer-events-none fixed bottom-5 right-4 md:right-5 z-50 rounded-xl border border-white/[0.12] bg-zinc-900/95 px-3.5 py-2 text-[12px] text-zinc-100 shadow-2xl backdrop-blur-xl">
           {state.toastMessage}
         </div>
       )}
